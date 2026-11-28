@@ -2,7 +2,8 @@
 import { useEffect, useState, useCallback, useRef, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { X, UtensilsCrossed, Search, Check, Download, SlidersHorizontal } from 'lucide-react'
-import { RecipeCard, RecipePanel, CategoryManager, BulkActionBar, isPhoneWidth } from '@/components/recipes/shared'
+import { RecipeCard, RecipePanel, CategoryManager, BulkActionBar, isPhoneWidth, SortHeader } from '@/components/recipes/shared'
+import { sortRecipes, nextSort, defaultDir, type RecipeSortKey, type SortDir } from '@/lib/recipe-list-sort'
 import { RecipeViewModal } from '@/components/prep/RecipeViewModal'
 import type { Recipe, RecipeCategory } from '@/components/recipes/shared'
 import { MENU_YIELD_UNITS } from '@/lib/uom'
@@ -42,7 +43,8 @@ function MenuPageInner() {
   const [search, setSearch]               = useState('')
   const searchDebounce = useRef<ReturnType<typeof setTimeout>>()
   const [showInactive, setShowInactive]   = useState(false)
-  const [sortMode, setSortMode]           = useState<'az' | 'cost' | 'foodcost'>('az')
+  const [sort, setSort]                   = useState<{ key: RecipeSortKey; dir: SortDir }>({ key: 'name', dir: 'asc' })
+  const sortBy = (key: RecipeSortKey) => setSort(cur => nextSort(cur, key))
   const [viewMode, setViewMode]           = useState<'list' | 'grid'>('list')
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   // Read-only view: every phone tap, and cooks on any screen.
@@ -91,15 +93,7 @@ function MenuPageInner() {
   }, [scopeReady, showInactive, search, searchParams, activeRcId, activeKind, activeLocationId])
 
   const baseRecipes = activeCatId ? recipes.filter(r => r.categoryId === activeCatId) : recipes
-  const displayRecipes = [...baseRecipes].sort((a, b) => {
-    if (sortMode === 'cost')     return b.totalCost - a.totalCost
-    if (sortMode === 'foodcost') {
-      const fa = a.menuPrice ? (a.totalCost / a.menuPrice) * 100 : -1
-      const fb = b.menuPrice ? (b.totalCost / b.menuPrice) * 100 : -1
-      return fb - fa
-    }
-    return a.name.localeCompare(b.name)
-  })
+  const displayRecipes = sortRecipes(baseRecipes, sort.key, sort.dir)
 
   useEffect(() => { loadCategories() }, [loadCategories])
   useEffect(() => { loadRecipes() }, [loadRecipes])
@@ -308,10 +302,10 @@ function MenuPageInner() {
           )}
         </div>
         <div className="flex bg-paper border border-line rounded-[9px] p-[3px]">
-          {(['az', 'cost', 'foodcost'] as const).map(m => (
-            <button key={m} onClick={() => setSortMode(m)}
-              className={`px-3 py-[5px] font-mono text-[11px] rounded-[6px] transition-colors ${sortMode === m ? 'bg-ink text-paper' : 'text-ink-3 hover:text-ink-2'}`}>
-              {m === 'az' ? 'A–Z' : m === 'cost' ? 'Cost' : 'FC %'}
+          {([['name', 'A–Z'], ['cost', 'Cost'], ['price', 'Price'], ['foodCost', 'FC %']] as const).map(([k, label]) => (
+            <button key={k} onClick={() => setSort({ key: k, dir: defaultDir(k) })}
+              className={`px-3 py-[5px] font-mono text-[11px] rounded-[6px] transition-colors ${sort.key === k ? 'bg-ink text-paper' : 'text-ink-3 hover:text-ink-2'}`}>
+              {label}
             </button>
           ))}
         </div>
@@ -361,7 +355,7 @@ function MenuPageInner() {
       {/* ── SHOWING ROW ── */}
       <div className="flex items-center justify-between -mt-1">
         <p className="font-mono text-[10.5px] text-ink-3 tracking-[0.04em] uppercase">
-          {displayRecipes.length} {displayRecipes.length === 1 ? 'dish' : 'dishes'} · {sortMode === 'az' ? 'A–Z' : sortMode === 'cost' ? 'Cost' : costPctLabel.replace(/ %$/, '')}
+          {displayRecipes.length} {displayRecipes.length === 1 ? 'dish' : 'dishes'} · {({ name: 'Name', cost: 'Cost', price: 'Price', foodCost: costPctLabel } as Record<string, string>)[sort.key] ?? 'Name'} {sort.dir === 'asc' ? '↑' : '↓'}
           {activeCatId && <> · {typeCats.find(c => c.id === activeCatId)?.name}</>}
           {!activeCatId && <>
             <span className="md:hidden"> · tap a dish to view it</span>
@@ -517,8 +511,16 @@ function MenuPageInner() {
                   )}
                 </button>
               )}
-              <span className="flex-1">Name</span>
-              <span className="hidden sm:block pr-20">Base cost · Price · {costPctLabel}</span>
+              <span className="flex-1">
+                <SortHeader label="Name" active={sort.key === 'name'} dir={sort.dir} onClick={() => sortBy('name')} />
+              </span>
+              <span className="hidden sm:flex items-center gap-1.5 pr-20">
+                <SortHeader label="Base cost" active={sort.key === 'cost'} dir={sort.dir} onClick={() => sortBy('cost')} />
+                <span className="text-ink-4">·</span>
+                <SortHeader label="Price" active={sort.key === 'price'} dir={sort.dir} onClick={() => sortBy('price')} />
+                <span className="text-ink-4">·</span>
+                <SortHeader label={costPctLabel} active={sort.key === 'foodCost'} dir={sort.dir} onClick={() => sortBy('foodCost')} />
+              </span>
             </div>
             {displayRecipes.map(recipe => (
               <RecipeCard
