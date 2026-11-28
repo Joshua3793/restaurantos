@@ -288,8 +288,10 @@ export function ByproductsSection({ recipe, onRecipe, onReload }: {
   if (rows.length === 0 && !adding) {
     if (!canEdit) return null
     return (
-      <button onClick={() => setAdding(true)} className="flex items-center gap-1.5 text-[12px] text-ink-3 hover:text-ink">
-        <Plus size={12} /> Something else comes off this batch (fat, trim, bones…)
+      <button onClick={() => setAdding(true)}
+        className="w-full flex items-center justify-center gap-2 py-3 border border-line rounded-xl bg-bg hover:bg-bg-2 text-[14px] font-semibold text-ink transition-colors">
+        <Plus size={16} /> Something else comes off this batch
+        <span className="font-normal text-ink-3 text-[13px]">(fat, trim, bones…)</span>
       </button>
     )
   }
@@ -306,8 +308,8 @@ export function ByproductsSection({ recipe, onRecipe, onReload }: {
       {adding
         ? <AddByproduct recipe={recipe} onRecipe={onRecipe} onCancel={() => setAdding(false)} />
         : canEdit && (
-          <button onClick={() => setAdding(true)} className="w-full flex items-center gap-1.5 border-t border-line px-3 py-2 text-[12px] text-ink-3 hover:text-ink hover:bg-bg/60">
-            <Plus size={12} /> Add a by-product
+          <button onClick={() => setAdding(true)} className="w-full flex items-center justify-center gap-2 border-t border-line py-3 bg-bg hover:bg-bg-2 text-[14px] font-semibold text-ink transition-colors">
+            <Plus size={16} /> Add a by-product
           </button>
         )}
       <YieldBar recipe={recipe} />
