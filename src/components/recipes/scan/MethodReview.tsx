@@ -5,6 +5,7 @@
 // amber GUESSED pill until the chef edits them; stated ones say "from page".
 // Steps can be edited, reordered, split, merged and deleted; a phase can be
 // renamed or started at any step.
+import { WaitAmountInput } from '@/components/recipes/WaitAmountInput'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Hourglass, MoreHorizontal, Scissors, Merge, Trash2, Tag, X } from 'lucide-react'
 import { Pill } from '@/components/ui/Pill'
@@ -177,19 +178,15 @@ function StepRow({ step, index, total, guessed, edited, onPatch, onMove, onSplit
         <div className="ml-3 mr-3 md:ml-[54px] md:mr-4 mb-2.5 px-3 py-2 border border-dashed border-line-2 rounded-[10px] font-mono text-[11px] text-ink-2 flex items-center gap-2 flex-wrap uppercase">
           <span className="w-[6px] h-[6px] rounded-full bg-gold shrink-0" />
           <span>Wait</span>
-          <input
+          <WaitAmountInput
             key={`${step.key}:w:${step.wait.minutes}`}
-            type="number" min={1} step={1} inputMode="numeric"
-            defaultValue={step.wait.minutes}
-            aria-label={`Wait minutes after step ${index + 1}`}
-            onBlur={e => {
-              const n = Math.round(Number(e.target.value))
-              if (Number.isFinite(n) && n >= 1 && n !== step.wait!.minutes) onPatch({ wait: { ...step.wait!, minutes: n } })
-              else e.target.value = String(step.wait!.minutes)
-            }}
-            className="w-[58px] font-mono text-[11px] text-right bg-paper border border-line rounded-[6px] px-1.5 py-0.5 outline-none focus:border-ink-3"
+            minutes={step.wait.minutes}
+            onChange={n => onPatch({ wait: { ...step.wait!, minutes: n } })}
+            ariaLabel={`Wait length after step ${index + 1}`}
+            inputClassName="w-[58px] font-mono text-[11px] text-right bg-paper border border-line rounded-[6px] px-1.5 py-0.5 outline-none focus:border-ink-3"
+            selectClassName="font-mono text-[11px] uppercase bg-paper border border-line rounded-[6px] px-1 py-0.5 outline-none focus:border-ink-3"
           />
-          <span>min ·</span>
+          <span>·</span>
           <input
             key={`${step.key}:n:${step.wait.note ?? ''}`}
             defaultValue={step.wait.note ?? ''}
