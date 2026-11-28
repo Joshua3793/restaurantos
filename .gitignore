@@ -69,3 +69,6 @@ docs/audits/*.json
 
 # OpenCV.js for the browser page scanner — copied from node_modules on install
 /public/vendor/opencv.js
+
+# OCR eval run output (scripts/ocr-eval)
+/scripts/ocr-eval/results/

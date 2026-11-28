@@ -97,7 +97,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
   // A supplier the person picked always wins; the peek only fills a blank.
   let scanSupplierName: string | null = session.supplierName
 
-  // ── Quick peek: extract supplier / date from the first file using Haiku (~2s) ──
+  // ── Quick peek: supplier / date / invoice # from the first file (OCR_QUICK_MODEL, Sonnet 4.6) ──
   // This runs before the full OCR so the session list shows identifiable info
   // (e.g. "Metro Foods · 08/05/2026") while Claude is still scanning line items.
   if (hasAnthropicKey()) {
@@ -123,7 +123,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     ?? (scanSupplierName ? (await matchSupplierByName(scanSupplierName))?.supplierId ?? null : null)
 
   // Learning mode: supplier unknown or fewer than 3 approved invoices from this supplier.
-  // Uses higher image quality and larger thinking budget for better first-time format detection.
+  // Adds layout-discovery steps and more thinking (ocr-settings.ts). The bigger learning image applies only with OCR_IMAGE_RESIZE=legacy.
   // Counted by supplier id when known, so every spelling of one supplier adds up.
   const approvedWhere = approvedFromSupplierWhere(params.id, { supplierId: scanSupplierId, supplierName: scanSupplierName })
   const approvedCount = approvedWhere ? await prisma.invoiceSession.count({ where: approvedWhere }) : 0
