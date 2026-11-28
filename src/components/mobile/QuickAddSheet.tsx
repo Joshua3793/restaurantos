@@ -23,13 +23,13 @@ export const QUICKADD_ITEM = 'quickadd:item'
 // `href` doubles as the access check (null = everyone, no page to open).
 // `event` (when set) replaces the navigation if you're already on that page.
 const ACTIONS = [
-  { id: 'waste',   label: 'Log waste',        sub: 'Trim, spoilage, comps',  icon: Flame,         href: '/wastage?new=1',     event: QUICKADD_WASTE,   danger: true },
-  { id: 'capture', label: 'Capture invoice',  sub: 'Photo → line items',     icon: Camera,        href: '/invoices?capture=1', event: QUICKADD_INVOICE, danger: false },
-  { id: 'temps',   label: 'Log temps',        sub: 'Fridges, freezers, hot', icon: Thermometer,   href: '/temps',             event: null,             danger: false },
-  { id: 'report',  label: 'Report something', sub: 'Broken, low, unsafe',    icon: Flag,          href: null,                 event: null,             danger: false },
+  { id: 'waste',   label: 'Log waste',        sub: 'Trim, spoilage, comps',  icon: Flame,         href: '/wastage?new=1',     event: QUICKADD_WASTE },
+  { id: 'capture', label: 'Capture invoice',  sub: 'Photo → line items',     icon: Camera,        href: '/invoices?capture=1', event: QUICKADD_INVOICE },
+  { id: 'temps',   label: 'Log temps',        sub: 'Fridges, freezers, hot', icon: Thermometer,   href: '/temps',             event: null },
+  { id: 'report',  label: 'Report something', sub: 'Broken, low, unsafe',    icon: Flag,          href: null,                 event: null },
   // Opens the camera here; the item it finds opens on /inventory (its drawer).
-  { id: 'scan',    label: 'Scan an item',     sub: 'Barcode → the item',     icon: ScanBarcode,   href: '/inventory',         event: null,             danger: false },
-  { id: 'count',   label: 'Start a count',    sub: 'Jump to a storage area', icon: ClipboardList, href: '/count',             event: null,             danger: false },
+  { id: 'scan',    label: 'Scan an item',     sub: 'Barcode → the item',     icon: ScanBarcode,   href: '/inventory',         event: null },
+  { id: 'count',   label: 'Start a count',    sub: 'Jump to a storage area', icon: ClipboardList, href: '/count',             event: null },
 ] as const
 type Action = (typeof ACTIONS)[number]
 
@@ -84,7 +84,7 @@ export function QuickAddSheet({ open, onClose }: { open: boolean; onClose: () =>
             const Ico = a.icon
             return (
               <button key={a.id} onClick={() => run(a)} className="flex items-center gap-3 w-full text-left bg-paper border border-line rounded-[13px] px-3.5 py-3">
-                <span className={`grid place-items-center w-[42px] h-[42px] rounded-xl shrink-0 ${a.danger ? 'bg-red-soft text-red-text' : 'bg-ink text-gold'}`}>
+                <span className="grid place-items-center w-[42px] h-[42px] rounded-xl shrink-0 bg-ink text-gold">
                   <Ico size={20} />
                 </span>
                 <span className="flex-1 min-w-0">
