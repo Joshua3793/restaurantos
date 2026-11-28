@@ -2,13 +2,14 @@
 // does (src/app/api/invoices/sessions/[id]/process/route.ts), minus every
 // database write: quick peek on the first page → learning-mode decision →
 // all photos in ONE call (per-page fallback if that truncates) → each PDF on
-// its own → first-wins header merge. Mirrors the route as of 521b19eb; if the
+// its own → first-wins header merge. Mirrors the route as of #225 (learning count by supplier id); if the
 // route's OCR steps change, change this too.
 import {
   extractInvoiceFromImages, extractInvoiceFromPdf, extractInvoiceFromCsv, quickExtractMeta,
   type OcrResult, type OcrLineItem,
 } from '@/lib/invoice-ocr'
 import { loadBuffer } from '@/lib/invoice-files'
+import { LEARNING_MIN_APPROVED } from '@/lib/invoice/scan-supplier'
 import type { EvalSession, EvalFile } from './db'
 
 export interface PipelineOutput {
@@ -63,7 +64,7 @@ export async function runPipeline(s: EvalSession): Promise<PipelineOutput> {
     fileErrors.push(`peek: ${e instanceof Error ? e.message : String(e)}`)
   }
 
-  const learning = !s.supplierName || s.approvedCount < 3
+  const learning = s.approvedCount < LEARNING_MIN_APPROVED
   const meta: Partial<OcrResult> = {}
   let lineItems: OcrLineItem[] = []
   let perPageFallback = false

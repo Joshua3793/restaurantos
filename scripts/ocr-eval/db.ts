@@ -6,6 +6,7 @@
 //   2. The client is wrapped so any Prisma write method throws before it is sent.
 // The app's shared client (src/lib/prisma.ts) is deliberately NOT imported.
 import { PrismaClient } from '@prisma/client'
+import { approvedFromSupplierWhere } from '@/lib/invoice/scan-supplier'
 
 const READ_OPS = new Set([
   'findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow',
@@ -118,9 +119,9 @@ async function loadOnce(list: Array<{ id: string; label: string }>): Promise<Eva
         })
         if (!s) throw new Error(`[ocr-eval] session ${id} not found`)
         if (s.status !== 'APPROVED') throw new Error(`[ocr-eval] session ${id} is ${s.status}, not APPROVED`)
-        const approvedCount = s.supplierName
-          ? await tx.invoiceSession.count({ where: { supplierName: s.supplierName, status: 'APPROVED', id: { not: s.id } } })
-          : 0
+        // Same count as the scan step (by supplier id, plus the name, any case).
+        const approvedWhere = approvedFromSupplierWhere(s.id, { supplierId: s.supplierId, supplierName: s.supplierName })
+        const approvedCount = approvedWhere ? await tx.invoiceSession.count({ where: approvedWhere }) : 0
         const sup = s.supplierId
           ? await tx.supplier.findUnique({ where: { id: s.supplierId }, select: { ocrFormatNotes: true } })
           : null
