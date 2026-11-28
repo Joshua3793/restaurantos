@@ -2114,6 +2114,25 @@ export function RecipePanel({ recipeId, categories, onClose, onUpdated, revenueC
             </div>
           </div>
 
+          {/* One Method, with waits — sits right BELOW the ingredients (cost comes last) so they stay in view
+              while the method is edited. The saved `method` seeds the editor; a recipe
+              that still carries only the legacy `steps` / `stages` is shown converted
+              and saved as a method on the first edit. Timing lives on the steps —
+              there is no separate timing section. */}
+          {(() => {
+            const saved = parseMethod(recipe.method)
+            const seed = saved ?? legacyToMethod(resolveStages({ stages: recipe.stages }), recipe.steps) ?? []
+            return (
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-[0.05em] text-ink-3 mb-2">
+                  Method{seed.length ? ` · ${seed.length} step${seed.length === 1 ? '' : 's'}` : ''}
+                  {!saved && seed.length > 0 && <span className="text-gold-2 normal-case tracking-normal"> · from the old steps — edit to keep</span>}
+                </div>
+                <MethodEditor method={seed} timed={!isMenu} onSave={method => patchRecipe({ method })} />
+              </div>
+            )
+          })()}
+
           {!isMenu && (
             <ByproductsSection
               recipe={recipe}
@@ -2203,25 +2222,6 @@ export function RecipePanel({ recipeId, categories, onClose, onUpdated, revenueC
             )}
             {basisCaption(recipe.basisSummary) && <p className="text-[11px] text-ink-4">{basisCaption(recipe.basisSummary)}</p>}
           </div>
-
-          {/* One Method, with waits — sits BELOW the ingredients so they stay in view
-              while the method is edited. The saved `method` seeds the editor; a recipe
-              that still carries only the legacy `steps` / `stages` is shown converted
-              and saved as a method on the first edit. Timing lives on the steps —
-              there is no separate timing section. */}
-          {(() => {
-            const saved = parseMethod(recipe.method)
-            const seed = saved ?? legacyToMethod(resolveStages({ stages: recipe.stages }), recipe.steps) ?? []
-            return (
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.05em] text-ink-3 mb-2">
-                  Method{seed.length ? ` · ${seed.length} step${seed.length === 1 ? '' : 's'}` : ''}
-                  {!saved && seed.length > 0 && <span className="text-gold-2 normal-case tracking-normal"> · from the old steps — edit to keep</span>}
-                </div>
-                <MethodEditor method={seed} timed={!isMenu} onSave={method => patchRecipe({ method })} />
-              </div>
-            )
-          })()}
         </div>
     </EditorDrawer>
 
