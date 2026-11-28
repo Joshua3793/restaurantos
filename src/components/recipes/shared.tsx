@@ -17,6 +17,7 @@ import {
 import { resolveStages, type RecipeStage } from '@/lib/prep-stages'
 import { validateMethod, parseMethod, legacyToMethod, newStepKey, type MethodStep } from '@/lib/recipe-method'
 import { MethodView } from '@/components/recipes/MethodView'
+import { WaitAmountInput } from '@/components/recipes/WaitAmountInput'
 import { AllergenBadges } from '@/components/AllergenBadges'
 import { ALLERGENS } from '@/lib/allergens'
 import { useUser } from '@/contexts/UserContext'
@@ -1222,14 +1223,13 @@ function MethodRow({ step, index, total, timed, phaseSuggestions, onPatch, onMov
         <div className="flex items-center gap-2 mt-1.5 ml-[36px] bg-blue-soft rounded-lg px-2.5 py-1.5">
           <Hourglass size={12} className="text-blue-text shrink-0" />
           <span className="font-mono text-[10px] uppercase tracking-[0.04em] text-blue-text shrink-0">then wait</span>
-          <input
-            type="number" min={1} step={1} inputMode="numeric"
-            defaultValue={step.wait?.minutes ?? ''}
-            placeholder="min"
-            onBlur={e => { const n = parseInt(e.target.value, 10); if (Number.isFinite(n) && n >= 1 && n !== step.wait?.minutes) onPatch({ wait: { ...(step.wait ?? {}), minutes: n } }) }}
-            className="w-[64px] text-sm font-mono bg-paper border border-line rounded-md px-2 py-1 outline-none focus:border-ink-3 text-right placeholder:text-ink-4"
+          <WaitAmountInput
+            minutes={step.wait?.minutes}
+            onChange={n => onPatch({ wait: { ...(step.wait ?? {}), minutes: n } })}
+            ariaLabel="Wait length"
+            inputClassName="w-[64px] text-sm font-mono bg-paper border border-line rounded-md px-2 py-1 outline-none focus:border-ink-3 text-right placeholder:text-ink-4"
+            selectClassName="font-mono text-[11px] text-blue-text bg-paper border border-line rounded-md px-1 py-1 outline-none focus:border-ink-3"
           />
-          <span className="font-mono text-[10px] text-blue-text">min</span>
           <input
             defaultValue={step.wait?.note ?? ''}
             placeholder="e.g. uncovered in the walk-in"
