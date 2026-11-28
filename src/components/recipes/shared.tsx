@@ -1165,9 +1165,9 @@ function MethodRow({ step, index, total, timed, phaseSuggestions, onPatch, onMov
   const [phaseOpen, setPhaseOpen] = useState(!!step.phase)
   const [waitOpen, setWaitOpen] = useState(!!step.wait)
   return (
-    <li className="border border-line rounded-lg px-2.5 py-2 bg-paper">
+    <li className="border-b border-line px-3 py-3 bg-paper">
       {phaseOpen && (
-        <div className="flex items-center gap-2 mb-1.5 pl-[30px]">
+        <div className="flex items-center gap-2 mb-1.5 pl-[36px]">
           <span className="font-mono text-[9.5px] uppercase tracking-[0.05em] text-ink-4 shrink-0">Phase</span>
           <input
             defaultValue={step.phase ?? ''}
@@ -1184,13 +1184,13 @@ function MethodRow({ step, index, total, timed, phaseSuggestions, onPatch, onMov
         </div>
       )}
       <div className="flex items-start gap-2">
-        <span className="font-mono text-[11px] font-semibold text-gold-2 bg-gold-soft w-[22px] h-[22px] rounded-[7px] grid place-items-center shrink-0 mt-1">{index + 1}</span>
+        <span className="font-mono text-[13px] font-bold text-ink bg-gold-soft w-[28px] h-[28px] rounded-[8px] grid place-items-center shrink-0 mt-0.5">{index + 1}</span>
         <textarea
           defaultValue={step.text}
           rows={2}
           placeholder="What the cook does"
           onBlur={e => { if (e.target.value.trim() !== step.text) onPatch({ text: e.target.value }) }}
-          className="flex-1 min-w-0 text-sm border border-line rounded-lg px-2.5 py-1.5 resize-y outline-none focus:border-ink-3"
+          className="flex-1 min-w-0 text-[14px] leading-snug text-ink border border-line rounded-lg px-2.5 py-1.5 resize-y outline-none focus:border-ink-3 placeholder:text-ink-4"
         />
         {timed && (
           <span className="inline-flex items-center gap-1 shrink-0 mt-1">
@@ -1202,12 +1202,12 @@ function MethodRow({ step, index, total, timed, phaseSuggestions, onPatch, onMov
               onBlur={e => { const v = e.target.value; const n = v === '' ? undefined : parseInt(v, 10); if (n !== step.minutes && (n === undefined || Number.isFinite(n))) onPatch({ minutes: n }) }}
               className="w-[58px] text-sm font-mono border border-line rounded-lg px-2 py-1.5 outline-none focus:border-ink-3 text-right placeholder:text-ink-4"
             />
-            <Hand size={11} className="text-ink-4" />
+            <Hand size={12} className="text-ink-3" />
           </span>
         )}
       </div>
       {timed && waitOpen && (
-        <div className="flex items-center gap-2 mt-1.5 ml-[30px] bg-blue-soft rounded-lg px-2.5 py-1.5">
+        <div className="flex items-center gap-2 mt-1.5 ml-[36px] bg-blue-soft rounded-lg px-2.5 py-1.5">
           <Hourglass size={12} className="text-blue-text shrink-0" />
           <span className="font-mono text-[10px] uppercase tracking-[0.04em] text-blue-text shrink-0">then wait</span>
           <input
@@ -1228,19 +1228,19 @@ function MethodRow({ step, index, total, timed, phaseSuggestions, onPatch, onMov
             className="w-6 h-6 rounded-md grid place-items-center text-blue-text hover:text-red-text"><X size={12} /></button>
         </div>
       )}
-      <div className="flex items-center gap-1 mt-1.5 pl-[30px]">
+      <div className="flex items-center gap-1 mt-1.5 pl-[36px]">
         {!phaseOpen && (
-          <button type="button" onClick={() => setPhaseOpen(true)} className="font-mono text-[10px] uppercase tracking-[0.04em] text-ink-4 hover:text-ink px-1.5 py-0.5 rounded">
+          <button type="button" onClick={() => setPhaseOpen(true)} className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-ink-3 hover:text-ink px-1.5 py-0.5 rounded">
             + phase
           </button>
         )}
         {timed && !waitOpen && index < total - 1 && (
-          <button type="button" onClick={() => setWaitOpen(true)} className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.04em] text-blue-text hover:text-ink px-1.5 py-0.5 rounded">
+          <button type="button" onClick={() => setWaitOpen(true)} className="inline-flex items-center gap-1 font-mono text-[10.5px] uppercase tracking-[0.04em] text-blue-text hover:text-ink px-1.5 py-0.5 rounded">
             <Hourglass size={10} /> + wait after this
           </button>
         )}
         {timed && !waitOpen && index === total - 1 && (
-          <span className="font-mono text-[10px] text-ink-4 px-1.5">last step — ends with the yield log</span>
+          <span className="font-mono text-[10.5px] text-ink-3 px-1.5">last step — ends with the yield log</span>
         )}
         <span className="flex-1" />
         <button type="button" onClick={() => onMove(-1)} disabled={index === 0} aria-label="Move up"
@@ -1295,20 +1295,29 @@ function MethodEditor({ method, timed, onSave }: {
 
   return (
     <div>
-      {draft.length > 0 && (
-        <ol className="flex flex-col gap-2">
-          {draft.map((st, i) => (
-            <MethodRow key={st.key} step={st} index={i} total={draft.length} timed={timed} phaseSuggestions={phaseSuggestions}
-              onPatch={p => patch(i, p)} onMove={dir => move(i, dir)} onRemove={() => remove(i)} />
-          ))}
-        </ol>
-      )}
+      <div className="border border-line rounded-xl overflow-hidden">
+        <div className="flex items-center gap-2 px-3 py-2 bg-bg text-xs font-medium text-ink-3">
+          <span className="w-[28px] text-center">#</span>
+          <span className="flex-1">Step</span>
+          {timed && <span className="w-[76px] text-right pr-4">Min</span>}
+        </div>
+        {draft.length === 0 && <div className="text-center py-6 text-ink-4 text-sm border-b border-line">No steps yet</div>}
+        {draft.length > 0 && (
+          <ol>
+            {draft.map((st, i) => (
+              <MethodRow key={st.key} step={st} index={i} total={draft.length} timed={timed} phaseSuggestions={phaseSuggestions}
+                onPatch={p => patch(i, p)} onMove={dir => move(i, dir)} onRemove={() => remove(i)} />
+            ))}
+          </ol>
+        )}
+        <button type="button" onClick={add}
+          className="w-full flex items-center justify-center gap-2 py-3 bg-bg hover:bg-bg-2 text-[14px] font-semibold text-ink transition-colors">
+          <Plus size={16} /> Add step
+        </button>
+      </div>
       {err && <div className="mt-2 text-[12px] text-red-text">{err} — not saved yet.</div>}
-      <button type="button" onClick={add} className="mt-2 text-[12.5px] font-medium text-ink-2 hover:text-ink">
-        + Add step
-      </button>
       {draft.length === 0 && (
-        <p className="font-mono text-[10.5px] text-ink-4 mt-1 tracking-[0.01em]">
+        <p className="text-[12px] text-ink-3 mt-2">
           {timed
             ? 'Write the method as you would tell a cook. Where the job sits — a cure, a proof, a smoke — add a wait after that step; the run sheet works out the rest.'
             : 'Write the method as you would tell a cook.'}
@@ -2124,9 +2133,9 @@ export function RecipePanel({ recipeId, categories, onClose, onUpdated, revenueC
             const seed = saved ?? legacyToMethod(resolveStages({ stages: recipe.stages }), recipe.steps) ?? []
             return (
               <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.05em] text-ink-3 mb-2">
-                  Method{seed.length ? ` · ${seed.length} step${seed.length === 1 ? '' : 's'}` : ''}
-                  {!saved && seed.length > 0 && <span className="text-gold-2 normal-case tracking-normal"> · from the old steps — edit to keep</span>}
+                <div className="text-sm font-semibold text-ink-2 mb-2">
+                  Method{seed.length > 0 && <span className="text-ink-3 font-normal text-xs ml-1">{seed.length} step{seed.length === 1 ? '' : 's'}</span>}
+                  {!saved && seed.length > 0 && <span className="text-gold-2 font-normal text-xs"> · from the old steps — edit to keep</span>}
                 </div>
                 <MethodEditor method={seed} timed={!isMenu} onSave={method => patchRecipe({ method })} />
               </div>
