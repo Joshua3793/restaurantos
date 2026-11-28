@@ -275,6 +275,27 @@ export function isPhoneWidth(): boolean {
   return typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
 }
 
+// ─── SortHeader — a clickable column title in the list header ─────────────────
+export function SortHeader({ label, active, dir, onClick, className = '' }: {
+  label: string
+  active: boolean
+  dir: 'asc' | 'desc'
+  onClick: () => void
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`Sort by ${label}`}
+      className={`inline-flex items-center gap-1 uppercase tracking-[0.04em] transition-colors ${active ? 'text-ink font-semibold' : 'text-ink-3 hover:text-ink-2'} ${className}`}
+    >
+      {label}
+      <span className={`text-[9px] ${active ? '' : 'opacity-0'}`}>{dir === 'asc' ? '▲' : '▼'}</span>
+    </button>
+  )
+}
+
 // ─── RecipeCard ───────────────────────────────────────────────────────────────
 export function RecipeCard({ recipe, onOpen, onToggle, onDuplicate, onDelete, isSelected, onSelect }: {
   recipe: Recipe

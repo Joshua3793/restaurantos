@@ -2,7 +2,8 @@
 import { useEffect, useState, useCallback, useRef, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { X, BookOpen, Search, Link2, Check, Download, SlidersHorizontal, ScanLine } from 'lucide-react'
-import { RecipeCard, RecipePanel, CategoryManager, BulkActionBar, isPhoneWidth } from '@/components/recipes/shared'
+import { RecipeCard, RecipePanel, CategoryManager, BulkActionBar, isPhoneWidth, SortHeader } from '@/components/recipes/shared'
+import { sortRecipes, nextSort, defaultDir, type RecipeSortKey, type SortDir } from '@/lib/recipe-list-sort'
 import { RecipeViewModal } from '@/components/prep/RecipeViewModal'
 import type { Recipe, RecipeCategory } from '@/components/recipes/shared'
 import { PREP_YIELD_UNITS } from '@/lib/uom'
@@ -45,7 +46,8 @@ function RecipesInner() {
   const [search, setSearch]                 = useState('')
   const searchDebounce = useRef<ReturnType<typeof setTimeout>>()
   const [showInactive, setShowInactive]     = useState(false)
-  const [sortMode, setSortMode]             = useState<'az' | 'cost' | 'usage'>('az')
+  const [sort, setSort]                     = useState<{ key: RecipeSortKey; dir: SortDir }>({ key: 'name', dir: 'asc' })
+  const sortBy = (key: RecipeSortKey) => setSort(cur => nextSort(cur, key))
   const [viewMode, setViewMode]             = useState<'list' | 'grid'>('list')
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   // Read-only view: every phone tap, and cooks on any screen.
@@ -84,11 +86,7 @@ function RecipesInner() {
   }, [scopeReady, showInactive, search, activeRcId, activeKind, activeLocationId])
 
   const baseRecipes = activeCatId ? recipes.filter(r => r.categoryId === activeCatId) : recipes
-  const displayRecipes = [...baseRecipes].sort((a, b) => {
-    if (sortMode === 'cost')  return b.totalCost - a.totalCost
-    if (sortMode === 'usage') return (b.usedInCount ?? 0) - (a.usedInCount ?? 0)
-    return a.name.localeCompare(b.name)
-  })
+  const displayRecipes = sortRecipes(baseRecipes, sort.key, sort.dir)
 
   useEffect(() => { loadCategories() }, [loadCategories])
   useEffect(() => { loadRecipes() }, [loadRecipes])
@@ -213,7 +211,8 @@ function RecipesInner() {
   const activePill  = 'bg-ink text-paper border border-ink'
   const inactivePill = 'bg-paper border border-line text-ink-2 hover:border-ink-3'
 
-  const sortLabel = sortMode === 'az' ? 'A–Z' : sortMode === 'cost' ? 'Cost' : 'Usage'
+  const SORT_LABELS: Record<string, string> = { name: 'Name', cost: 'Total cost', unitCost: 'Cost / unit', usage: 'Used in' }
+  const sortLabel = `${SORT_LABELS[sort.key] ?? 'Name'} ${sort.dir === 'asc' ? '↑' : '↓'}`
 
   return (
     <div className="flex flex-col gap-4">
@@ -316,10 +315,10 @@ function RecipesInner() {
           {searchInput && <button onClick={() => { setSearchInput(''); clearTimeout(searchDebounce.current); setSearch('') }} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-4 hover:text-ink-2"><X size={13} /></button>}
         </div>
         <div className="flex bg-paper border border-line rounded-[9px] p-[3px]">
-          {(['az', 'cost', 'usage'] as const).map(m => (
-            <button key={m} onClick={() => setSortMode(m)}
-              className={`px-3 py-[5px] font-mono text-[11px] rounded-[6px] transition-colors ${sortMode === m ? 'bg-ink text-paper' : 'text-ink-3 hover:text-ink-2'}`}>
-              {m === 'az' ? 'A–Z' : m === 'cost' ? 'Cost' : 'Usage'}
+          {([['name', 'A–Z'], ['cost', 'Cost'], ['usage', 'Usage']] as const).map(([k, label]) => (
+            <button key={k} onClick={() => setSort({ key: k, dir: defaultDir(k) })}
+              className={`px-3 py-[5px] font-mono text-[11px] rounded-[6px] transition-colors ${sort.key === k ? 'bg-ink text-paper' : 'text-ink-3 hover:text-ink-2'}`}>
+              {label}
             </button>
           ))}
         </div>
@@ -475,8 +474,15 @@ function RecipesInner() {
                       : null}
                 </button>
               )}
-              <span className="flex-1">Name</span>
-              <span className="hidden sm:block pr-20">Total cost · Base cost / unit</span>
+              <span className="flex-1 flex items-center gap-3">
+                <SortHeader label="Name" active={sort.key === 'name'} dir={sort.dir} onClick={() => sortBy('name')} />
+                <SortHeader label="Used in" active={sort.key === 'usage'} dir={sort.dir} onClick={() => sortBy('usage')} className="hidden sm:inline-flex" />
+              </span>
+              <span className="hidden sm:flex items-center gap-1.5 pr-20">
+                <SortHeader label="Total cost" active={sort.key === 'cost'} dir={sort.dir} onClick={() => sortBy('cost')} />
+                <span className="text-ink-4">·</span>
+                <SortHeader label="Cost / unit" active={sort.key === 'unitCost'} dir={sort.dir} onClick={() => sortBy('unitCost')} />
+              </span>
             </div>
             {displayRecipes.map(recipe => (
               <RecipeCard key={recipe.id} recipe={recipe}
