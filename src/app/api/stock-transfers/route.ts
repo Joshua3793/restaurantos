@@ -44,7 +44,16 @@ export async function GET(req: NextRequest) {
 // (StockAllocation.quantity is untouched); the transfer feeds the theoretical-stock
 // engine (buildTransferMap) so the source RC's theoretical drops and the destination's
 // rises. `quantity` is in baseUnit. Only a count ever changes real stock in hand.
+//
+// No screen posts here today; moving stock between kitchens is an item edit,
+// so MANAGER+. This had no session check at all until 2026-11-28.
 async function handlePOST(req: NextRequest) {
+  try { await requireSession('MANAGER') }
+  catch (e) {
+    if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
+    throw e
+  }
+
   const body = await req.json().catch(() => ({}))
   const { fromRcId, toRcId, inventoryItemId, quantity, notes } = body
 

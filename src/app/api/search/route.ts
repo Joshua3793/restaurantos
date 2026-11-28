@@ -3,8 +3,23 @@ import { prisma } from '@/lib/prisma'
 import { BYPRODUCT_COST_INCLUDE, computeRecipeCost, linkedRecipeUnitCost } from '@/lib/recipeCosts'
 import { PRICING_SELECT } from '@/lib/item-model'
 import { withLastCost } from '@/lib/cost-basis'
+import { requireSession, AuthError } from '@/lib/auth'
+import { seesItemMoney } from '@/lib/inventory-redact'
+
+// The header search box — every signed-in user has it. STAFF never sees money
+// (ROLE_DESCRIPTIONS), so below LEAD prices and recipe costs are nulled and
+// invoice hits are dropped (/invoices is LEAD+ in route-access.ts).
+export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
+  let user
+  try { user = await requireSession() }
+  catch (e) {
+    if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
+    throw e
+  }
+  const money = seesItemMoney(user.role)
+
   const q = new URL(req.url).searchParams.get('q')?.trim() ?? ''
   if (q.length < 2) return NextResponse.json({ inventory: [], recipes: [], invoices: [], suppliers: [] })
 
@@ -92,5 +107,13 @@ export async function GET(req: NextRequest) {
     }
   })
 
+  if (!money) {
+    return NextResponse.json({
+      inventory: inventory.map(i => ({ ...i, pricePerBaseUnit: null, pricing: null, costBasis: null })),
+      recipes: recipes.map(r => ({ ...r, menuPrice: null, totalCost: null })),
+      invoices: [],
+      suppliers,
+    })
+  }
   return NextResponse.json({ inventory, recipes, invoices, suppliers })
 }

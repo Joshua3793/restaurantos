@@ -2,8 +2,19 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { PRICING_SELECT } from '@/lib/item-model'
 import { lastCost } from '@/lib/cost-basis'
+import { requireSession, AuthError } from '@/lib/auth'
+
+// Spend, price changes and item prices for one supplier — shown only on
+// Setup → Suppliers (same gate as GET /api/suppliers/[id]).
+export const dynamic = 'force-dynamic'
+
+function authFail(e: unknown) {
+  if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
+  throw e
+}
 
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
+  try { await requireSession('ADMIN') } catch (e) { return authFail(e) }
   const { id } = params
   const now = new Date()
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)

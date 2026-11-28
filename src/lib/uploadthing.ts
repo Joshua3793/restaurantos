@@ -10,7 +10,16 @@ export const ourFileRouter = {
     'application/pdf':  { maxFileSize: '16MB', maxFileCount: 10 },
     'text/csv':         { maxFileSize: '4MB',  maxFileCount: 10 },
   })
-    .middleware(async () => ({}))
+    // Any signed-in cook — the same gate as creating the invoice session
+    // (POST /api/invoices/sessions). This had no check at all until 2026-11-28.
+    .middleware(async () => {
+      try { await requireSession() }
+      catch (e) {
+        if (e instanceof AuthError) throw new UploadThingError(e.message)
+        throw e
+      }
+      return {}
+    })
     .onUploadComplete(async ({ file }) => ({ url: file.ufsUrl })),
 
   // Recipe Scan: photos, a PDF, Word or Excel/CSV — managers only.

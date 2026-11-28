@@ -4,16 +4,11 @@ import { atLeast } from '@/lib/roles'
 import { pageAccess } from '@/lib/auth-access'
 import { requiredClearance } from '@/lib/route-access'
 import { sessionSignedInAt, signedInBeforeCutoff } from '@/lib/auth-day'
+import { signInPathFor } from '@/lib/signin-pref'
 
-/**
- * Where a signed-out visitor goes: a phone that has asked for (or been OK'd
- * for) PIN sign-in carries the `pin_device` cookie, so it goes straight to the
- * PIN keypad; everyone else gets email and password. The PIN screen links to
- * email sign-in, so a manager on such a phone is one tap away.
- */
+/** Where a signed-out visitor goes — the PIN keypad unless this device signs in by email. */
 function signInPath(request: NextRequest): string {
-  const device = request.cookies.get('pin_device')?.value
-  return device && /^[A-Za-z0-9_-]{43}$/.test(device) ? '/auth/pin' : '/login'
+  return signInPathFor(name => request.cookies.get(name)?.value)
 }
 
 // Routes that never require authentication
