@@ -10,7 +10,8 @@
     "lint": "next lint",
     "seed": "ts-node --compiler-options '{\"module\":\"CommonJS\"}' prisma/seed.ts",
     "postinstall": "prisma generate && node scripts/copy-pdf-worker.cjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ocr:eval": "npx --yes tsx scripts/ocr-eval/cli.ts"
   },
   "prisma": {
     "seed": "ts-node --compiler-options {\"module\":\"CommonJS\"} prisma/seed.ts"

@@ -9,6 +9,7 @@ npm run dev          # dev server at http://localhost:3000
 npm run build        # production build (also used to type-check)
 npm run lint         # ESLint
 npm run seed         # seed the database via prisma/seed.ts
+npm run ocr:eval     # invoice-OCR test set (scripts/ocr-eval): live | peek | estimate | run --variant v --yes | compare a b
 
 # Database
 npx prisma migrate dev --name <description>   # create + apply a migration
@@ -17,7 +18,7 @@ npx prisma generate                           # regenerate client after schema c
 npx prisma studio                             # browse database in browser
 ```
 
-`npm test` runs a vitest suite over the pure cost-math libs (`src/lib/__tests__/` — uom, item-model, recipeCosts). Run it after touching unit conversion, pack chains, or costing; it's fast (<1s). For everything else, `npm run build` is the correctness check — run it after any non-trivial change.
+`npm test` runs a vitest suite over the pure libs (`src/lib/__tests__/` — uom, item-model, recipeCosts, OCR settings + eval scoring, and more). Run it after touching unit conversion, pack chains, or costing; it's fast (<1s). For everything else, `npm run build` is the correctness check — run it after any non-trivial change.
 
 `npm install` triggers a postinstall (`prisma generate && node scripts/copy-pdf-worker.cjs`). If Prisma types look stale after a branch switch, run `npx prisma generate`.
 
@@ -60,7 +61,7 @@ Stack: Next.js 14 App Router · TypeScript · Prisma + PostgreSQL (Supabase) · 
 
 **Invoice processing** (multi-step workflow):
 1. Upload files → `InvoiceSession` created (status: UPLOADING → PROCESSING)
-2. `POST /api/invoices/sessions/[id]/process` — sends images to Claude OCR (`src/lib/invoice-ocr.ts`), stores raw results as `InvoiceScanItem` rows
+2. `POST /api/invoices/sessions/[id]/process` — sends images to Claude OCR (`src/lib/invoice-ocr.ts`), stores raw results as `InvoiceScanItem` rows. **Every scanner knob lives in `src/lib/ocr-settings.ts`** (env vars, table at the top). Defaults since 2026-11-28: Sonnet 5.5 with adaptive thinking at effort `high` (5.5 rejects `budget_tokens`), every photo resized to exactly what the model reads (≤2576 px / ≤4784 visual tokens), compact one-line JSON with empty keys left out (the parser reads missing = null), and the fixed instructions sent as a cached system block. The quick peek stays pinned to Sonnet 4.6 (`OCR_QUICK_MODEL`; Haiku 5.5 tested and gave a confident wrong invoice #). **Rollback = `OCR_PROFILE=legacy`** (Sonnet 4.6, 12k/8k thinking budgets, old photo sizing). Before changing any of it, measure with `npm run ocr:eval` (20 approved invoices, read-only against the DB, every paid run needs `--yes`). Findings + numbers: `docs/ocr-upgrade/`.
 3. Fuzzy matcher (`src/lib/invoice-matcher.ts`) correlates each scan item to an `InventoryItem`; learned rules cached in `InvoiceMatchRule`
 4. User reviews matches in UI (status: REVIEW)
 5. `POST /api/invoices/sessions/[id]/approve` — marks each `InvoiceScanItem` approved (the scan item + its `InvoiceSession` ARE the purchase record; the legacy `InvoiceLineItem` table is no longer written), **freezes the line's received base quantity in `InvoiceScanItem.receivedQtyBase`**, upserts the supplier's `InventorySupplierPrice` offer with that supplier's OWN pack, and — when the line's supplier is the item's primary offer, or the item has no offers — updates the item's `pricing`; fires `PriceAlert` / `RecipeAlert` and re-costs impacted PREP recipes
@@ -201,6 +202,7 @@ NEXT_PUBLIC_SUPABASE_URL        # Supabase project URL (auth — client & server
 NEXT_PUBLIC_SUPABASE_ANON_KEY   # Supabase anon key (auth — client & server)
 SUPABASE_SERVICE_ROLE_KEY       # Supabase service-role key (server-only — user invites, bypasses RLS)
 ANTHROPIC_API_KEY               # Claude API — invoice OCR + chat
+OCR_PROFILE / OCR_*             # optional invoice-scanner overrides; see src/lib/ocr-settings.ts (OCR_PROFILE=legacy = pre-2026-11 scanner)
 UPLOADTHING_TOKEN               # File uploads (UPLOAD_PROVIDER selects the upload backend)
 CRON_SECRET                     # Guards /api/cron/* (Toast nightly sync) — must be set in Vercel
 RESEND_API_KEY                  # Email digests + EOD email

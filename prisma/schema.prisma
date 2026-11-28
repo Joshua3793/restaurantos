@@ -574,7 +574,7 @@ model InvoiceFile {
   ocrStatus  String         @default("PENDING")
   ocrRawJson String?
   // Quick-peek metadata cache: { supplierName, invoiceDate, invoiceNumber, error? }.
-  // Written once by /peek (Haiku); cached so retries never re-pay for a peeked file.
+  // Written once by /peek (OCR_QUICK_MODEL, see src/lib/ocr-settings.ts); cached so retries never re-pay for a peeked file.
   peekMeta   Json?
   // Degrees (0/90/180/270) to rotate the stored image CLOCKWISE so its text is
   // upright — the orientation Claude's bbox coordinates are expressed in. The
