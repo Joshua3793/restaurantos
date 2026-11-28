@@ -502,8 +502,20 @@ export function RecipeCard({ recipe, onOpen, onToggle, onDuplicate, onDelete, is
 }
 
 // ─── RecipePrintModal ─────────────────────────────────────────────────────────
-function RecipePrintModal({ recipe, onClose }: { recipe: Recipe; onClose: () => void }) {
+function RecipePrintModal({ recipe: given, onClose }: { recipe: Recipe; onClose: () => void }) {
   const [scale, setScale] = useState(1)
+  // The recipe-list row carries no method (steps/stages/method), so the card
+  // printed from the list fetched none. Fill them from the detail route.
+  const [full, setFull] = useState<Pick<Recipe, 'method' | 'steps' | 'stages'> | null>(null)
+  useEffect(() => {
+    if (given.method != null || given.steps?.length || given.stages != null) return
+    let live = true
+    fetch(`/api/recipes/${given.id}`).then(r => r.ok ? r.json() : null)
+      .then(d => { if (live && d) setFull({ method: d.method, steps: d.steps, stages: d.stages }) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [given])
+  const recipe = full ? { ...given, ...full } : given
 
   const scaledIngredients = recipe.ingredients.map(ing => ({
     ...ing,
@@ -625,6 +637,17 @@ function RecipePrintModal({ recipe, onClose }: { recipe: Recipe; onClose: () => 
             <RecipeDimensionWarning count={recipe.dimensionConflicts ?? 0} className="mt-2" />
           </div>
 
+          {/* Method — the steps with their waits */}
+          {(() => {
+            const method = parseMethod(recipe.method) ?? legacyToMethod(resolveStages({ stages: recipe.stages }), recipe.steps)
+            return method ? (
+              <div className="mb-6">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-ink-4 mb-3">Method</h2>
+                <MethodView method={method} />
+              </div>
+            ) : null
+          })()}
+
           {/* Cost summary row */}
           <div className="grid grid-cols-3 gap-4 mb-6 bg-bg rounded-xl p-4">
             <div className="text-center">
@@ -647,17 +670,6 @@ function RecipePrintModal({ recipe, onClose }: { recipe: Recipe; onClose: () => 
             )}
           </div>
           {basisCaption(recipe.basisSummary) && <p className="text-[11px] text-ink-4 -mt-4 mb-6">{basisCaption(recipe.basisSummary)}</p>}
-
-          {/* Method — the steps with their waits */}
-          {(() => {
-            const method = parseMethod(recipe.method) ?? legacyToMethod(resolveStages({ stages: recipe.stages }), recipe.steps)
-            return method ? (
-              <div>
-                <h2 className="text-xs font-bold uppercase tracking-wider text-ink-4 mb-2">Method</h2>
-                <MethodView method={method} />
-              </div>
-            ) : null
-          })()}
 
           {/* Footer */}
           <div className="mt-8 pt-4 border-t border-line flex justify-between text-xs text-ink-4 print:block">
