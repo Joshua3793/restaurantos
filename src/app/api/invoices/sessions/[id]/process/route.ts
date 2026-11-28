@@ -10,6 +10,7 @@ import { matchSupplierByName } from '@/lib/supplier-matcher'
 import { canonicalSupplierName } from '@/lib/supplier-offers'
 import { loadBuffer } from '@/lib/invoice-files'
 import { UPLOAD_NEVER_FINISHED } from '@/lib/invoices/inbox-items'
+import { peekPatch, approvedFromSupplierWhere, LEARNING_MIN_APPROVED } from '@/lib/invoice/scan-supplier'
 import type { OcrResult } from '@/lib/invoice-ocr'
 
 export const dynamic = 'force-dynamic'
@@ -90,6 +91,12 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     return NextResponse.json({ error: 'No pending files to process' }, { status: 400 })
   }
 
+  // The supplier this scan works with. `session` was read before the peek, so
+  // it never sees the supplier the peek finds — everything below (learning
+  // mode, saved layout notes, the OCR's supplier rules) reads THIS instead.
+  // A supplier the person picked always wins; the peek only fills a blank.
+  let scanSupplierName: string | null = session.supplierName
+
   // ── Quick peek: extract supplier / date from the first file using Haiku (~2s) ──
   // This runs before the full OCR so the session list shows identifiable info
   // (e.g. "Metro Foods · 08/05/2026") while Claude is still scanning line items.
@@ -98,12 +105,10 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       const firstFile = filesToProcess[0]
       const buf = await loadBuffer(firstFile)
       const quick = await quickExtractMeta(buf, firstFile.fileType, firstFile.fileName)
-      const patch: Record<string, string> = {}
-      if (quick.supplierName  && !session.supplierName)  patch.supplierName  = quick.supplierName
-      if (quick.invoiceDate   && !session.invoiceDate)   patch.invoiceDate   = quick.invoiceDate
-      if (quick.invoiceNumber && !session.invoiceNumber) patch.invoiceNumber = quick.invoiceNumber
+      const patch = peekPatch(session, quick)
       if (Object.keys(patch).length) {
         await prisma.invoiceSession.update({ where: { id: params.id }, data: patch })
+        if (patch.supplierName) scanSupplierName = patch.supplierName
         console.log(`[process] Quick peek: supplier=${quick.supplierName}, date=${quick.invoiceDate}`)
       }
     } catch (err) {
@@ -112,23 +117,26 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     }
   }
 
+  // The supplier's id: the session's own link, else the name the peek read
+  // (same lookup the matcher and the layout-notes write below use).
+  const scanSupplierId: string | null = session.supplierId
+    ?? (scanSupplierName ? (await matchSupplierByName(scanSupplierName))?.supplierId ?? null : null)
+
   // Learning mode: supplier unknown or fewer than 3 approved invoices from this supplier.
   // Uses higher image quality and larger thinking budget for better first-time format detection.
-  const approvedCount = session.supplierName
-    ? await prisma.invoiceSession.count({
-        where: { supplierName: session.supplierName, status: 'APPROVED', id: { not: params.id } },
-      })
-    : 0
-  const isLearning = !session.supplierName || approvedCount < 3
+  // Counted by supplier id when known, so every spelling of one supplier adds up.
+  const approvedWhere = approvedFromSupplierWhere(params.id, { supplierId: scanSupplierId, supplierName: scanSupplierName })
+  const approvedCount = approvedWhere ? await prisma.invoiceSession.count({ where: approvedWhere }) : 0
+  const isLearning = approvedCount < LEARNING_MIN_APPROVED
   if (isLearning) {
-    console.log(`[process] Learning mode active (supplier: ${session.supplierName ?? 'unknown'}, approved invoices: ${approvedCount})`)
+    console.log(`[process] Learning mode active (supplier: ${scanSupplierName ?? 'unknown'}, approved invoices: ${approvedCount})`)
   }
 
   // Layout notes saved by a previous learning-mode run for this supplier.
   let savedFormatNotes: string | null = null
-  if (session.supplierId) {
+  if (scanSupplierId) {
     const sup = await prisma.supplier.findUnique({
-      where: { id: session.supplierId },
+      where: { id: scanSupplierId },
       select: { ocrFormatNotes: true },
     })
     savedFormatNotes = sup?.ocrFormatNotes ?? null
@@ -185,7 +193,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       )
       try {
         console.log(`[process] Sending ${imageFiles.length} image(s) in one Claude call`)
-        const result = await extractInvoiceFromImages(imagePayloads, session.supplierName, isLearning, savedFormatNotes)
+        const result = await extractInvoiceFromImages(imagePayloads, scanSupplierName, isLearning, savedFormatNotes)
         mergeResult(result, sessionMeta)
         allOcrItems = [...allOcrItems, ...result.lineItems]
         // Persist each page's upright rotation (index = position in imageFiles,
@@ -215,7 +223,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
           // in the full ordered session file list.
           const pageIndexById = new Map(session.files.map((f, idx) => [f.id, idx]))
           const pageResults = await Promise.allSettled(
-            imagePayloads.map(p => extractInvoiceFromImages([p], session.supplierName, isLearning, savedFormatNotes))
+            imagePayloads.map(p => extractInvoiceFromImages([p], scanSupplierName, isLearning, savedFormatNotes))
           )
           let anyOk = false
           const pageOcrResults: { page: number; result: OcrResult }[] = []
@@ -289,7 +297,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
           if (ft === 'text/csv' || file.fileName.endsWith('.csv')) {
             result = await extractInvoiceFromCsv(buf.toString('utf-8'))
           } else {
-            result = await extractInvoiceFromPdf(buf, session.supplierName, isLearning, savedFormatNotes)
+            result = await extractInvoiceFromPdf(buf, scanSupplierName, isLearning, savedFormatNotes)
           }
           await prisma.invoiceFile.update({
             where: { id: file.id },
@@ -330,8 +338,9 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     // (empty supplier list) and learned rules load only the generic '' bucket,
     // so a line falls through to fuzzy (e.g. "OIL CANOLA W/ ANTIFOAM" fuzzy-hit
     // "Oil Canola" instead of the learned code-7296319 → "Oil Canola Fryer").
-    // Prefer the OCR-extracted name; fall back to the session's own.
-    const finalSupplierName = sessionMeta.supplierName ?? session.supplierName
+    // Prefer the OCR-extracted name; fall back to the session's own or the
+    // peek's (falling back to the stale `session` would wipe the peek's name).
+    const finalSupplierName = sessionMeta.supplierName ?? scanSupplierName
     let autoSupplierId: string | null = null
     if (finalSupplierName) {
       // A fuzzy hit links the session as a suggestion only; the spelling is
