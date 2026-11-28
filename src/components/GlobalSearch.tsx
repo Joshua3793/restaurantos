@@ -16,8 +16,8 @@ interface SearchResult {
 }
 
 interface RawResults {
-  inventory: Array<{ id: string; itemName: string; category: string; stockOnHand: number; baseUnit: string; pricePerBaseUnit: number }>
-  recipes: Array<{ id: string; name: string; type: string; menuPrice: number | null; totalCost: number; category: { name: string } | null }>
+  inventory: Array<{ id: string; itemName: string; category: string; stockOnHand: number; baseUnit: string; pricePerBaseUnit: number | null }>  // null for STAFF
+  recipes: Array<{ id: string; name: string; type: string; menuPrice: number | null; totalCost: number | null; category: { name: string } | null }>
   invoices: Array<{ id: string; invoiceNumber: string; status: string; invoiceDate: string; totalAmount: number; supplier: { name: string } }>
   suppliers: Array<{ id: string; name: string }>
 }
@@ -41,7 +41,7 @@ function buildResults(raw: RawResults): { group: string; items: SearchResult[] }
         href: `/inventory?search=${encodeURIComponent(i.itemName)}`,
         icon: <Package size={14} className="text-blue shrink-0" />,
         title: i.itemName,
-        subtitle: `${i.category} · ${parseFloat(String(i.stockOnHand)).toFixed(1)} ${i.baseUnit} on hand · ${formatCurrency(parseFloat(String(i.pricePerBaseUnit)))}/${i.baseUnit}`,
+        subtitle: `${i.category} · ${parseFloat(String(i.stockOnHand)).toFixed(1)} ${i.baseUnit} on hand${i.pricePerBaseUnit != null ? ` · ${formatCurrency(parseFloat(String(i.pricePerBaseUnit)))}/${i.baseUnit}` : ''}`,
       })),
     })
   }
@@ -51,9 +51,9 @@ function buildResults(raw: RawResults): { group: string; items: SearchResult[] }
       group: 'Recipes',
       items: raw.recipes.map(r => {
         const isMenu = r.type === 'MENU'
-        const cost = parseFloat(String(r.totalCost))
+        const cost = r.totalCost != null ? parseFloat(String(r.totalCost)) : null
         const price = r.menuPrice ? parseFloat(String(r.menuPrice)) : null
-        const pct = price ? (cost / price) * 100 : null
+        const pct = price && cost != null ? (cost / price) * 100 : null
         return {
           id: r.id,
           href: isMenu ? `/menu` : `/recipes`,
@@ -61,7 +61,7 @@ function buildResults(raw: RawResults): { group: string; items: SearchResult[] }
             ? <UtensilsCrossed size={14} className="text-blue shrink-0" />
             : <BookOpen size={14} className="text-green shrink-0" />,
           title: r.name,
-          subtitle: `${r.category?.name ?? ''} · ${formatCurrency(cost)} total cost${pct !== null ? ` · ${pct.toFixed(1)}% food cost` : ''}`,
+          subtitle: `${r.category?.name ?? ''}${cost != null ? ` · ${formatCurrency(cost)} total cost` : ''}${pct !== null ? ` · ${pct.toFixed(1)}% food cost` : ''}`,
           badge: isMenu
             ? { label: 'Menu', color: 'bg-blue-soft text-blue' }
             : { label: 'Prep', color: 'bg-green-soft text-green' },

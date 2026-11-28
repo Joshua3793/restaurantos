@@ -1,7 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { requireSession, AuthError } from '@/lib/auth'
+import { seesItemMoney } from '@/lib/inventory-redact'
+
+// GET: every signed-in cook (count add-item and inventory pick a supplier from
+// it); the monthly spend is money, so STAFF gets it nulled. POST: creating a
+// supplier happens from invoice review, the inventory drawer and Setup — MANAGER+.
+export const dynamic = 'force-dynamic'
+
+function authFail(e: unknown) {
+  if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
+  throw e
+}
 
 export async function GET() {
+  let user
+  try { user = await requireSession() } catch (e) { return authFail(e) }
+  const money = seesItemMoney(user.role)
+
   const now = new Date()
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
   const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1)
@@ -56,8 +72,8 @@ export async function GET() {
   const result = suppliers.map(s => ({
     ...s,
     _count: { inventory: itemCounts.get(s.id) ?? 0 },
-    monthSpend: monthMap[s.id] ?? 0,
-    prevMonthSpend: prevMap[s.id] ?? 0,
+    monthSpend: money ? monthMap[s.id] ?? 0 : null,
+    prevMonthSpend: money ? prevMap[s.id] ?? 0 : null,
     invoiceCount: countMap[s.id] ?? 0,
   }))
 
@@ -67,6 +83,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  try { await requireSession('MANAGER') } catch (e) { return authFail(e) }
   const body = await req.json()
   const { aliases, ...supplierData } = body
   const supplier = await prisma.supplier.create({

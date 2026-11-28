@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { pageAccess } from '@/lib/auth-access'
 import { atLeast } from '@/lib/roles'
+import { forgetEmailSignIn, rememberEmailSignIn } from '@/lib/signin-pref'
 
 function LoginPageInner() {
   const [mode, setMode] = useState<'login' | 'forgot'>('login')
@@ -28,6 +29,10 @@ function LoginPageInner() {
       setLoading(false)
       return
     }
+
+    // This device signs in by email: next time it is signed out, skip the PIN
+    // keypad and come straight here (see signInPath in src/middleware.ts).
+    rememberEmailSignIn()
 
     // Land directly on the role/viewport home with a FULL page load.
     //
@@ -214,13 +219,15 @@ function LoginPageInner() {
           )}
         </div>
 
-        {/* Cooks sign in on their own phone with their Toast clock-in PIN. */}
+        {/* The PIN keypad is the main sign-in; email is the alternative. Going
+            back to it also forgets this device's email preference. */}
         <Link
           href="/auth/pin"
+          onClick={() => forgetEmailSignIn()}
           className="mt-4 w-full min-h-[44px] rounded-lg text-sm font-medium flex items-center justify-center transition-colors"
           style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.75)' }}
         >
-          Kitchen crew? Sign in with your PIN
+          ← Sign in with your PIN instead
         </Link>
 
         <p className="text-xs text-center mt-5" style={{ color: 'rgba(255,255,255,0.2)' }}>
