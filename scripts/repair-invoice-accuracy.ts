@@ -42,6 +42,7 @@ import {
   appendRepairNote, boxRefreshWrite,
   type RepairMode, type RepairPlanFile, type UnitlessInput, type BlockedInput, type BlockedPlan, type BoxFacts,
 } from '../src/lib/invoice/accuracy-repair'
+import { RESTAURANT_TZ } from '../src/lib/restaurant-tz'
 
 const USAGE = [
   'Usage:',
@@ -61,7 +62,7 @@ const SKIP_FLAG = SKIP.length ? ` --skip ${SKIP.join(',')}` : ''
 const NOW = new Date()
 const STAMP = NOW.toISOString().replace(/[:.]/g, '-')
 const RECENT_SINCE = new Date(NOW.getTime() - 30 * 24 * 3600 * 1000)
-const TODAY_LABEL = NOW.toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'America/Vancouver' })
+const TODAY_LABEL = NOW.toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric', timeZone: RESTAURANT_TZ })
 const MAIN_CHECKOUT = '/Users/joshua/dev/fergies-os/'
 const PRICED = ['UPDATE_PRICE', 'ADD_SUPPLIER']
 

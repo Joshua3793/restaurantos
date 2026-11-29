@@ -15,6 +15,7 @@ import { InfoDot } from './report-components'
 import { PROVENANCE } from '@/lib/report-provenance'
 import { shareServerExport } from '@/lib/share-file'
 import { useToast } from '@/components/Toast'
+import { useHydrated } from '@/lib/use-hydrated'
 
 interface ChromeData {
   foodCostPct: number | null
@@ -49,6 +50,8 @@ interface RecipeDriftRow {
 }
 
 export default function ReportsPage() {
+  // The export link carries the now-relative range: browser only (src/lib/use-hydrated.ts).
+  const hydrated = useHydrated()
   const { activeRcId, activeRc, activeKind, activeLocationId, ready: scopeReady } = useRc()
   const { show: showToast } = useToast()
   const [chrome, setChrome] = useState<ChromeData | null>(null)
@@ -134,7 +137,7 @@ export default function ReportsPage() {
           <DateRangePicker value={range} onChange={setRange} />
         </div>
         <a
-          href={`/api/reports/export?${analyticsParams(range, { activeKind, activeRcId, activeRc, activeLocationId })}`}
+          href={hydrated ? `/api/reports/export?${analyticsParams(range, { activeKind, activeRcId, activeRc, activeLocationId })}` : undefined}
           onClick={e => { if (shareServerExport(e.currentTarget.href, 'reports.xlsx', () => showToast({ type: 'error', title: 'Could not export — try again' }))) e.preventDefault() }}
           className="shrink-0 inline-flex items-center justify-center gap-1.5 h-[42px] px-4 rounded-[12px] bg-ink text-paper font-mono text-[11px] hover:bg-ink-2 transition-colors"
           title="Download an Excel workbook of every report for the selected scope and date range"

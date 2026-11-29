@@ -2,8 +2,7 @@
 // Every session ends at 02:00 restaurant time, so each morning starts with a
 // fresh sign-in. Read by middleware (pages), requireSession (APIs) and
 // UserContext (a page left open overnight).
-
-const RESTAURANT_TZ = 'America/Los_Angeles'
+import { RESTAURANT_TZ } from './restaurant-tz'
 
 /** The hour (restaurant time) every session ends. */
 export const SIGN_OUT_HOUR = 2

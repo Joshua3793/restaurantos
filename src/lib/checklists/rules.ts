@@ -1,22 +1,20 @@
 // Pure station-checklist rules: dates, weekday applicability, number parsing,
 // progress. No Prisma and no React imports, so this is safe on the client.
 
-export type Phase = 'OPEN' | 'CLOSE'
+import { RESTAURANT_TZ } from '../restaurant-tz'
 
-// Same zone as RESTAURANT_TZ in src/lib/eod-close.ts. Copied here (not imported)
-// because eod-close.ts pulls in Prisma and this file must stay client-safe.
-const TZ = 'America/Los_Angeles'
+export type Phase = 'OPEN' | 'CLOSE'
 
 /** Pacific 'YYYY-MM-DD'. Mirrors businessDateLocal() in src/lib/eod-close.ts. */
 export function pacificDate(d: Date): string {
   return new Intl.DateTimeFormat('en-CA', {
-    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    timeZone: RESTAURANT_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(d)
 }
 
 function pacificHour(d: Date): number {
   const h = new Intl.DateTimeFormat('en-US', {
-    timeZone: TZ, hour: 'numeric', hourCycle: 'h23',
+    timeZone: RESTAURANT_TZ, hour: 'numeric', hourCycle: 'h23',
   }).formatToParts(d).find(p => p.type === 'hour')?.value
   return Number(h)
 }
@@ -109,7 +107,7 @@ export function daysLabel(days: number): string {
 /** Pacific 'HH:MM' (24h), the clock time stored on a TempReading. */
 export function pacificHHMM(d: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: RESTAURANT_TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(d)
   const get = (t: string) => parts.find(p => p.type === t)?.value ?? '00'
   return `${get('hour').padStart(2, '0')}:${get('minute').padStart(2, '0')}`

@@ -42,8 +42,8 @@ import {
   CATCH_UP_DAYS,
 } from '@/lib/toast/sync-routing'
 import { checkRefunds } from '@/lib/toast/refunds'
+import { RESTAURANT_TZ } from '@/lib/restaurant-tz'
 
-const TZ = 'America/Los_Angeles'
 const SOURCE = 'toast'
 
 // `ToastRevenueCenterMap` rows whose toastGuid is `menu:<MENU NAME>` are not real
@@ -58,7 +58,7 @@ export const MENU_ROUTE_PREFIX = 'menu:'
 /** Format a yyyymmdd int from a Date as seen in the restaurant's timezone. */
 export function laBusinessDateInt(d: Date): number {
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    timeZone: RESTAURANT_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
   }).formatToParts(d)
   const get = (t: string) => parts.find((p) => p.type === t)!.value
   return Number(`${get('year')}${get('month')}${get('day')}`)

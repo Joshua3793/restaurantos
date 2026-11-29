@@ -9,6 +9,7 @@ import {
   type TempUnit, type TempType, type TempHandlers, type TempDayMetrics, type HistoryReading,
 } from './temp-utils'
 import { TempEquipmentView } from './TempEquipmentView'
+import { useHydrated } from '@/lib/use-hydrated'
 
 type SheetState =
   | { kind: 'log'; uid: string }
@@ -45,6 +46,8 @@ export interface TempMobileProps {
 export function TempMobile(p: TempMobileProps) {
   const { units, metrics: m, handlers } = p
   const [sheet, setSheet] = useState<SheetState>(null)
+  // Today's date draws in the browser only (src/lib/use-hydrated.ts).
+  const hydrated = useHydrated()
 
   const openUnit = units.find(u => sheet?.kind === 'log' && u.id === sheet.uid)
 
@@ -55,7 +58,7 @@ export function TempMobile(p: TempMobileProps) {
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-ink tracking-[-0.02em]">Temp charts</h1>
           <p className="font-mono text-[10.5px] text-ink-3 mt-0.5 uppercase tracking-[0.02em]">
-            {new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · Log
+            {hydrated && <>{prettyDate(p.today)} · </>}Log
           </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">

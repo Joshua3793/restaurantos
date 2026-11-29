@@ -11,6 +11,7 @@ import { SubNav } from '@/components/layout/SubNav'
 import { PageHead } from '@/components/layout/PageHead'
 import { useStartData, type StartData } from './useStartData'
 import { greetingFor, crumbDate, personName, firstNameOf } from './parts'
+import { useHydrated } from '@/lib/use-hydrated'
 import {
   Lede, LastNight, PassItemDialog, StationTileWide, VALUE_TONE,
   ReportButton, numberRows, useInboxCount, usePassItem,
@@ -28,6 +29,8 @@ export function StartDesktop() {
   const d = useStartData()
   const firstName = firstNameOf(user?.name)
   const now = new Date()
+  // The clock and greeting draw in the browser only (src/lib/use-hydrated.ts).
+  const hydrated = useHydrated()
   const items = d.inbox?.items ?? []
   const { rows: top, more, nowCount: nowN } = topRows(items, DESKTOP_TOP)
   const feedCount = useInboxCount(d.rcId)
@@ -45,8 +48,8 @@ export function StartDesktop() {
       />
       <div className="p-4 md:p-6 md:px-8 max-w-[1240px] mx-auto w-full">
         <PageHead
-          crumbs={<><Clock size={12} /> PASS · {crumbDate(now)}{d.rcName && <> · {d.rcName.toUpperCase()}</>}</>}
-          title={<>Good {greetingFor(now)}{firstName && <>, <em className="font-fraunces italic font-medium text-gold-2">{firstName}</em></>}.</>}
+          crumbs={<><Clock size={12} /> PASS{hydrated && <> · {crumbDate(now)}</>}{d.rcName && <> · {d.rcName.toUpperCase()}</>}</>}
+          title={hydrated ? <>Good {greetingFor(now)}{firstName && <>, <em className="font-fraunces italic font-medium text-gold-2">{firstName}</em></>}.</> : <>&nbsp;</>}
           sub={
             <span className="flex flex-col items-start gap-2.5">
               <span className="text-[15px] text-ink-2">

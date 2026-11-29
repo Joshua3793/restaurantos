@@ -22,6 +22,7 @@ import { PhotoThumb } from '@/components/photos/PhotoField'
 import { UndoToast, type WasteToast } from '@/components/wastage/UndoToast'
 import type { WasteLogRow, WasteDraft, SaveResult } from '@/components/wastage/types'
 import { Plus, X, AlertTriangle, Search, Check, Trash2 } from 'lucide-react'
+import { useHydrated } from '@/lib/use-hydrated'
 
 // Lazy-load recharts — only renders when there are logs to display
 const WastageCharts = dynamic(() => import('@/components/wastage/WastageCharts'), { ssr: false, loading: () => null })
@@ -199,6 +200,8 @@ export default function WastagePage() {
   const [logs, setLogs] = useState<WasteLogRow[]>([])
   const [inventoryItems, setInventoryItems] = useState<WasteItem[]>([])
   const [reasonFilter, setReasonFilter] = useState('')
+  // The filter dates are today-relative: shown in the browser only (src/lib/use-hydrated.ts).
+  const hydrated = useHydrated()
   const [startDate, setStartDate] = useState(weekAgoKey)
   const [endDate, setEndDate] = useState(todayKey)
   const [showAdd, setShowAdd] = useState(false)
@@ -467,14 +470,14 @@ export default function WastagePage() {
         <div className="flex items-center gap-2">
           <input
             type="date"
-            value={startDate}
+            value={hydrated ? startDate : ''}
             onChange={e => setStartDate(e.target.value)}
             className="border border-line rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold"
           />
           <span className="text-ink-4 text-sm">to</span>
           <input
             type="date"
-            value={endDate}
+            value={hydrated ? endDate : ''}
             onChange={e => setEndDate(e.target.value)}
             className="border border-line rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold"
           />

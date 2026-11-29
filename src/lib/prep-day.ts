@@ -18,7 +18,8 @@
 // Toast sync; that one returns the 'YYYY-MM-DD' string those subsystems store,
 // this one also returns the Date marker the prep tables store.
 
-const RESTAURANT_TZ = 'America/Los_Angeles'
+import { RESTAURANT_TZ } from './restaurant-tz'
+
 const DAY_MS = 86_400_000
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 

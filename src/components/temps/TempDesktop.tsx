@@ -9,6 +9,7 @@ import {
   type HistoryReading, type TempGroupKey,
 } from './temp-utils'
 import { TempEquipmentView } from './TempEquipmentView'
+import { useHydrated } from '@/lib/use-hydrated'
 
 const RING_C = 2 * Math.PI * 44 // 276.46
 
@@ -60,12 +61,14 @@ export function TempDesktop(p: TempDesktopProps) {
   const { units, metrics, handlers, view, setView } = p
   const m = metrics
   const ringColor = m.flagged ? '#dc2626' : m.allClear ? '#16a34a' : '#d97706'
+  // Today's date draws in the browser only (src/lib/use-hydrated.ts).
+  const hydrated = useHydrated()
 
   return (
     <div className="hidden md:block">
       {/* status chrome strip */}
       <div className="bg-ink text-paper rounded-xl px-5 py-2.5 flex items-center gap-6 mb-4 -mt-1">
-        <ChromeItem label="Today" value={prettyDate(p.today)} />
+        <ChromeItem label="Today" value={hydrated ? prettyDate(p.today) : '\u00a0'} />
         <span className="w-px h-3.5 bg-ink-2" />
         <ChromeItem label="Logged" value={`${m.logged} / ${m.total}`} />
         <span className="w-px h-3.5 bg-ink-2" />

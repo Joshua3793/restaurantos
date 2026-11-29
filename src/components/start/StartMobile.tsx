@@ -6,6 +6,7 @@ import { PHONE_TOP, itemMeta, stationsDone, topRows, type PassRow } from '@/lib/
 import type { InboxItem } from '@/components/inbox/format'
 import { useStartData, type StartData } from './useStartData'
 import { greetingWord, crumbDate, firstNameOf, useCookName } from './parts'
+import { useHydrated } from '@/lib/use-hydrated'
 import { ChecklistCard } from './ChecklistCard'
 import {
   Lede, LastNight, PassItemDialog, StationTileSmall, VALUE_TONE,
@@ -26,6 +27,7 @@ export function StartMobile() {
   // the crew name loads so the greeting does not flip from one name to another.
   const firstName = cookName === undefined ? null : firstNameOf(cookName, user?.name)
   const now = new Date()
+  const hydrated = useHydrated()
   const items = d.inbox?.items ?? []
   const { rows: top, more, nowCount: nowN } = topRows(items, PHONE_TOP)
   const item = usePassItem(d.inbox?.tags ?? [], d.rcId, d.loadInbox)
@@ -34,11 +36,11 @@ export function StartMobile() {
     <div className="flex flex-col gap-4 pt-2">
       <header className="flex flex-col gap-1.5">
         <div className="font-mono text-[10.5px] tracking-[0.06em] text-ink-3">
-          {crumbDate(now)}{d.rcName && <> · {d.rcName.toUpperCase()}</>}
+          {hydrated && crumbDate(now)}{d.rcName && <> · {d.rcName.toUpperCase()}</>}
         </div>
         <h1 className="text-[28px] font-semibold tracking-[-0.03em] leading-[1.1]">
-          {greetingWord(now)}
-          {firstName && <>,{' '}<em className="font-fraunces italic font-medium text-gold-2">{firstName}</em></>}.
+          {hydrated ? <>{greetingWord(now)}
+          {firstName && <>,{' '}<em className="font-fraunces italic font-medium text-gold-2">{firstName}</em></>}.</> : <>&nbsp;</>}
         </h1>
         <p className="text-[15px] leading-[1.45] text-ink-2">
           <Lede d={d} nowCount={nowN} />

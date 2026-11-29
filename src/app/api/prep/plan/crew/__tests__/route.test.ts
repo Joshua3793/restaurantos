@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { NextRequest } from 'next/server'
+import { RESTAURANT_TZ } from '@/lib/restaurant-tz'
 
 // Who's on today — one row per kitchen per prep day (PrepCrewDay).
 const findUnique = vi.fn()
@@ -72,7 +73,7 @@ describe('PUT /api/prep/plan/crew', () => {
 
 describe('the planning day (evening planning for tomorrow)', () => {
   const key = (offsetDays: number) => new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
+    timeZone: RESTAURANT_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(new Date(Date.now() + offsetDays * 86_400_000))
   it('PUT with tomorrow stores the crew under tomorrow', async () => {
     const { PUT } = await import('../route')

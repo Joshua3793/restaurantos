@@ -7,8 +7,9 @@ import { fmtWasteQty } from './units'
 import { loggedAtOf, hasLoggedTime } from './logged-at'
 import type { WasteLogRow } from './types'
 import { PhotoThumb } from '@/components/photos/PhotoField'
+import { RESTAURANT_TZ } from '@/lib/restaurant-tz'
 
-const TIME = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' })
+const TIME = new Intl.DateTimeFormat('en-CA', { timeZone: RESTAURANT_TZ, hour: 'numeric', minute: '2-digit' })
 
 /** One waste entry on the phone: item, amount, reason in words, who, when. */
 export function WasteCard({

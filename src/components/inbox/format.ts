@@ -2,8 +2,8 @@
 // and the "What happened" wording. No React and no server imports, so it is
 // covered by `npm test` (src/components/inbox/__tests__/format.test.ts).
 import type { Severity, Status, TagLite } from '@/lib/inbox/rules'
+import { RESTAURANT_TZ } from '@/lib/restaurant-tz'
 
-const PACIFIC = 'America/Los_Angeles'
 const DAY_MS = 24 * 60 * 60 * 1000
 
 // ── API shapes (mirrors src/lib/inbox/store.ts, which is server-only) ──────
@@ -63,11 +63,11 @@ export type InboxView = 'open' | 'snoozed' | 'waiting' | 'done'
 // ── times ──────────────────────────────────────────────────────────────────
 
 const pacificDay = (d: Date) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: PACIFIC, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+  new Intl.DateTimeFormat('en-CA', { timeZone: RESTAURANT_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
 
 function parts(d: Date) {
   const p = new Intl.DateTimeFormat('en-US', {
-    timeZone: PACIFIC, weekday: 'short', day: 'numeric', month: 'short',
+    timeZone: RESTAURANT_TZ, weekday: 'short', day: 'numeric', month: 'short',
     hour: 'numeric', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(d)
   const get = (t: string) => p.find(x => x.type === t)?.value ?? ''

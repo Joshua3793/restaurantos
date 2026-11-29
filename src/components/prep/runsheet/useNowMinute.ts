@@ -3,11 +3,10 @@
 // Ticks every 30s and exposes both an epoch (`nowMs`, for elapsed-timer math on
 // a WorkingRow's elapsed timer) and minutes-since-Pacific-local-midnight (`nowMin`, the
 // basis every start-by comparison in the ladder uses). The restaurant runs on
-// Pacific time regardless of server/browser TZ — mirrors the businessDateLocal
-// convention in src/lib/eod-close.ts rather than reinventing the math.
+// restaurant time (RESTAURANT_TZ, src/lib/restaurant-tz.ts) regardless of
+// server/browser zone.
 import { useState, useEffect } from 'react'
-
-const RESTAURANT_TZ = 'America/Los_Angeles'
+import { RESTAURANT_TZ } from '@/lib/restaurant-tz'
 
 // Minutes since Pacific-local midnight for the given instant.
 export function pacificMinuteOfDay(ms: number): number {
