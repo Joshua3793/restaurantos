@@ -69,17 +69,8 @@ export async function POST(req: NextRequest) {
       : null
 
     if (device?.status === 'APPROVED') {
-      const { userId, email } = await ensurePinUser(cook)
-      const sessionCookies = await mintSession(req, email, userId)
+      const res = await signInResponse(req, cook, keys, token)
       await prisma.pinDevice.update({ where: { id: device.id }, data: { lastUsedAt: new Date() } })
-      await recordAttempt(keys, true)
-      const res = NextResponse.json({ signedIn: true })
-      for (const { name: cookieName, value, options } of sessionCookies) {
-        res.cookies.set(cookieName, value, options)
-      }
-      // Refresh the phone cookie (same token, full 400 days) on every approved
-      // sign-in: requireSession needs it on every API call (RULING P9).
-      if (token) res.cookies.set(PIN_DEVICE_COOKIE, token, pinDeviceCookieOptions())
       return res
     }
 
@@ -92,6 +83,49 @@ export async function POST(req: NextRequest) {
     if (device?.status === 'REJECTED') {
       await recordAttempt(keys, true)
       return NextResponse.json({ rejected: true, name })
+    }
+
+    // A cook a manager has already OK'd on some phone is trusted on any phone:
+    // phones that lose their memory (private tabs, links opened inside a
+    // messaging app, a second browser) no longer need a manager every morning.
+    // A phone a manager removed (REVOKED) still asks; removing all of a cook's
+    // phones in Setup → Sign-ins puts them back to asking everywhere.
+    if (device?.status !== 'REVOKED') {
+      const known = await prisma.pinDevice.findFirst({
+        where: { cookId: cook.id, status: 'APPROVED' },
+        orderBy: { approvedAt: 'desc' },
+        select: { approvedByName: true },
+      })
+      if (known) {
+        const deviceToken = token ?? newDeviceToken()
+        const hash = tokenHash ?? hashToken(deviceToken)
+        const approval = {
+          status: 'APPROVED' as const,
+          approvedAt: new Date(),
+          approvedById: null,
+          approvedByName: `${known.approvedByName?.trim() || 'a manager'} (earlier phone)`,
+          lastUsedAt: new Date(),
+        }
+        let approved = false
+        if (device?.status === 'PENDING') {
+          // Conditional: a manager's no that landed meanwhile wins.
+          const { count } = await prisma.pinDevice.updateMany({
+            where: { tokenHash: hash, cookId: cook.id, status: 'PENDING' },
+            data: approval,
+          })
+          approved = count > 0
+        } else if (!device) {
+          // `update: {}` — a row another request made meanwhile is left alone.
+          const row = await prisma.pinDevice.upsert({
+            where: { tokenHash_cookId: { tokenHash: hash, cookId: cook.id } },
+            create: { tokenHash: hash, cookId: cook.id, label: deviceLabel(req.headers.get('user-agent')), ...approval },
+            update: {},
+            select: { status: true },
+          })
+          approved = row.status === 'APPROVED'
+        }
+        if (approved) return signInResponse(req, cook, keys, deviceToken)
+      }
     }
 
     const staleBefore = new Date(Date.now() - PENDING_MAX_AGE_MS)
@@ -149,6 +183,28 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return pinErrorResponse('POST /api/auth/pin', e, [pin, token])
   }
+}
+
+/**
+ * A normal session for `cook` on this phone (cookies set) → { signedIn: true }.
+ * The phone cookie is (re)set with the full 400 days on every sign-in:
+ * requireSession needs it on every API call (RULING P9).
+ */
+async function signInResponse(
+  req: NextRequest,
+  cook: { id: string; name: string; lastName: string | null; userId: string | null },
+  keys: string[],
+  token: string | null,
+): Promise<NextResponse> {
+  const { userId, email } = await ensurePinUser(cook)
+  const sessionCookies = await mintSession(req, email, userId)
+  await recordAttempt(keys, true)
+  const res = NextResponse.json({ signedIn: true })
+  for (const { name: cookieName, value, options } of sessionCookies) {
+    res.cookies.set(cookieName, value, options)
+  }
+  if (token) res.cookies.set(PIN_DEVICE_COOKIE, token, pinDeviceCookieOptions())
+  return res
 }
 
 /** Pending requests kept per cook; older ones are dropped as new ones come in. */

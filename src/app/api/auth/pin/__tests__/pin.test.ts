@@ -6,6 +6,7 @@ import { PinError } from '@/lib/pin/errors'
 // ── Prisma ────────────────────────────────────────────────────────────────
 const cookFindFirst = vi.fn()
 const deviceFindUnique = vi.fn()
+const deviceFindFirst = vi.fn()
 const deviceUpsert = vi.fn()
 const deviceUpdate = vi.fn()
 const deviceFindMany = vi.fn()
@@ -20,6 +21,7 @@ vi.mock('@/lib/prisma', () => ({
     cook: { findFirst: (...a: unknown[]) => cookFindFirst(...a) },
     pinDevice: {
       findUnique: (...a: unknown[]) => deviceFindUnique(...a),
+      findFirst: (...a: unknown[]) => deviceFindFirst(...a),
       upsert: (...a: unknown[]) => deviceUpsert(...a),
       update: (...a: unknown[]) => deviceUpdate(...a),
       findMany: (...a: unknown[]) => deviceFindMany(...a),
@@ -89,6 +91,7 @@ beforeEach(() => {
   attemptDeleteMany.mockResolvedValue({ count: 0 })
   cookFindFirst.mockResolvedValue(null)
   deviceFindUnique.mockResolvedValue(null)
+  deviceFindFirst.mockResolvedValue(null)
   deviceUpsert.mockImplementation(async (a: { create: object }) => ({ id: 'd1', ...a.create }))
   deviceUpdate.mockResolvedValue({})
   deviceFindMany.mockResolvedValue([])
@@ -499,6 +502,77 @@ describe('POST /api/auth/pin', () => {
     expect(setCookie).toMatch(/SameSite=lax/i)
     // The session cookies still ride along.
     expect(res.cookies.get('sb-x-auth-token')?.value).toBe('session-value')
+  })
+
+  describe("a cook OK'd before, on a phone the app doesn't know", () => {
+    beforeEach(() => {
+      cookFindFirst.mockResolvedValue(sam)
+      deviceFindFirst.mockResolvedValue({ approvedByName: 'Liam' })
+    })
+
+    it('still asks "is this you?" first, nothing written', async () => {
+      const res = await signIn({ pin: '1234' })
+      expect(await res.json()).toEqual({ needsConfirm: true, name: 'Sam L.' })
+      expect(deviceUpsert).not.toHaveBeenCalled()
+      expect(mintSession).not.toHaveBeenCalled()
+    })
+
+    it('confirm on a new phone → OK’d by itself and signed in, no manager needed', async () => {
+      const res = await signIn({ pin: '1234', confirm: true })
+      expect(await res.json()).toEqual({ signedIn: true })
+      expect(deviceFindFirst.mock.calls[0][0].where).toEqual({ cookId: 'c1', status: 'APPROVED' })
+      const token = res.cookies.get('pin_device')!.value
+      expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
+      expect(res.headers.get('set-cookie') ?? '').toContain(`Max-Age=${400 * 24 * 3600}`)
+      const arg = deviceUpsert.mock.calls[0][0]
+      expect(arg.where).toEqual({ tokenHash_cookId: { tokenHash: hashToken(token), cookId: 'c1' } })
+      expect(arg.create).toMatchObject({
+        tokenHash: hashToken(token), cookId: 'c1', label: 'iPhone', status: 'APPROVED', approvedByName: 'Liam (earlier phone)',
+      })
+      expect(arg.update).toEqual({})
+      expect(mintSession).toHaveBeenCalledTimes(1)
+      expect(res.cookies.get('sb-x-auth-token')?.value).toBe('session-value')
+    })
+
+    it('a waiting request on this phone is OK’d in place and signed in', async () => {
+      deviceFindUnique.mockResolvedValue({ id: 'd1', status: 'PENDING', createdAt: new Date() })
+      deviceUpdateMany.mockResolvedValue({ count: 1 })
+      const res = await signIn({ pin: '1234', confirm: true }, { cookie: `pin_device=${TOKEN}` })
+      expect(await res.json()).toEqual({ signedIn: true })
+      expect(deviceUpdateMany.mock.calls[0][0].where).toEqual({ tokenHash: HASH, cookId: 'c1', status: 'PENDING' })
+      expect(deviceUpdateMany.mock.calls[0][0].data.status).toBe('APPROVED')
+      expect(res.cookies.get('pin_device')?.value).toBe(TOKEN)
+    })
+
+    it('a phone a manager removed still asks a manager', async () => {
+      deviceFindUnique.mockResolvedValue({ id: 'd1', status: 'REVOKED', createdAt: new Date() })
+      deviceUpdateMany.mockResolvedValue({ count: 1 })
+      const res = await signIn({ pin: '1234', confirm: true }, { cookie: `pin_device=${TOKEN}` })
+      expect(await res.json()).toMatchObject({ pending: true })
+      expect(deviceFindFirst).not.toHaveBeenCalled()
+      expect(mintSession).not.toHaveBeenCalled()
+    })
+
+    it('a phone a manager said no to stays no', async () => {
+      deviceFindUnique.mockResolvedValue({ id: 'd1', status: 'REJECTED', createdAt: new Date() })
+      const res = await signIn({ pin: '1234', confirm: true }, { cookie: `pin_device=${TOKEN}` })
+      expect(await res.json()).toEqual({ rejected: true, name: 'Sam L.' })
+      expect(mintSession).not.toHaveBeenCalled()
+    })
+
+    it('a row that was made meanwhile and is not OK’d → falls back to asking', async () => {
+      deviceUpsert.mockResolvedValueOnce({ status: 'PENDING' })
+      const res = await signIn({ pin: '1234', confirm: true })
+      expect(await res.json()).toMatchObject({ pending: true })
+      expect(mintSession).not.toHaveBeenCalled()
+    })
+  })
+
+  it('a cook never OK’d anywhere still waits for a manager', async () => {
+    cookFindFirst.mockResolvedValue(sam)
+    const res = await signIn({ pin: '1234', confirm: true })
+    expect(await res.json()).toMatchObject({ pending: true })
+    expect(mintSession).not.toHaveBeenCalled()
   })
 
   it("a phone OK'd for cook A, used with cook B's PIN → needsConfirm, no session", async () => {
