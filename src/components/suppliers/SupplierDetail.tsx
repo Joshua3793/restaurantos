@@ -141,7 +141,7 @@ export function SupplierDetail({ supplierId, onEdit, onDelete, supplier }: Props
                       </div>
                       <p className="text-xs text-ink-4 mt-0.5">
                         {formatCurrency(pc.oldPrice)} → <span className="font-semibold text-ink-2">{formatCurrency(pc.newPrice)}</span>
-                        {' · '}{pc.date}
+                        {pc.unit && <> /{pc.unit}</>}{' · '}{pc.date}
                       </p>
                     </div>
                   ))}
