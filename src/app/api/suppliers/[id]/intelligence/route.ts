@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { PRICING_SELECT } from '@/lib/item-model'
+import { PRICING_SELECT, asChainItem } from '@/lib/item-model'
+import { alertBuyingPrice } from '@/lib/price-alert-display'
 import { lastCost } from '@/lib/cost-basis'
 import { requireSession, AuthError } from '@/lib/auth'
 
@@ -53,7 +54,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
           newPrice: true,
           changePct: true,
           createdAt: true,
-          inventoryItem: { select: { itemName: true } },
+          inventoryItem: { select: { itemName: true, ...PRICING_SELECT } },
         },
         orderBy: { createdAt: 'desc' },
       }),
@@ -75,13 +76,19 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     yearSpend: Number(yearAgg._sum.total ?? 0),
     yearInvoiceCount: yearCount,
     lastApprovedAt: lastSession?.approvedAt?.toISOString() ?? null,
-    priceChanges: priceAlerts.map(a => ({
-      itemName: a.inventoryItem.itemName,
-      oldPrice: Number(a.previousPrice),
-      newPrice: Number(a.newPrice),
-      pctChange: Number(a.changePct),
-      date: a.createdAt.toISOString().split('T')[0],
-    })),
+    // Stored prices are $ per gram/ml/each — restate them per the unit the
+    // item is bought in (per case, per lb …). Same factor on both prices.
+    priceChanges: priceAlerts.map(a => {
+      const bp = alertBuyingPrice(a, asChainItem(a.inventoryItem))
+      return {
+        itemName: a.inventoryItem.itemName,
+        oldPrice: bp.previous ?? Number(a.previousPrice),
+        newPrice: bp.next ?? Number(a.newPrice),
+        unit: bp.unit,
+        pctChange: Number(a.changePct),
+        date: a.createdAt.toISOString().split('T')[0],
+      }
+    }),
     items: items.map(i => ({
       id: i.id,
       itemName: i.itemName,

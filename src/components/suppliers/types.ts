@@ -25,6 +25,7 @@ export interface PriceChange {
   itemName: string
   oldPrice: number
   newPrice: number
+  unit: string       // the unit both prices are quoted per (case, lb, each …)
   pctChange: number  // positive = increase
   date: string       // ISO date string
 }

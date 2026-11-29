@@ -4,6 +4,8 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { netSalesForecast } from '@/lib/eod-forecast'
 import { businessDateLocal } from '@/lib/eod-close'
+import { PRICING_SELECT, asChainItem } from '@/lib/item-model'
+import { alertBuyingPrice } from '@/lib/price-alert-display'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,7 +67,7 @@ export async function GET(req: NextRequest) {
       take: 6,
       select: {
         id: true, previousPrice: true, newPrice: true, changePct: true, direction: true,
-        inventoryItem: { select: { itemName: true } },
+        inventoryItem: { select: { itemName: true, ...PRICING_SELECT } },
       },
     }),
     // Food cost $ today = purchases dated today (by invoice date, the basis used elsewhere).
@@ -117,14 +119,20 @@ export async function GET(req: NextRequest) {
     cost: Number(w.costImpact),
   }))
 
-  const priceFlags = priceAlerts.map(p => ({
-    id: p.id,
-    name: p.inventoryItem?.itemName ?? 'Unknown item',
-    pct: p.changePct == null ? null : Number(p.changePct),
-    direction: p.direction,
-    previousPrice: Number(p.previousPrice),
-    newPrice: Number(p.newPrice),
-  }))
+  // Stored prices are $ per gram/ml/each — restate them per the unit the item
+  // is bought in (per case, per lb …). Same factor on both, so pct is unchanged.
+  const priceFlags = priceAlerts.map(p => {
+    const bp = p.inventoryItem ? alertBuyingPrice(p, asChainItem(p.inventoryItem)) : null
+    return {
+      id: p.id,
+      name: p.inventoryItem?.itemName ?? 'Unknown item',
+      pct: p.changePct == null ? null : Number(p.changePct),
+      direction: p.direction,
+      previousPrice: bp?.previous ?? Number(p.previousPrice),
+      newPrice: bp?.next ?? Number(p.newPrice),
+      unit: bp?.unit ?? null,
+    }
+  })
 
   // Net-sales forecast: only meaningful for a specific RC (summing per-RC forecasts
   // across "all"/location scope isn't meaningful for MVP), so only compute when a

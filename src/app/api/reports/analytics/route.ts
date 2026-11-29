@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { volatilityOf, stabilityOf, scanLinePricePerBase, offerPricePerBase } from '@/lib/supplier-offers'
-import { PRICING_SELECT } from '@/lib/item-model'
+import { PRICING_SELECT, asChainItem } from '@/lib/item-model'
+import { alertBuyingPrice } from '@/lib/price-alert-display'
 import { lastCost } from '@/lib/cost-basis'
 import { PRIMARY_SUPPLIER_INCLUDE, withSupplier } from '@/lib/item-supplier'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
@@ -222,7 +223,7 @@ async function getInventory(ctx: Ctx) {
     // item-level, not revenue-center-specific). Windowed by the selected range.
     prisma.priceAlert.findMany({
       where: { createdAt: win },
-      include: { inventoryItem: { select: { itemName: true, category: true, ...PRIMARY_SUPPLIER_INCLUDE } },
+      include: { inventoryItem: { select: { itemName: true, category: true, ...PRICING_SELECT, ...PRIMARY_SUPPLIER_INCLUDE } },
         session: { select: { supplierName: true, invoiceDate: true } } },
       orderBy: { changePct: 'desc' },
     }),
@@ -282,16 +283,22 @@ async function getInventory(ctx: Ctx) {
   const topPriceChanges = priceAlerts
     .sort((a, b) => Math.abs(Number(b.changePct)) - Math.abs(Number(a.changePct)))
     .slice(0, 10)
-    .map(a => ({
-      item:        a.inventoryItem.itemName,
-      category:    a.inventoryItem.category,
-      supplier:    a.session?.supplierName ?? a.inventoryItem.supplier?.name ?? '—',
-      previousPrice: Number(a.previousPrice),
-      newPrice:    Number(a.newPrice),
-      changePct:   Number(a.changePct),
-      direction:   a.direction,
-      date:        a.createdAt,
-    }))
+    .map(a => {
+      // Stored prices are $ per gram/ml/each — restate them per the unit the
+      // item is bought in (per case, per lb …). Same factor on both prices.
+      const bp = alertBuyingPrice(a, asChainItem(a.inventoryItem))
+      return {
+        item:        a.inventoryItem.itemName,
+        category:    a.inventoryItem.category,
+        supplier:    a.session?.supplierName ?? a.inventoryItem.supplier?.name ?? '—',
+        previousPrice: bp.previous ?? Number(a.previousPrice),
+        newPrice:    bp.next ?? Number(a.newPrice),
+        unit:        bp.unit,
+        changePct:   Number(a.changePct),
+        direction:   a.direction,
+        date:        a.createdAt,
+      }
+    })
 
   // Suppliers with most price changes
   const supplierChanges: Record<string, { ups: number; downs: number; totalChangePct: number }> = {}

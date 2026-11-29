@@ -34,7 +34,7 @@ export default function InventoryTab() {
   if (!data) return <div className="space-y-6">{picker}<EmptyState message="Failed to load inventory data" /></div>
 
   const summary = data.summary as { totalValue: number; totalItems: number; notCounted30: number; priceChanges: number; priceIncreases: number; priceDecreases: number }
-  const topPriceChanges = (data.topPriceChanges as { item: string; category: string; supplier: string; previousPrice: number; newPrice: number; changePct: number; direction: string }[]) ?? []
+  const topPriceChanges = (data.topPriceChanges as { item: string; category: string; supplier: string; previousPrice: number; newPrice: number; unit?: string; changePct: number; direction: string }[]) ?? []
   const supplierVol = (data.supplierVolatility as { name: string; changes: number; ups: number; downs: number; avgChange: number }[]) ?? []
   const topValueItems = (data.topValueItems as { name: string; category: string; supplier: string; value: number; stock: number }[]) ?? []
   const valueTrend = (data.valueTrend as { label: string; date: string; value: number }[]) ?? []
@@ -130,7 +130,7 @@ export default function InventoryTab() {
                     <td className="py-2.5 pr-3 text-ink-3 text-xs">{r.category}</td>
                     <td className="py-2.5 pr-3 text-ink-3 text-xs hidden sm:table-cell">{r.supplier}</td>
                     <td className="py-2.5 pr-3 text-right text-ink-3 text-xs">{formatCurrency(r.previousPrice)}</td>
-                    <td className="py-2.5 pr-3 text-right text-ink-2 font-medium">{formatCurrency(r.newPrice)}</td>
+                    <td className="py-2.5 pr-3 text-right text-ink-2 font-medium">{formatCurrency(r.newPrice)}{r.unit && <span className="text-ink-4 text-xs font-normal"> /{r.unit}</span>}</td>
                     <td className="py-2.5 text-right">
                       <span className={`font-bold text-sm ${r.direction === 'UP' ? 'text-red' : 'text-green-text'}`}>
                         {r.direction === 'UP' ? '+' : ''}{Number(r.changePct).toFixed(1)}%
