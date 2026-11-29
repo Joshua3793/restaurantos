@@ -35,6 +35,7 @@ import type { BlockedLine } from '@/lib/invoice/approve-outcome'
 import { aggregateSaveResult } from '@/lib/invoice/save-status'
 import { isBridgeable } from '@/lib/invoice/classify'
 import { formatCurrency } from '@/lib/invoice/formatters'
+import { checkInvoiceDate, describeInvoiceDateIssue } from '@/lib/invoice-date-check'
 import { formatPricePerBase } from '@/lib/utils'
 import {
   DIMENSION_BASE, pricePerBaseUnit, basePerUnit, validateChainItem, dimensionOf,
@@ -172,10 +173,13 @@ function formatInvoiceDay(ymd: string): string | null {
 function InvoiceIdentityFields({
   invoiceNumber,
   invoiceDate,
+  uploadedAt,
   onChange,
 }: {
   invoiceNumber: string | null
   invoiceDate: string | null
+  /** Session createdAt — the date is judged against the upload, not today. */
+  uploadedAt: string
   onChange: (patch: { invoiceNumber?: string | null; invoiceDate?: string | null }) => void
 }) {
   const [numDraft, setNumDraft] = useState(invoiceNumber ?? '')
@@ -187,12 +191,12 @@ function InvoiceIdentityFields({
   }
 
   const dayLabel = invoiceDate ? formatInvoiceDay(invoiceDate) : null
-  // Today in Pacific, as YYYY-MM-DD (en-CA formats that way).
-  const todayPacific = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' })
-  const isFuture = !!invoiceDate && invoiceDate > todayPacific
-  // A swapped day/month lands months off, so flag a date well behind today too.
-  const oldCutoff = new Date(Date.parse(`${todayPacific}T00:00:00Z`) - 45 * 86_400_000).toISOString().slice(0, 10)
-  const isOld = !!invoiceDate && invoiceDate < oldCutoff
+  // Judged against the UPLOAD day (an invoice scanned the week it arrived), so a
+  // wrong year — Sysco 2025-11-19 uploaded 2026-11-23 — is caught even when the
+  // invoice is reviewed late. Same rule the dated-invoice audit script uses.
+  const issue = checkInvoiceDate(invoiceDate, uploadedAt)
+  const isFuture = issue?.kind === 'future'
+  const isOld = issue?.kind === 'far'
 
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-[5px] font-mono text-[11px] text-ink-3">
@@ -221,7 +225,21 @@ function InvoiceIdentityFields({
       {dayLabel && <span className="text-ink-3 whitespace-nowrap">{dayLabel}</span>}
       {!invoiceDate && <span className="text-gold-2 whitespace-nowrap">No date, pick one</span>}
       {isFuture && <span className="text-gold-2 whitespace-nowrap">Future date?</span>}
-      {isOld && <span className="text-gold-2 whitespace-nowrap">Over 45 days old?</span>}
+      {isOld && (
+        <span className="text-gold-2 whitespace-nowrap">
+          {Math.abs(issue!.daysFromUpload)} days {issue!.daysFromUpload < 0 ? 'before' : 'after'} upload?
+        </span>
+      )}
+      {issue?.suggestion && (
+        <button
+          type="button"
+          onClick={() => onChange({ invoiceDate: issue.suggestion })}
+          title={`Change the date to ${issue.suggestion}`}
+          className="px-1.5 py-[2px] rounded border border-gold text-ink-2 bg-gold/10 hover:bg-gold/20 whitespace-nowrap"
+        >
+          Use {issue.suggestion.slice(0, 4)}
+        </button>
+      )}
     </div>
   )
 }
@@ -315,6 +333,7 @@ function InvoiceHeader({
           <InvoiceIdentityFields
             invoiceNumber={session.invoiceNumber}
             invoiceDate={session.invoiceDate}
+            uploadedAt={session.createdAt}
             onChange={onIdentityChange}
           />
           <div className="mt-2">
@@ -1050,6 +1069,19 @@ export function InvoiceReviewDrawer({
   // ── Approve ─────────────────────────────────────────────────────────────────
   const handleApprove = async (force = false) => {
     if (!session) return
+
+    // Date guard: spend lands in the food-cost period of the invoice's own date, so
+    // a misread year or month quietly moves the money. Ask before it's written.
+    if (!force && session.invoiceDate) {
+      const issue = checkInvoiceDate(session.invoiceDate, session.createdAt)
+      if (issue) {
+        const fix = issue.suggestion
+          ? `\n\nIf only the year is wrong, cancel and press "Use ${issue.suggestion.slice(0, 4)}" next to the date.`
+          : '\n\nCancel to correct the date next to the invoice number.'
+        const ok = window.confirm(`${describeInvoiceDateIssue(session.invoiceDate, issue)}${fix}\n\nApprove with this date anyway?`)
+        if (!ok) return
+      }
+    }
 
     // Untracked-spend guard: a PENDING line (unmatched, or a low-confidence match the
     // user never confirmed) is SKIPPED by approve — its money is paid but its stock is

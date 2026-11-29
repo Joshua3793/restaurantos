@@ -6,7 +6,8 @@ import { PRICING_SELECT } from '@/lib/item-model'
 import { listedPrice, withLastCost } from '@/lib/cost-basis'
 import { offerListedPrice } from '@/lib/offer-price'
 import { offerPricePerBase } from '@/lib/supplier-offers'
-import { resolvePurchaseDate, parseInvoiceDate } from '@/lib/purchase-date'
+import { parseInvoiceDate } from '@/lib/purchase-date'
+import { redateSession } from '@/lib/invoice-redate'
 import { deleteSession, RollbackRefused } from '@/lib/invoice/rollback-load'
 
 // `deleteSession`'s rollback transaction is given 30s of headroom
@@ -196,15 +197,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   // Only for a session that already HAS a resolved date: an unapproved one gets its
   // purchaseDate from the approve route, and writing one early would mark it as
   // received before anyone approved it.
-  let purchaseDate: Date | undefined
+  //
+  // Split clones (child sessions made at approve for other revenue centers) carry
+  // their own copy of both dates and their lines are what COGS counts, so the
+  // correction goes through redateSession, which moves parent + clones together.
   if (body.invoiceDate !== undefined) {
-    const existing = await prisma.invoiceSession.findUnique({
-      where:  { id: params.id },
-      select: { purchaseDate: true, approvedAt: true, createdAt: true },
-    })
-    if (existing?.purchaseDate) {
-      purchaseDate = resolvePurchaseDate(body.invoiceDate, existing.approvedAt, existing.createdAt)
-    }
+    await redateSession(prisma, params.id, body.invoiceDate)
   }
 
   // Update session header
@@ -212,8 +210,6 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     where: { id: params.id },
     data: {
       supplierName:    body.supplierName,
-      invoiceDate:     body.invoiceDate,
-      purchaseDate,
       invoiceNumber:   body.invoiceNumber,
       subtotal:        body.subtotal !== undefined ? body.subtotal : undefined,
       tax:             body.tax !== undefined ? body.tax : undefined,
