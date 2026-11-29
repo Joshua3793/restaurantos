@@ -5,6 +5,7 @@
 import { EVERY_DAY, shiftMinutes, type Phase } from './rules'
 import { snapshotLines, type LineCreate } from './snapshot'
 import { chipOrder, type EditItem, type EditStation, type EditView } from './edit-format'
+import { RESTAURANT_TZ } from '../restaurant-tz'
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 
@@ -46,7 +47,7 @@ const PREVIEW_WEEK = ['2024-01-01', '2024-01-02', '2024-01-03', '2024-01-04', '2
 
 /** Monday = 0 … Sunday = 6, for a JS Date in the restaurant's week. */
 export function weekdayIndex(d: Date): number {
-  const name = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short' }).format(d)
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: RESTAURANT_TZ, weekday: 'short' }).format(d)
   return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(name)
 }
 

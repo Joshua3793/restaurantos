@@ -4,6 +4,7 @@
 import type { Role } from '@prisma/client'
 import { atLeast } from '@/lib/roles'
 import { pacificDate } from '@/lib/checklists/rules'
+import { RESTAURANT_TZ, RESTAURANT_UTC_OFFSET_HOURS } from '@/lib/restaurant-tz'
 
 export type Severity = 'NOW' | 'TODAY' | 'FYI'
 export type Status = 'OPEN' | 'SNOOZED' | 'WAITING' | 'DONE'
@@ -30,8 +31,6 @@ export type ItemLite = {
   createdAt: string
 }
 
-const TZ = 'America/Los_Angeles'
-
 /**
  * How a system alert meets its live condition.
  * - no item + present: create
@@ -56,18 +55,9 @@ export function reconcile(
   return { action: present ? 'none' : 'clear' }
 }
 
-/** Does `d` read as 05:00 on the given Pacific calendar day? */
-function isFiveAmOn(d: Date, ymd: string): boolean {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: TZ, hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
-  }).formatToParts(d)
-  const get = (t: string) => Number(parts.find(p => p.type === t)?.value)
-  return pacificDate(d) === ymd && get('hour') === 5 && get('minute') === 0
-}
-
 /** The Pacific wall-clock hour (0–23) of `d`. */
 function pacificHour(d: Date): number {
-  const h = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', hourCycle: 'h23' })
+  const h = new Intl.DateTimeFormat('en-US', { timeZone: RESTAURANT_TZ, hour: 'numeric', hourCycle: 'h23' })
     .formatToParts(d).find(p => p.type === 'hour')?.value
   return Number(h)
 }
@@ -84,21 +74,16 @@ export function beforeOpening(now: Date): boolean {
 }
 
 /**
- * The next 05:00 Pacific — the coming opening (DST-safe). Before 05:00 that is
- * this Pacific date (a closer snoozing at 00:30 wakes at this morning's
- * opening, not a day later); from 05:00 on it is the next Pacific date.
+ * The next 05:00 restaurant time — the coming opening. Before 05:00 that is
+ * this restaurant date (a closer snoozing at 00:30 wakes at this morning's
+ * opening, not a day later); from 05:00 on it is the next restaurant date.
+ * BC stays on UTC-7 all year (src/lib/restaurant-tz.ts), so 05:00 local is
+ * always 12:00Z — no daylight-saving switch to search for.
  */
 export function snoozeUntilTomorrow(now: Date): Date {
   const [y, m, d] = pacificDate(now).split('-').map(Number)
-  const next = new Date(Date.UTC(y, m - 1, beforeOpening(now) ? d : d + 1))
-  const ymd = next.toISOString().slice(0, 10)
-  // Pacific is UTC-7 (PDT) or UTC-8 (PST): 05:00 local is 12:00Z or 13:00Z.
-  for (const offset of [7, 8]) {
-    const cand = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth(), next.getUTCDate(), 5 + offset))
-    if (isFiveAmOn(cand, ymd)) return cand
-  }
-  // Unreachable for America/Los_Angeles; keep a sane answer anyway.
-  return new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth(), next.getUTCDate(), 13))
+  const day = beforeOpening(now) ? d : d + 1
+  return new Date(Date.UTC(y, m - 1, day, DAY_STARTS_AT - RESTAURANT_UTC_OFFSET_HOURS))
 }
 
 /** OPEN or WAITING, or SNOOZED once its snooze time has passed. */

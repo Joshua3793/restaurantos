@@ -100,12 +100,12 @@ describe('closeBusinessDate (the day a close belongs to)', () => {
   })
 
   it('rolls to the new day at 05:00, like the station closing lists', () => {
-    expect(closeBusinessDate(new Date('2026-11-18T12:59:00Z'))).toBe('2026-11-17') // 04:59
-    expect(closeBusinessDate(new Date('2026-11-18T13:00:00Z'))).toBe('2026-11-18') // 05:00
+    expect(closeBusinessDate(new Date('2026-11-18T11:59:00Z'))).toBe('2026-11-17') // 04:59 (UTC−7)
+    expect(closeBusinessDate(new Date('2026-11-18T12:00:00Z'))).toBe('2026-11-18') // 05:00
   })
 
   it('an evening close is that calendar day', () => {
-    expect(closeBusinessDate(new Date('2026-11-17T23:00:00Z'))).toBe('2026-11-17') // 15:00
+    expect(closeBusinessDate(new Date('2026-11-17T23:00:00Z'))).toBe('2026-11-17') // 16:00
   })
 })
 

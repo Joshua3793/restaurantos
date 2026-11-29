@@ -14,6 +14,7 @@ import { ChecklistTabs } from '@/components/checklists/ChecklistTabs'
 import { CloseTheDay } from '@/components/checklists/CloseTheDay'
 import { PhotoThumb } from '@/components/photos/PhotoField'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { RESTAURANT_TZ } from '@/lib/restaurant-tz'
 
 // /checklist/today — LEAD+ board: every station's opening / closing progress
 // for today's shift, plus the open flagged problems. Phone: one fluid column of
@@ -46,7 +47,6 @@ async function call<T>(url: string, init?: RequestInit): Promise<Result<T>> {
 
 const parsePhase = (p: string | null): Phase | null => (p === 'OPEN' || p === 'CLOSE' ? p : null)
 
-const PACIFIC = 'America/Los_Angeles'
 
 /** '2026-10-29' → 'WED 29 OCT'. */
 function crumbDay(businessDate: string): string {
@@ -60,14 +60,14 @@ function crumbDay(businessDate: string): string {
 const hhmm = (d: Date) => pacificHHMM(d).replace(/^0/, '')
 
 const pacificDay = (d: Date) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: PACIFIC, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+  new Intl.DateTimeFormat('en-CA', { timeZone: RESTAURANT_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
 
 /** A time today reads '7:31'; an earlier day reads 'Tue 28 Oct 7:31'. */
 function whenLabel(iso: string | null, now: Date): string | null {
   if (!iso) return null
   const d = new Date(iso)
   if (pacificDay(d) === pacificDay(now)) return hhmm(d)
-  const day = new Intl.DateTimeFormat('en-US', { timeZone: PACIFIC, weekday: 'short', day: 'numeric', month: 'short' }).formatToParts(d)
+  const day = new Intl.DateTimeFormat('en-US', { timeZone: RESTAURANT_TZ, weekday: 'short', day: 'numeric', month: 'short' }).formatToParts(d)
   const get = (t: string) => day.find(p => p.type === t)?.value ?? ''
   return `${get('weekday')} ${get('day')} ${get('month')} ${hhmm(d)}`
 }

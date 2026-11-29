@@ -17,6 +17,7 @@ import {
   type RecipeStage, type StageAt, type RestState, type StageEvent,
 } from './prep-stages'
 import { cadenceNudge, shelfLifeCap, keepableQty, type CadenceStats } from './prep-cadence'
+import { RESTAURANT_TZ } from './restaurant-tz'
 
 export type { PrepUrgency }
 export { urgencyToPriority }
@@ -67,8 +68,6 @@ export interface PipelineInfo {
   /** when the next hands-on work can begin — now for a hands-on stage, the rest's ready time otherwise */
   nextActiveAt: string | null
 }
-
-const RESTAURANT_TZ = 'America/Los_Angeles'
 
 /** "07:30" today, "Thu 07:30" another day — the restaurant's clock. */
 export function fmtPipelineReady(iso: string, nowMs: number = Date.now()): string {

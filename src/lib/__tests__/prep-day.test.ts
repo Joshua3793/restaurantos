@@ -15,9 +15,9 @@ describe('prepDayKey — restaurant (Pacific) calendar day', () => {
     expect(prepDayKey(new Date('2026-08-15T07:00:00Z'))).toBe('2026-08-15') // 00:00 PDT
   })
 
-  it('tracks the DST offset in winter (PST, UTC−8)', () => {
-    expect(prepDayKey(new Date('2026-01-15T07:59:00Z'))).toBe('2026-01-14') // 23:59 PST
-    expect(prepDayKey(new Date('2026-01-15T08:00:00Z'))).toBe('2026-01-15') // 00:00 PST
+  it('winter is UTC−7 too (BC no longer changes clocks)', () => {
+    expect(prepDayKey(new Date('2026-01-15T06:59:00Z'))).toBe('2026-01-14') // 23:59
+    expect(prepDayKey(new Date('2026-01-15T07:00:00Z'))).toBe('2026-01-15') // 00:00
   })
 })
 

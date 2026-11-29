@@ -1,11 +1,11 @@
 import { prisma } from '@/lib/prisma'
 import { shiftBusinessDate } from '@/lib/checklists/rules'
+import { RESTAURANT_TZ } from '@/lib/restaurant-tz'
 
 // Restaurant-local calendar day (Pacific). MUST NOT use server wall-clock — on
 // Vercel that's UTC, which rolls to "tomorrow" during evening Pacific service.
 // Matches the Toast sync convention (src/lib/toast/sales-sync.ts) and the
 // client-computed TempReading.logDate. 'en-CA' formats as 'YYYY-MM-DD'.
-const RESTAURANT_TZ = 'America/Los_Angeles'
 export function businessDateLocal(d: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: RESTAURANT_TZ, year: 'numeric', month: '2-digit', day: '2-digit',

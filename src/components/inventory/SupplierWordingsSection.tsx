@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import { CollapsibleSection } from './drawer/CollapsibleSection'
+import { RESTAURANT_TZ } from '@/lib/restaurant-tz'
 
 interface Wording {
   id: string
@@ -24,7 +25,7 @@ interface Wording {
 
 /** "28 Sep" — the day it was last seen, on the restaurant's (Pacific) calendar. */
 function shortDay(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'America/Vancouver' })
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: RESTAURANT_TZ })
 }
 
 /** Rows grouped by supplier, in the order the server sent them. */

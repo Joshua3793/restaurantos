@@ -5,6 +5,7 @@ import type { NeedItem, NeedKind } from '@/lib/start-page'
 import { fmtDurationWords } from '@/lib/start-page'
 import type { ServiceStatus } from '@/lib/service-hours'
 import type { StartData } from './useStartData'
+import { RESTAURANT_TZ } from '@/lib/restaurant-tz'
 
 export const NEED_ICON: Record<NeedKind, typeof Flame> = {
   prep: Flame,
@@ -15,8 +16,9 @@ export const NEED_ICON: Record<NeedKind, typeof Flame> = {
   checklist: ClipboardCheck,
 }
 
+/** The greeting for restaurant time (not the device's zone), so every screen agrees. */
 export function greetingFor(d: Date): 'morning' | 'afternoon' | 'evening' {
-  const h = d.getHours()
+  const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: RESTAURANT_TZ, hour: 'numeric', hourCycle: 'h23' }).format(d))
   return h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'
 }
 
@@ -60,7 +62,7 @@ export function greetingWord(d: Date): string {
 }
 
 export function crumbDate(d: Date): string {
-  return d.toLocaleString('en-US', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).toUpperCase()
+  return d.toLocaleString('en-US', { timeZone: RESTAURANT_TZ, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).toUpperCase()
 }
 
 /**

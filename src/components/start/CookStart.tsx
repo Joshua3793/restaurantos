@@ -15,6 +15,7 @@ import { clockText, tempNeeds, fmtTimeOfDay, type StartTempUnit, type NeedItem }
 import { defaultPhase } from '@/lib/checklists/rules'
 import { cookBoard, makeText, type CookJob } from '@/lib/cook-start'
 import { greetingFor, crumbDate, firstNameOf } from './parts'
+import { useHydrated } from '@/lib/use-hydrated'
 import { ChecklistCard } from './ChecklistCard'
 import { ReportSheet } from '@/components/inbox/ReportSheet'
 import { YourReports } from '@/components/inbox/YourReports'
@@ -134,6 +135,7 @@ export function CookStart() {
   // Linked crew name, then the login's name — never the email ("Good morning.").
   const name = me === undefined ? null : firstNameOf(me?.name, user?.name)
   const now = new Date()
+  const hydrated = useHydrated()
   const left = board.jobs.length
   const pct = board.total > 0 ? Math.round((board.done / board.total) * 100) : 0
   const svc = status.kind === 'upcoming' ? status.service.name.toLowerCase() : null
@@ -143,11 +145,11 @@ export function CookStart() {
       <header className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div className="min-w-0">
           <div className="font-mono text-[10.5px] tracking-[0.06em] text-ink-3">
-            {crumbDate(now)}{me?.homeStation && <> · {me.homeStation.toUpperCase()}</>}
+            {hydrated && crumbDate(now)}{me?.homeStation && <> · {me.homeStation.toUpperCase()}</>}
           </div>
           <h1 className="mt-1.5 text-[28px] md:text-[32px] font-semibold tracking-[-0.03em] leading-[1.1]">
-            Good {greetingFor(now)}
-            {name && <>,{' '}<em className="font-fraunces italic font-medium text-gold-2">{name}</em></>}.
+            {hydrated ? <>Good {greetingFor(now)}
+            {name && <>,{' '}<em className="font-fraunces italic font-medium text-gold-2">{name}</em></>}.</> : <>&nbsp;</>}
           </h1>
           <p className="mt-1.5 text-[15px] leading-[1.45] text-ink-2 [&_b]:font-semibold">
             {failed ? 'Could not load the To Do.'

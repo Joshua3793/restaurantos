@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { CalendarRange } from 'lucide-react'
 import { startOfWeek, startOfMonth, startOfQuarter, endOfDay, lastWeekRange } from '@/lib/dates'
 import { setScopeParams } from '@/lib/scope-params'
+import { useHydrated } from '@/lib/use-hydrated'
 
 export interface DateRange {
   from: Date
@@ -71,20 +72,25 @@ export function DateRangePicker({ value, onChange }: {
   value: DateRange
   onChange: (r: DateRange) => void
 }) {
-  const fromStr = toInputValue(value.from)
-  const toStr   = toInputValue(value.to)
-  const invalid = value.from > value.to
+  // The default range is "now"-relative, so the dates and the picked chip draw
+  // in the browser only (src/lib/use-hydrated.ts) — the prerendered page would
+  // otherwise carry the build's date, including a stale max= on the inputs.
+  const hydrated = useHydrated()
+  const fromStr = hydrated ? toInputValue(value.from) : ''
+  const toStr   = hydrated ? toInputValue(value.to) : ''
+  const invalid = hydrated && value.from > value.to
 
   // Highlight is DERIVED from `value` (not held in local state) so a range restored
   // from shared storage or set by another page shows the correct chip. A value that
   // matches a preset's current [from,to] (day-level) highlights it; else → custom.
-  const preset: PresetKey = useMemo(() => {
+  const preset: PresetKey | null = useMemo(() => {
+    if (!hydrated) return null
     for (const p of PRESETS) {
       const r = rangeForPreset(p.key)
       if (toInputValue(r.from) === fromStr && toInputValue(r.to) === toStr) return p.key
     }
     return 'custom'
-  }, [fromStr, toStr])
+  }, [hydrated, fromStr, toStr])
 
   const applyPreset = (key: Exclude<PresetKey, 'custom'>) => {
     onChange(rangeForPreset(key))
@@ -124,7 +130,7 @@ export function DateRangePicker({ value, onChange }: {
         <input
           type="date"
           value={fromStr}
-          max={toStr}
+          max={toStr || undefined}
           onChange={e => applyCustom({ from: e.target.value })}
           className={`font-mono text-[11px] bg-bg-2 border rounded px-2 py-1 min-h-[44px] md:min-h-0 text-ink ${invalid ? 'border-red' : 'border-line'}`}
         />
@@ -132,7 +138,7 @@ export function DateRangePicker({ value, onChange }: {
         <input
           type="date"
           value={toStr}
-          min={fromStr}
+          min={fromStr || undefined}
           onChange={e => applyCustom({ to: e.target.value })}
           className={`font-mono text-[11px] bg-bg-2 border rounded px-2 py-1 min-h-[44px] md:min-h-0 text-ink ${invalid ? 'border-red' : 'border-line'}`}
         />

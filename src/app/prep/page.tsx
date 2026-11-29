@@ -18,6 +18,8 @@ import { PrepBoardDrawer } from '@/components/prep/board/PrepBoardDrawer'
 import { RunSheet } from '@/components/prep/runsheet/RunSheet'
 import { RunSheetMobile } from '@/components/prep/runsheet/RunSheetMobile'
 import { useNowMinute } from '@/components/prep/runsheet/useNowMinute'
+import { useHydrated } from '@/lib/use-hydrated'
+import { RESTAURANT_TZ } from '@/lib/restaurant-tz'
 import { useWaitAlarms } from '@/components/prep/runsheet/useWaitAlarms'
 import { AlarmBanner } from '@/components/prep/runsheet/AlarmBanner'
 import type { Cook } from '@/components/prep/runsheet/assignee'
@@ -131,6 +133,8 @@ export default function PrepPage() {
   // Live Pacific-local clock for the desktop run sheet (start-by math + the
   // elapsed timer on a WorkingRow).
   const { nowMs, nowMin } = useNowMinute()
+  // Today's date draws in the browser only (src/lib/use-hydrated.ts).
+  const hydrated = useHydrated()
 
   // View state
   const [viewMode,          setViewMode]          = useState<'today' | 'smartprep' | 'history'>('today')
@@ -1850,7 +1854,7 @@ export default function PrepPage() {
               <ChefHat size={20} className="text-gold" /> Prep List
             </h1>
             <p className="text-[11.5px] text-ink-3 mt-0.5 flex items-center gap-1.5 flex-wrap">
-              <span>{new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
+              <span>{hydrated ? new Date(nowMs).toLocaleDateString('en-US', { timeZone: RESTAURANT_TZ, weekday: 'short', month: 'short', day: 'numeric' }) : '\u00a0'}</span>
               {prepBy && (
                 <>
                   <span className="text-ink-4">·</span>
@@ -1965,7 +1969,7 @@ export default function PrepPage() {
             </p>
             <h1 className="text-[34px] font-semibold tracking-[-0.04em] leading-none text-ink mb-1.5">Prep list</h1>
             <p className="text-[13.5px] text-ink-3 tracking-[-0.005em]">
-              {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+              {hydrated ? new Date(nowMs).toLocaleDateString('en-US', { timeZone: RESTAURANT_TZ, weekday: 'long', month: 'long', day: 'numeric' }) : '\u00a0'}
               {svcHeaderNode}
             </p>
           </div>
