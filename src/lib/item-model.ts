@@ -161,6 +161,29 @@ export function pricePerBaseUnit(item: ChainItem): number {
 }
 
 /**
+ * The unit the item is BOUGHT in, and how many base units one of it holds —
+ * multiply a $/base value by `basePer` to quote it the way the supplier does.
+ *  • RATE pricing → the rate's own unit ($/lb, $/kg), bridged exactly as
+ *    `ratePerBase` bridges it (a celeriac counted in `each` but billed per lb).
+ *  • PACK pricing → the top of the chain (case, cs, pack, each).
+ * Falls back to the base unit itself (basePer 1) when neither can be expressed,
+ * so a caller never shows a $/g number under a "per case" label.
+ */
+export function buyingUnit(item: ChainItem): { unit: string; basePer: number } {
+  const p = item.pricing
+  if (p?.mode === 'RATE') {
+    // $/base that $1 per rateUnit works out to → its inverse is base per rateUnit.
+    const perBase = p.rateUnit ? ratePerBase(1, p.rateUnit, item) : 0
+    if (perBase > 0) return { unit: p.rateUnit, basePer: 1 / perBase }
+  } else {
+    const top = item.packChain?.[0]?.unit
+    const per = basePerPurchase(item.packChain)
+    if (top && Number.isFinite(per) && per > 0) return { unit: top, basePer: per }
+  }
+  return { unit: item.baseUnit || 'each', basePer: 1 }
+}
+
+/**
  * Base units in ONE container of an INVOICE line's own pack format
  * (`packQty × packSize × conv(packUOM)`), expressed in `itemBaseUnit`.
  *
