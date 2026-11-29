@@ -19,6 +19,8 @@ interface PriceAlert {
   acknowledged: boolean
   inventoryItem: { id: string; itemName: string }
   session: { id: string; supplierName: string | null; invoiceDate: string | null }
+  /** Both prices restated in the unit the item is bought in (per case, per lb …). */
+  buyingPrice: { unit: string; previous: number | null; next: number | null } | null
 }
 
 interface RecipeAlert {
@@ -338,7 +340,8 @@ export function InboxViewV2({ sessions, onSelectSession, onUploadClick, onScanCl
                   <div className="min-w-0">
                     <div className="text-[13.5px] font-medium text-ink tracking-[-0.005em] truncate">{alert.inventoryItem.itemName}</div>
                     <div className="font-mono text-[10.5px] text-ink-3 mt-0.5 tracking-[0]">
-                      {formatCurrency(Number(alert.previousPrice))} <span className="text-ink-4">→</span> <span className="text-ink-2">{formatCurrency(Number(alert.newPrice))}</span>
+                      {formatCurrency(Number(alert.buyingPrice?.previous ?? alert.previousPrice))} <span className="text-ink-4">→</span> <span className="text-ink-2">{formatCurrency(Number(alert.buyingPrice?.next ?? alert.newPrice))}</span>
+                      {alert.buyingPrice && <span className="text-ink-4"> /{alert.buyingPrice.unit}</span>}
                       {alert.session.supplierName && <> · {alert.session.supplierName}</>}
                     </div>
                   </div>

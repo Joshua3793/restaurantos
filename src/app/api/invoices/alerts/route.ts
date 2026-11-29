@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
-import { PRICING_SELECT } from '@/lib/item-model'
+import { PRICING_SELECT, asChainItem } from '@/lib/item-model'
+import { alertBuyingPrice } from '@/lib/price-alert-display'
 import { withLastCost } from '@/lib/cost-basis'
 
 export const dynamic = 'force-dynamic'
@@ -34,10 +35,16 @@ export async function GET() {
 
   // Keep the response's inventoryItem.pricePerBaseUnit field populated for the
   // alert UI by computing it from the chain (survives the legacy column drop).
+  // `buyingPrice` restates the stored $/base prices in the unit the item is
+  // bought in (per case, per lb …) — what every alert renderer shows.
   const priceAlerts = priceAlertsRaw.map(a =>
     a.inventoryItem
-      ? { ...a, inventoryItem: withLastCost(a.inventoryItem) }
-      : a
+      ? {
+          ...a,
+          inventoryItem: withLastCost(a.inventoryItem),
+          buyingPrice: alertBuyingPrice(a, asChainItem(a.inventoryItem)),
+        }
+      : { ...a, buyingPrice: null }
   )
 
   return NextResponse.json({

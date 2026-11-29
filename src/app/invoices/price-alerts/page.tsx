@@ -16,6 +16,8 @@ interface PriceAlert {
   acknowledged: boolean
   inventoryItem: { id: string; itemName: string; packChain?: Array<{ unit: string; per: number }> | null; baseUnit: string | null; pricePerBaseUnit: string | number | null }
   session: { id: string; supplierName: string | null; invoiceDate: string | null }
+  /** Both prices restated in the unit the item is bought in (per case, per lb …). */
+  buyingPrice: { unit: string; previous: number | null; next: number | null } | null
 }
 
 interface RecipeAlert {
@@ -104,15 +106,18 @@ export default function PriceAlertsPage() {
                 <h2 className="font-mono text-[11px] uppercase tracking-[0.04em] text-ink-3 mb-2">Ingredient price spikes · {priceAlerts.length}</h2>
                 <div className="bg-paper border border-line rounded-[12px] overflow-hidden">
                   {priceAlerts.map(a => {
-                    const prevRaw = a.previousPrice != null ? Number(a.previousPrice) : null
-                    const curRaw  = a.newPrice != null ? Number(a.newPrice) : null
+                    // Stored prices are $ per gram/ml/each; show them per the unit
+                    // the item is bought in. Same factor on both, so % is unchanged.
+                    const bp = a.buyingPrice
+                    const prevRaw = bp ? bp.previous : a.previousPrice != null ? Number(a.previousPrice) : null
+                    const curRaw  = bp ? bp.next : a.newPrice != null ? Number(a.newPrice) : null
                     const old = prevRaw !== null && Number.isFinite(prevRaw) && prevRaw > 0 ? prevRaw : null
                     const cur = curRaw  !== null && Number.isFinite(curRaw) ? curRaw : null
                     // Derive % from the two prices shown so the badge always matches
                     // the numbers; fall back to the stored changePct only if we can't.
                     const stored = a.changePct != null && Number.isFinite(Number(a.changePct)) ? Number(a.changePct) : null
                     const pct = old !== null && cur !== null ? ((cur - old) / old) * 100 : stored
-                    const unit = a.inventoryItem.packChain?.[0]?.unit || 'unit'
+                    const unit = bp?.unit ?? a.inventoryItem.baseUnit ?? 'unit'
                     return (
                       <div key={a.id} className="grid grid-cols-[36px_1.4fr_1.2fr_1fr_auto] items-center gap-3 px-[18px] py-3.5 border-b border-line last:border-0">
                         <div className="w-9 h-9 rounded-[9px] bg-red-soft text-red-text grid place-items-center shrink-0">
