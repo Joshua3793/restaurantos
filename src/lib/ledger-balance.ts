@@ -26,7 +26,7 @@
 import { displayDayKey } from './prep-day'
 import type { Unbridged } from './movement-qty'
 
-export type LedgerEventType = 'SALE' | 'WASTAGE' | 'PREP_IN' | 'PREP_OUT' | 'PURCHASE' | 'TRANSFER'
+export type LedgerEventType = 'SALE' | 'WASTAGE' | 'PREP_IN' | 'PREP_OUT' | 'PURCHASE' | 'TRANSFER' | 'USED'
 
 export interface LedgerEvent {
   id:          string
@@ -67,7 +67,9 @@ export interface LedgerBalance {
 /** Where a day-dated event sits inside its day: deliveries open it, sales close it. */
 function phase(e: LedgerEvent): number {
   if (e.at) return 1
-  if (e.type === 'PURCHASE') return 0
+  // A delivery used up as it arrives leaves with the delivery (same phase; the
+  // add-before-take tiebreak runs the purchase first).
+  if (e.type === 'PURCHASE' || e.type === 'USED') return 0
   if (e.type === 'SALE' || e.type === 'WASTAGE') return 2
   return 1   // a prep or transfer without an instant: at its day's marker
 }

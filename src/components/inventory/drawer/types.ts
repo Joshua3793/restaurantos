@@ -16,7 +16,7 @@ export function formatDay(dayKey: string | null | undefined, isoFallback?: strin
   })
 }
 
-export type MovementType = 'SALE' | 'WASTAGE' | 'PREP_IN' | 'PREP_OUT' | 'PURCHASE' | 'TRANSFER'
+export type MovementType = 'SALE' | 'WASTAGE' | 'PREP_IN' | 'PREP_OUT' | 'PURCHASE' | 'TRANSFER' | 'USED'
 
 export interface StockMovement {
   id: string; date: string
@@ -61,6 +61,7 @@ export interface InventoryItem {
   barcode?: string | null
   isActive: boolean
   isStocked?: boolean
+  usedOnArrival?: boolean
   lastCountDate?: string | null; lastCountQty?: number | null
   recipe?: { id: string; name: string } | null
   /** 30-day weighted-average cost basis (null for PREP-linked items — they're never averaged). */
@@ -96,6 +97,7 @@ export interface EditForm {
   countUnit: string
   isActive: boolean
   isStocked: boolean
+  usedOnArrival: boolean
   allergens: string[]
   barcode: string | null
   // Count↔weight bridge
@@ -153,6 +155,7 @@ export function buildEditForm(item: InventoryItem): EditForm {
     countUnit: c.countUnit,
     isActive: item.isActive,
     isStocked: item.isStocked ?? true,
+    usedOnArrival: item.usedOnArrival ?? false,
     allergens: item.allergens ?? [],
     barcode: item.barcode ?? null,
     // Count↔weight bridge. Prisma Decimal arrives as a string — coerce with Number().

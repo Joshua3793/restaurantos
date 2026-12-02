@@ -129,6 +129,7 @@ export function StockSection({
               WASTAGE:  { label: 'Wastage',     color: 'text-gold' },
               PREP_IN:  { label: 'Prep (used)', color: 'text-blue' },
               PREP_OUT: { label: 'Prep (yield)',color: 'text-green' },
+              USED:     { label: 'Used on arrival', color: 'text-ink-3' },
               PURCHASE: { label: 'Purchase',    color: 'text-blue' },
               TRANSFER: { label: 'Transfer',    color: 'text-ink-3' },
             }
