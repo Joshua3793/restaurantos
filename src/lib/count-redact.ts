@@ -61,3 +61,33 @@ export function redactAreaMoney<T extends object>(area: T) {
 export function redactSummaryMoney<T extends object>(summary: T) {
   return nullKeys(summary, SUMMARY_MONEY_KEYS)
 }
+
+// ── Blind count (stage 2 of the Count rework) ───────────────────────────────
+// Cooks (STAFF) count blind: while a session is open they get no expected qty,
+// no last count and no gap, so they count the shelf instead of matching a number.
+// LEAD and up see the previous info (Joshua, 2026-12-02). Nulled, not deleted,
+// for the same reason as the money keys above.
+
+/** LEAD+ sees expected / last-count numbers while counting; STAFF counts blind. */
+export function seesPreviousCount(role: Role): boolean {
+  return atLeast(role, 'LEAD')
+}
+
+export const BLIND_LINE_KEYS = ['expectedQty', 'variancePct', 'varianceCost', 'firstCountedQtyBase'] as const
+export const BLIND_ITEM_KEYS = ['lastCountQty', 'stockOnHand'] as const
+
+export function redactBlindLine<T extends object>(line: T) {
+  const out = nullKeys(line, BLIND_LINE_KEYS) as Record<string, unknown>
+  if (out.inventoryItem && typeof out.inventoryItem === 'object') {
+    out.inventoryItem = nullKeys(out.inventoryItem as object, BLIND_ITEM_KEYS)
+  }
+  return out as Nulled<T, (typeof BLIND_LINE_KEYS)[number]>
+}
+
+/** Blind every line of a session that is still open. An approved count is history: left as is. */
+export function redactBlindSession<T extends { status?: unknown }>(session: T) {
+  if (session.status === 'FINALIZED') return session
+  const out = { ...session } as Record<string, unknown>
+  if (Array.isArray(out.lines)) out.lines = out.lines.map(l => redactBlindLine(l as object))
+  return out as T
+}
