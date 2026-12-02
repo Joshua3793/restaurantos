@@ -383,6 +383,8 @@ model CountSession {
   totalCountedValue Decimal             @default(0)
   notes             String?
   revenueCenterId   String?
+  // Which count-plan slot this count fulfilled: 'HOT' | 'AREA:<storageAreaId>' | 'FULL'; null = one-off.
+  planSlot          String?
   lines             CountLine[]
   revenueCenter     RevenueCenter?      @relation("CountRC", fields: [revenueCenterId], references: [id])
   snapshots         InventorySnapshot[]
@@ -862,6 +864,18 @@ model PrepCrewDay {
   @@unique([revenueCenterId, listDate])
 }
 
+// One per revenue center: what the Count home schedules (src/lib/count/count-week.ts).
+model CountPlan {
+  id              String        @id @default(uuid())
+  revenueCenterId String        @unique
+  hotListDays     Int[]         @default([3, 6]) // weekdays, 0 = Sunday
+  hotListSize     Int           @default(20)
+  areaDays        Json          @default("{}")   // { "<weekday>": storageAreaId }
+  fullCountRule   String        @default("MONTH_END")
+  updatedAt       DateTime      @updatedAt
+  revenueCenter   RevenueCenter @relation(fields: [revenueCenterId], references: [id], onDelete: Cascade)
+}
+
 model PrepSettings {
   id         String   @id @default("singleton")
   categories String[]
@@ -909,6 +923,7 @@ model RevenueCenter {
   toastGuid         String?           @unique // SUPERSEDED by ToastRevenueCenterMap (many Toast RCs → one app RC); unused, retained until dropped
   toastRcMaps       ToastRevenueCenterMap[] @relation("ToastRCMap")
   countSessions     CountSession[]    @relation("CountRC")
+  countPlan         CountPlan?
   scanItems         InvoiceScanItem[] @relation("ScanItemRC")
   invoiceSessions   InvoiceSession[]  @relation("SessionRC")
   menuRecipes       Recipe[]          @relation("MenuRC")

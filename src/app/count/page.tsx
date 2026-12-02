@@ -35,6 +35,8 @@ import { compareShelfOrder } from '@/lib/count-shelf-order'
 import { ShelfOrderSheet } from '@/components/count/ShelfOrderSheet'
 import { ScanItemFlow, type ScannedItem } from '@/components/scan/ScanItemFlow'
 import { ScanButton } from '@/components/scan/ScanButton'
+import { CountHome, type StartTarget } from '@/components/count/home/CountHome'
+import { prepDayKey } from '@/lib/prep-day'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -96,6 +98,8 @@ interface Session {
   finalizedAt: string | null
   /** Value of the OBSERVED lines only (entered or "Same as last") — never blank lines. */
   totalCountedValue: number
+  /** Count-plan slot this count fills ('HOT' | 'AREA:<id>' | 'FULL'), null for one-offs. */
+  planSlot?: string | null
   /** `counted` includes "Same as last"; `carried` is how many of those it was. */
   counts?: { total: number; counted: number; carried?: number; skipped: number; uncounted?: number }
   lines?: Line[]
@@ -390,6 +394,8 @@ export default function CountPage() {
   const [editDate,      setEditDate]      = useState('')
   const [sessionMenuId, setSessionMenuId] = useState<string | null>(null)
   const [showCountMenu, setShowCountMenu] = useState(false)
+  // The list view opens on the Count home; "All counts" shows the old history list.
+  const [showAllCounts, setShowAllCounts] = useState(false)
   const [sessionFilter, setSessionFilter] = useState<'all' | 'in_progress' | 'finalized' | 'full' | 'spot'>('all')
   const [sessionSearch, setSessionSearch] = useState('')
 
@@ -462,7 +468,7 @@ export default function CountPage() {
     areas: [] as string[], // stores storageArea IDs
   })
 
-  const { revenueCenters, activeRcId, activeRc, activeKind, activeLocationId, isReadOnly, ready: scopeReady } = useRc()
+  const { revenueCenters, activeRcId, activeRc, activeKind, activeLocationId, isReadOnly, ready: scopeReady, setActiveRcId } = useRc()
   const { setDrawerOpen } = useDrawer()
   const { user, role } = useUser()
   // Cost and money are manager information (see ROLE_DESCRIPTIONS: staff never see them).
@@ -760,21 +766,31 @@ export default function CountPage() {
 
   // Create a count session scoped to the given area (or full when areaId is null),
   // then open count mode. Used by the area-based landing.
-  const createAndOpenCount = async (label: string | undefined, areaId: string | null) => {
+  const createAndOpenCount = async (
+    label: string | undefined,
+    areaId: string | null,
+    extra: { itemIds?: string[]; planSlot?: string } = {},
+  ) => {
     // A count writes to one revenue center — you can't count "All RCs" into one place.
     if (!activeRcId) { setToast('Pick a specific revenue center to count — you can’t count “All RCs”.'); return }
+    // Only an every-item count is FULL; an area or a picked list is PARTIAL, so it
+    // never stands in for the month-end count.
+    const isFull = !areaId && !extra.itemIds
     const res = await fetch('/api/count/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         label,
-        type: 'FULL',
+        type: isFull ? 'FULL' : 'PARTIAL',
         countedBy: counterName,
-        sessionDate: new Date().toISOString().slice(0, 10),
+        sessionDate: prepDayKey(),
         areaFilter: areaId || undefined,
         revenueCenterId: activeRcId || undefined,
+        itemIds: extra.itemIds,
+        planSlot: extra.planSlot,
       }),
     })
+    if (!res.ok) { setToast('Could not start the count — try again.'); return }
     const session = await res.json()
     await loadSessions(); loadCountAreas()
     const full = await loadSession(session.id)
@@ -798,6 +814,22 @@ export default function CountPage() {
     } finally { setStartingArea(null) }
   }
 
+  // Start (or resume) a count from the Count home.
+  const startPlanned = async (t: StartTarget) => {
+    const today = prepDayKey()
+    const slot = t.key === 'CATCHUP' ? undefined : t.key
+    if (slot) {
+      const open = sessions.find(s => s.planSlot === slot && s.sessionDate.slice(0, 10) === today && s.status !== 'FINALIZED')
+      if (open) { await openSession(open, open.status === 'PENDING_REVIEW' ? 'review' : 'count'); return }
+    }
+    if (t.key === 'FULL') { await startFullCount(); return }
+    if ('areaId' in t) { await createAndOpenCount(t.label, t.areaId, { planSlot: t.key }); return }
+    if ('itemIds' in t) {
+      if (!t.itemIds.length) { setToast('Nothing to count on that list.'); return }
+      await createAndOpenCount(t.key === 'HOT' ? 'Hot list' : (t as { label: string }).label, null, { itemIds: t.itemIds, planSlot: slot })
+    }
+  }
+
   // "Full count" — resume an active all-areas session if one exists, else create one.
   const startFullCount = async () => {
     if (startingArea) return
@@ -805,7 +837,7 @@ export default function CountPage() {
     try {
       const activeFull = sessions.find(s => !s.areaFilter && (s.status === 'IN_PROGRESS' || s.status === 'PENDING_REVIEW'))
       if (activeFull) await openSession(activeFull, activeFull.status === 'PENDING_REVIEW' ? 'review' : 'count')
-      else await createAndOpenCount(undefined, null)
+      else await createAndOpenCount(undefined, null, { planSlot: 'FULL' })
     } finally { setStartingArea(null) }
   }
 
@@ -1583,6 +1615,30 @@ export default function CountPage() {
   // ════════════════════════════════════════════════════════════════════════════
   // VIEW A — SESSION LIST
   // ════════════════════════════════════════════════════════════════════════════
+  if (view === 'list' && !showAllCounts) {
+    return (
+      <div>
+        {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
+        <CountHome
+          rcId={activeRcId ?? null}
+          rcName={activeRc?.name ?? null}
+          rcs={revenueCenters.map(rc => ({ id: rc.id, name: rc.name }))}
+          onPickRc={id => setActiveRcId(id)}
+          seesMoney={seesMoney}
+          canEditPlan={role != null && atLeast(role as Parameters<typeof atLeast>[0], 'MANAGER')}
+          readOnly={isReadOnly}
+          onStart={startPlanned}
+          onOpenSession={id => {
+            const s = sessions.find(x => x.id === id) ?? ({ id } as Session)
+            openSession(s, s.status === 'PENDING_REVIEW' ? 'review' : s.status === 'FINALIZED' ? 'review' : 'count')
+          }}
+          onOneOff={() => setView('new')}
+          onAllCounts={() => { setShowAllCounts(true); setShowHistory(true) }}
+        />
+      </div>
+    )
+  }
+
   if (view === 'list') {
     const lastFinalized  = sessions.find(s => s.status === 'FINALIZED')
     const inProgressSess = sessions.find(s => s.status === 'IN_PROGRESS' || s.status === 'PENDING_REVIEW')
@@ -1612,6 +1668,7 @@ export default function CountPage() {
     return (
       <div>
         {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
+        <button onClick={() => setShowAllCounts(false)} className="mb-3 font-mono text-[11px] text-gold-2 hover:underline">← Count home</button>
 
         {/* ── Mobile header ── */}
         <div className="md:hidden flex items-center justify-between gap-2 mb-4">
