@@ -54,7 +54,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
  *  chain) and what it costs (pricing) are not edited here; stock moves only
  *  through counts, receipts, wastage and transfers. */
 const EDITABLE = [
-  'itemName', 'category', 'storageAreaId', 'isActive', 'isStocked', 'allergens', 'barcode',
+  'itemName', 'category', 'storageAreaId', 'isActive', 'isStocked', 'usedOnArrival', 'allergens', 'barcode',
   'countUnit', 'eachMeasureQty', 'eachMeasureUnit', 'densityGPerMl', 'expectedLastUpdated',
 ] as const
 
@@ -184,7 +184,7 @@ async function handlePUT(req: NextRequest, { params }: { params: { id: string } 
   }
 
   const data: Prisma.InventoryItemUncheckedUpdateInput = { lastUpdated: new Date() }
-  for (const k of ['itemName', 'category', 'isActive', 'isStocked', 'allergens', 'barcode', 'countUnit'] as const) {
+  for (const k of ['itemName', 'category', 'isActive', 'isStocked', 'usedOnArrival', 'allergens', 'barcode', 'countUnit'] as const) {
     if (k in body) (data as Record<string, unknown>)[k] = body[k]
   }
   if ('storageAreaId' in body) {

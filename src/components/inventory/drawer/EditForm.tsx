@@ -61,6 +61,18 @@ export function ItemEditForm({
         <span className="text-xs text-ink-4">&mdash; e.g. tap water; usable in recipes at $0, hidden from counts &amp; purchasing</span>
       </label>
 
+      {/* Used as it arrives (fryer oil, gloves) */}
+      <label className="flex items-center gap-2 cursor-pointer select-none">
+        <input
+          type="checkbox"
+          checked={editForm.usedOnArrival}
+          onChange={e => setEditForm(f => ({ ...f, usedOnArrival: e.target.checked }))}
+          className="w-4 h-4 rounded border-line-2 text-gold focus:ring-gold"
+        />
+        <span className="text-sm font-medium text-ink-2">Used as it arrives</span>
+        <span className="text-xs text-ink-4">&mdash; e.g. fryer oil; deliveries don&rsquo;t pile up as expected stock, counts still value the shelf</span>
+      </label>
+
       {/* Category */}
       <div>
         <label className="block text-xs font-medium text-ink-3 mb-1">Category</label>

@@ -155,6 +155,7 @@ model InventoryItem {
   location           String? // DEPRECATED (Stage 1d, 2026-10-03): not read or written by the app — dropped by Stage 1e
   isActive           Boolean                  @default(true)
   isStocked          Boolean                  @default(true) // false = recipe-only utility ingredient (e.g. tap water); excluded from counts/valuation/purchasing/theoretical stock
+  usedOnArrival      Boolean                  @default(false) // true = used up as it arrives (fryer oil): deliveries never build expected stock; counts still value the shelf
   lastCountDate      DateTime?
   lastCountQty       Decimal?
   allergens          String[]                 @default([])

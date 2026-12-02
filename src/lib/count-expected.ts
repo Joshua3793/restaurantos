@@ -380,6 +380,7 @@ export async function buildPurchaseMap(
       matchedItem: {
         select: {
           id: true,
+          usedOnArrival: true,
           ...PRICING_SELECT,
           supplierPrices: { select: { supplierId: true, supplierName: true, supplierItemCode: true, isPrimary: true, packChain: true, pricing: true } },
         },
@@ -444,6 +445,14 @@ export async function buildPurchaseMap(
       id: si.id, date: receivedDate, type: 'PURCHASE', itemId: si.matchedItemId,
       qtyBase: baseUnits,
       description: `${si.session.supplierName ?? 'Purchase'}${si.session.invoiceNumber ? ` · #${si.session.invoiceNumber}` : ''}`,
+      revenueCenterId: si.session.revenueCenterId ?? null,
+    })
+    // Used up as it arrives (fryer oil): no recipe draws it, so every delivery would
+    // otherwise pile up as expected stock forever (416 L of oil "on the shelf" in
+    // Nov 2026). The delivery is still listed; it leaves the same day.
+    if (si.matchedItem.usedOnArrival) sink?.push({
+      id: `${si.id}-used`, date: receivedDate, type: 'USED', itemId: si.matchedItemId,
+      qtyBase: -baseUnits, description: 'Used as it arrives',
       revenueCenterId: si.session.revenueCenterId ?? null,
     })
   }

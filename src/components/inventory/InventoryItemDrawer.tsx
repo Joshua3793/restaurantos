@@ -79,7 +79,7 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
     storageAreaId: '', storageAreaName: '',
     dimension: 'COUNT', chain: [...DEFAULT_CHAIN], pricing: { ...DEFAULT_PRICING },
     countUnit: 'each',
-    isActive: true, isStocked: true, allergens: [], barcode: null,
+    isActive: true, isStocked: true, usedOnArrival: false, allergens: [], barcode: null,
     eachMeasureQty: null, eachMeasureUnit: 'g',
     densityGPerMl: null,
   })
@@ -194,6 +194,7 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
       storageAreaId: editForm.storageAreaId || null,
       isActive: editForm.isActive,
       isStocked: editForm.isStocked,
+      usedOnArrival: editForm.usedOnArrival,
       barcode: editForm.barcode,
       ...(prep || patchPricing ? {} : { countUnit: editForm.countUnit }),
       // Count↔weight bridge ("1 each = N g/ml") and the density bridge.
