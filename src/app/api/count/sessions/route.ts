@@ -8,6 +8,7 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { resolveScopedRcIds, scopeWhereFromParams, assertRcWritable } from '@/lib/rc-scope'
 import { seesCountMoney, redactSessionMoney } from '@/lib/count-redact'
 import { sortByShelf } from '@/lib/count-shelf-order'
+import { sessionItemWhere, defaultPlanSlot } from '@/lib/count/session-items'
 
 // Mutating handlers must never be statically prerendered — a prerendered
 // route serves GET only and returns 405 for everything else.
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest) {
   }
 
   const {
-    label, type = 'FULL', areaFilter, countedBy, sessionDate, revenueCenterId,
+    label, type = 'FULL', areaFilter, countedBy, sessionDate, revenueCenterId, itemIds: pickedIds, planSlot,
   } = await req.json()
 
   // An RC-scoped count must target an RC the user may write. An unscoped count
@@ -97,14 +98,10 @@ export async function POST(req: NextRequest) {
     : []
 
   const unsorted = await prisma.inventoryItem.findMany({
-    where: {
-      isActive: true,
-      isStocked: true,
-      ...(areaIds.length > 0 ? { storageAreaId: { in: areaIds } } : {}),
-      // RC-scoped count → only items that are members of this revenue center
-      // (ItemRevenueCenter). An unscoped count (no rcId) keeps the legacy "all items".
-      ...(revenueCenterId ? { revenueCenters: { some: { revenueCenterId } } } : {}),
-    },
+    // RC-scoped count → only items that are members of this revenue center
+    // (ItemRevenueCenter). An unscoped count (no rcId) keeps the legacy "all items".
+    // `itemIds` (Hot list, catch-up) narrows further — it never widens past these rules.
+    where: sessionItemWhere({ areaIds, revenueCenterId, itemIds: pickedIds }),
     include: { storageArea: { select: { name: true } } },
     orderBy: [{ category: 'asc' }, { itemName: 'asc' }],
   })
@@ -175,6 +172,7 @@ export async function POST(req: NextRequest) {
       type,
       areaFilter:      areaFilter || null,
       revenueCenterId: revenueCenterId || null,
+      planSlot:        defaultPlanSlot({ planSlot, type, sessionDate }),
       countedBy,
       lines: {
         create: items.map((item, i) => {
