@@ -154,10 +154,12 @@ function inWindow(
  * already reflected in an end-of-day count. But a count is a point-in-time snapshot and
  * prep production commonly happens *after* it on the same day — that stock is genuinely
  * new and must be added (the reported bug: count 8 at 00:52, make 72 at 15:05, on-hand
- * stayed 8). PrepLog carries a precise `createdAt`, and a count carries a precise
- * `finalizedAt`, so for prep we order by timestamp instead of by calendar day:
+ * stayed 8). So ON THE COUNT DAY ONLY we order by timestamp — `madeAt` (when the
+ * batch landed: completedAt, else createdAt) against the count's `finalizedAt`:
  *   - after the count finalized  → genuinely new, count it
  *   - before/at the count moment → already in the counted baseline, skip it
+ * Any later day always counts and any earlier day never does — finalizedAt is when
+ * the count was APPROVED, which can be days after it was taken.
  * When we don't have a finalize timestamp for the item (never counted, or the count
  * predates snapshot bookkeeping), fall back to the day-granular window.
  */
@@ -165,15 +167,23 @@ export function prepEventCounts(
   finalizedAt: Map<string, Date> | undefined,
   cutoff: Map<string, Date> | undefined,
   id: string,
-  logCreatedAt: Date,
+  madeAt: Date,
   logDate: Date,
   until?: Date,
 ): boolean {
-  // Checked first: the finalizedAt branch below ignores the window entirely, so a
-  // late prep log would otherwise slip past an upper bound.
   if (until && logDate.getTime() > until.getTime()) return false
+  // The day rule decides every day but the count's own. The approval moment
+  // (finalizedAt) only means "when the count happened" on the count day itself: a
+  // count approved days late (Oct 30 2026 was approved Nov 12) would otherwise
+  // swallow every batch made in between, while that period's deliveries — gated by
+  // day — still landed, so raw items read far above the shelf.
+  const c = cutoff?.get(id)
+  if (c != null) {
+    if (logDate.getTime() >= c.getTime() + DAY_MS) return true
+    if (logDate.getTime() < c.getTime()) return false
+  }
   const f = finalizedAt?.get(id)
-  if (f != null) return logCreatedAt.getTime() > f.getTime()
+  if (f != null) return madeAt.getTime() > f.getTime()
   return inWindow(cutoff, id, logDate)
 }
 
@@ -534,7 +544,7 @@ export async function buildTransferMap(
 
   for (const t of transfers) {
     // Timestamp-precise vs the count moment, with a day-granular fallback — the same
-    // rule prep uses (see prepEventCounts). logCreatedAt and logDate are both createdAt.
+    // rule prep uses (see prepEventCounts). madeAt and logDate are both createdAt.
     if (!prepEventCounts(finalizedAt, cutoff, t.inventoryItemId, t.createdAt, t.createdAt, until)) continue
     // A transfer can't have fromRcId === toRcId (validated on write), so at most
     // one branch applies per row.
@@ -737,7 +747,7 @@ export async function buildPrepMap(
       // through the item's bridges — same rule as recipeCosts.ts.
       const qty = Number(ing.qtyBase) * scale
       if (ing.inventoryItemId && ing.inventoryItem) {
-        if (prepEventCounts(finalizedAt, cutoff, ing.inventoryItem.id, log.createdAt, log.logDate, until)) {
+        if (prepEventCounts(finalizedAt, cutoff, ing.inventoryItem.id, at, log.logDate, until)) {
           const { qtyBase: drawn, unbridged } = movementQtyBase(qty, ing.unit, ing.inventoryItem)
           add(consumption, ing.inventoryItem.id, drawn)
           sink?.push({
@@ -749,7 +759,7 @@ export async function buildPrepMap(
         }
       } else if (ing.linkedRecipeId && ing.linkedRecipe?.inventoryItem) {
         const prep = ing.linkedRecipe.inventoryItem
-        if (prepEventCounts(finalizedAt, cutoff, prep.id, log.createdAt, log.logDate, until)) {
+        if (prepEventCounts(finalizedAt, cutoff, prep.id, at, log.logDate, until)) {
           const { qtyBase: drawn, unbridged } = movementQtyBase(qty, ing.unit, prep)
           add(consumption, prep.id, drawn)
           sink?.push({
@@ -762,7 +772,7 @@ export async function buildPrepMap(
       }
     }
 
-    if (recipe.inventoryItemId && recipe.inventoryItem && prepEventCounts(finalizedAt, cutoff, recipe.inventoryItem.id, log.createdAt, log.logDate, until)) {
+    if (recipe.inventoryItemId && recipe.inventoryItem && prepEventCounts(finalizedAt, cutoff, recipe.inventoryItem.id, at, log.logDate, until)) {
       const { qtyBase: yieldPerBatch, unbridged } = movementQtyBase(Number(recipe.baseYieldQty), recipe.yieldUnit, recipe.inventoryItem)
       const yieldInBase = yieldPerBatch * scale
       add(output, recipe.inventoryItem.id, yieldInBase)
