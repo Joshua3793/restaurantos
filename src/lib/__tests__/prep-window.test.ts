@@ -49,4 +49,22 @@ describe('prepEventCounts (count-owns-its-day, timestamp-precise for prep)', () 
     expect(prepEventCounts(undefined, cutoff, ITEM, d('2026-07-09T15:00:00Z'), d('2026-07-09T00:00:00Z'))).toBe(false)
     expect(prepEventCounts(undefined, cutoff, ITEM, d('2026-07-10T15:00:00Z'), d('2026-07-10T00:00:00Z'))).toBe(true)
   })
+
+  // The Oct 30 2026 count was approved 13 days late (Nov 12). Prep jobs are planned
+  // days ahead, so a batch cooked Nov 15 was planned before the approval. Comparing
+  // against the approval moment dropped it, while that period's deliveries (day rule)
+  // still landed: raw brisket read 54 kg against 28 kg on the shelf.
+  it('credits prep made on a later day even when the count was approved after it was planned', () => {
+    const finalizedAt = new Map([[ITEM, d('2026-11-12T15:00:15Z')]]) // approved 13 days late
+    const cutoff = new Map([[ITEM, d('2026-10-30T00:00:00Z')]])      // counted Oct 30
+    const madeAt = d('2026-11-02T18:58:23Z')
+    const logDate = d('2026-11-02T00:00:00Z')
+    expect(prepEventCounts(finalizedAt, cutoff, ITEM, madeAt, logDate)).toBe(true)
+  })
+
+  it('never credits prep dated before the count day', () => {
+    const finalizedAt = new Map([[ITEM, d('2026-11-12T15:00:15Z')]])
+    const cutoff = new Map([[ITEM, d('2026-10-30T00:00:00Z')]])
+    expect(prepEventCounts(finalizedAt, cutoff, ITEM, d('2026-11-13T10:00:00Z'), d('2026-10-29T00:00:00Z'))).toBe(false)
+  })
 })
