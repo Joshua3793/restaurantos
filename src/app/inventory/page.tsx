@@ -1,8 +1,8 @@
 'use client'
 import React, { useEffect, useState, useCallback, useMemo, useRef, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { formatCurrency, formatUnitPrice, formatPricePerBase, categoryDot, PACK_UOMS, COUNT_UOMS, BASE_UNITS, PURCHASE_UNITS, QTY_UOMS, calcPricePerBaseUnit, calcConversionFactor, deriveBaseUnit, getUnitDimension, compatibleCountUnits, isMeasuredUnit } from '@/lib/utils'
-import { convertCountQtyToBase, convertBaseToCountUom, getCountableUoms, resolveCountUom, formatPurchaseDisplay } from '@/lib/count-uom'
+import { formatCurrency, formatUnitPrice, formatPricePerBase, categoryDot } from '@/lib/utils'
+import { convertBaseToCountUom, resolveCountUom, formatPurchaseDisplay } from '@/lib/count-uom'
 import { matchesPill, isCountedThisWeek, rowStatus, needsOrdering, type InventoryPill, type RowStatus } from '@/lib/inventory-pills'
 import { bulkDeleteMessage } from '@/lib/inventory-bulk-delete'
 import { stockInHandQty, stockInHandValue, stockInHandKpis } from '@/lib/stock-in-hand'
@@ -10,10 +10,7 @@ import {
   DIMENSION_BASE, pricePerBaseUnit as chainPricePerBaseUnit, basePerUnit, asChainItem,
   validateChainItem, type Dimension, type PackLink, type Pricing,
 } from '@/lib/item-model'
-import { formToChain } from '@/lib/item-model-form'
 import { CategoryBadge } from '@/components/CategoryBadge'
-import { StockStatus } from '@/components/StockStatus'
-import { RcAllocationPanel } from '@/components/inventory/RcAllocationPanel'
 import { InventoryItemDrawer } from '@/components/inventory/InventoryItemDrawer'
 import { ScanItemFlow } from '@/components/scan/ScanItemFlow'
 import { ScanButton } from '@/components/scan/ScanButton'
@@ -30,16 +27,16 @@ import { useDrawer } from '@/contexts/DrawerContext'
 import { useAppRefresh } from '@/lib/app-refresh'
 import { shareServerExport } from '@/lib/share-file'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { AllergenBadges, AllergenToggles, BulkAllergenModal } from '@/components/AllergenBadges'
+import { AllergenBadges, BulkAllergenModal } from '@/components/AllergenBadges'
 import { InventoryImportModal } from '@/components/inventory/InventoryImportModal'
 import {
   DIM_UNITS, countUnitOptions, DimensionToggle, PackChainEditor, PricingEditor,
 } from '@/components/inventory/ItemChainEditor'
 import { useToast } from '@/components/Toast'
 import {
-  Search, Plus, X, Download,
+  Search, X, Download,
   CheckSquare, Square, ChevronDown, ChevronRight, AlertCircle,
-  ChevronsUpDown, ChevronUp, Pencil, Trash2, ShoppingCart, Copy, UploadCloud, ClipboardCheck,
+  ChevronsUpDown, ChevronUp, Trash2, ShoppingCart, Copy, UploadCloud, ClipboardCheck,
 } from 'lucide-react'
 
 interface StorageArea { id: string; name: string }
@@ -130,62 +127,6 @@ const defaultForm = {
   // Count↔weight bridge (COUNT items only)
   eachMeasureQty: null as number | null,
   eachMeasureUnit: 'g' as string,
-}
-
-function Combobox({ items, value, placeholder, onSelect, onAddNew }: {
-  items: { id: string; name: string }[]
-  value: string
-  placeholder?: string
-  onSelect: (id: string, name: string) => void
-  onAddNew?: (name: string) => Promise<{ id: string; name: string }>
-}) {
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
-    document.addEventListener('mousedown', h)
-    return () => document.removeEventListener('mousedown', h)
-  }, [])
-  const filtered = items.filter(i => i.name.toLowerCase().includes(query.toLowerCase()))
-  const exactMatch = items.some(i => i.name.toLowerCase() === query.toLowerCase())
-  return (
-    <div ref={ref} className="relative">
-      <input
-        value={open ? query : value}
-        onChange={e => setQuery(e.target.value)}
-        onFocus={() => { setOpen(true); setQuery('') }}
-        placeholder={placeholder}
-        className="w-full border border-line rounded-lg px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-gold"
-      />
-      {open && (
-        <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white border border-line rounded-lg shadow-lg max-h-48 overflow-y-auto">
-          {filtered.length === 0 && !query && <div className="px-3 py-2 text-sm text-ink-4">No options</div>}
-          {filtered.map(item => (
-            <button key={item.id} type="button"
-              onMouseDown={() => { onSelect(item.id, item.name); setQuery(''); setOpen(false) }}
-              className="block w-full text-left px-3 py-2 text-sm hover:bg-gold/10"
-            >{item.name}</button>
-          ))}
-          {!exactMatch && query && onAddNew && (
-            <button type="button"
-              onMouseDown={async () => {
-                const r = await onAddNew(query)
-                onSelect(r.id, r.name); setQuery(''); setOpen(false)
-              }}
-              className="block w-full text-left px-3 py-2 text-sm text-gold hover:bg-gold/10 border-t border-line"
-            >+ Add &ldquo;{query}&rdquo;</button>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function normalizePurchaseUnit(raw: string): string {
-  if ((PURCHASE_UNITS as readonly string[]).includes(raw)) return raw
-  const found = (PURCHASE_UNITS as readonly string[]).find(u => raw.toLowerCase().includes(u))
-  return found ?? 'case'
 }
 
 function normalizeItem(item: InventoryItem): InventoryItem {
@@ -312,7 +253,7 @@ function ItemDrawerHost({ apiRef, onUpdated }: {
 function InventoryPageInner() {
   const searchParams = useSearchParams()
   const { revenueCenters, activeRcId, activeRc, activeKind, activeLocationId, isReadOnly, ready: scopeReady } = useRc()
-  const { show: showToast, dismiss: dismissToast } = useToast()
+  const { show: showToast } = useToast()
   const defaultRcId = useMemo(() => revenueCenters.find(rc => rc.isDefault)?.id ?? null, [revenueCenters])
   const [items,        setItems]        = useState<InventoryItem[]>([])
   const [suppliers,    setSuppliers]    = useState<Supplier[]>([])
@@ -659,7 +600,7 @@ function InventoryPageInner() {
 
   // Checkbox helpers
   const toggleCheck = (id: string) =>
-    setCheckedIds(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
+    setCheckedIds(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n })
   // "Select all" picks what the list shows: rows in a folded category group are
   // left out, so a bulk action never reaches items nobody can see.
   const selectableIds = useMemo(
@@ -1973,7 +1914,7 @@ function InventoryPageInner() {
                 <div
                   className="flex items-center justify-between px-4 py-2 cursor-pointer border-y bg-gold-soft border-[#fcd34d]/60 text-gold-2"
                   onClick={() => setCollapsedCats(prev => {
-                    const n = new Set(prev); n.has(cat) ? n.delete(cat) : n.add(cat); return n
+                    const n = new Set(prev); if (n.has(cat)) n.delete(cat); else n.add(cat); return n
                   })}
                 >
                   <div className="flex items-center gap-2 min-w-0">
@@ -2036,7 +1977,7 @@ function InventoryPageInner() {
                     <React.Fragment key={`group-${cat}`}>
                       <tr
                         className="cursor-pointer bg-gold-soft border-y border-[#fcd34d]"
-                        onClick={() => setCollapsedCats(prev => { const n = new Set(prev); n.has(cat) ? n.delete(cat) : n.add(cat); return n })}
+                        onClick={() => setCollapsedCats(prev => { const n = new Set(prev); if (n.has(cat)) n.delete(cat); else n.add(cat); return n })}
                       >
                         <td className="pl-4 py-[10px] pr-2" onClick={e => e.stopPropagation()}>
                           {canEdit && (

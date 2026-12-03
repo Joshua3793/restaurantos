@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import {
-  DIMENSION_BASE,
+  DIMENSION_BASE, PRICING_SELECT,
   validateChainItem, dimensionOf, type ChainItem,
 } from '@/lib/item-model'
 import { listedPrice, withLastCost } from '@/lib/cost-basis'
@@ -23,6 +23,25 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url)
+  // ?view=picker — a light list for pickers (Wastage's item picker): name, unit,
+  // bridges and price only, no stock maths. The full list works out theoretical
+  // stock for every item, which a picker never shows (inventory tidy-up).
+  if (searchParams.get('view') === 'picker') {
+    const rows = await prisma.inventoryItem.findMany({
+      where: { isStocked: true },
+      select: {
+        id: true, itemName: true, category: true, isActive: true,
+        // PRICING_SELECT carries the unit and the bridges the waste units need.
+        ...PRICING_SELECT,
+      },
+      orderBy: { itemName: 'asc' },
+    })
+    const money = seesItemMoney(user.role)
+    return NextResponse.json(rows.map(r => {
+      const withPrice = withLastCost(r)
+      return money ? withPrice : { ...withPrice, pricePerBaseUnit: null, pricing: null }
+    }), { headers: { 'Cache-Control': 'no-store' } })
+  }
   // Server-Timing: the phases of the list, readable in the browser's network panel —
   // the largest read in the app, so its cost should never be a guess.
   const phases: string[] = [`auth;dur=${Date.now() - started}`]

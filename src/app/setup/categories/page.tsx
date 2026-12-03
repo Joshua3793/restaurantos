@@ -21,23 +21,9 @@ export default function CategoriesPage() {
   const [error, setError] = useState('')
 
   const fetchCats = async () => {
-    const [catsRes, itemsRes] = await Promise.all([
-      fetch('/api/categories').then(r => r.json()),
-      fetch('/api/inventory').then(r => r.json()),
-    ])
-    const items: any[] = Array.isArray(itemsRes) ? itemsRes : []
-    const statsMap = new Map<string, { count: number; totalValue: number }>()
-    for (const item of items) {
-      const prev = statsMap.get(item.category) ?? { count: 0, totalValue: 0 }
-      statsMap.set(item.category, {
-        count: prev.count + 1,
-        totalValue: prev.totalValue + parseFloat(item.stockOnHand) * parseFloat(item.pricePerBaseUnit),
-      })
-    }
-    setCats(catsRes.map((c: Category) => ({
-      ...c,
-      ...(statsMap.get(c.name) ?? { count: 0, totalValue: 0 }),
-    })))
+    // Counts and values come worked out (one small read, not the whole inventory list).
+    const rows = await fetch('/api/categories?withStats=1').then(r => (r.ok ? r.json() : []))
+    setCats(Array.isArray(rows) ? rows.map((c: Omit<CategoryStat, 'totalValue'> & { totalValue: number | null }) => ({ ...c, totalValue: c.totalValue ?? 0 })) : [])
   }
 
   useEffect(() => { fetchCats() }, [])

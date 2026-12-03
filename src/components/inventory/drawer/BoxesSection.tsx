@@ -43,7 +43,6 @@ export function BoxesSection({ item, seesMoney, canEdit, measureTick, onRefresh,
         // A measure change (or its undo) re-expresses every box — re-mount
         // so the list re-loads and no box form stays open in the old measure.
         key={`offers-${measureTick}`}
-        variant="cards"
         itemId={item.id}
         itemName={item.itemName}
         baseUnit={item.baseUnit ?? null}

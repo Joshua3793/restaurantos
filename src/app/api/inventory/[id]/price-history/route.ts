@@ -42,7 +42,9 @@ export async function GET(
       },
     },
     orderBy: { session: { approvedAt: 'desc' } },
-    take: 12,
+    // The drawer shows 6 and a "Show more" for the rest. The read used to stop at
+    // 12 while the drawer showed 12, so "Show more" could never appear.
+    take: 50,
   })
 
   // Sort newest-first for the API consumer; the sparkline reverses to chrono
