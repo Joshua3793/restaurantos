@@ -221,7 +221,7 @@ function BoxCard({
             <span className="text-[13.5px] font-medium text-ink">{o.supplierName}</span>
             {o.isPrimary && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-gold-soft text-gold-2 text-[10.5px] font-medium">
-                <Star size={10} className="text-gold fill-gold" /> Main
+                <Star size={10} className="text-gold fill-gold" /> Main supplier
               </span>
             )}
             {isCheapest && <span className="text-[10.5px] font-medium text-green-text">Cheapest</span>}
@@ -445,8 +445,8 @@ export function SupplierOffersSection({
             <div className="font-mono text-ink tabular-nums">{packPriceLine(itemPricing, itemChain, baseUnit ?? DIMENSION_BASE[dimension])}</div>
             <div className="text-ink-4 mt-0.5">
               {canEdit
-                ? 'No supplier box yet — this is the item’s own price. Add a box to price it from a supplier.'
-                : 'No supplier box yet — this is the item’s own price. A manager can add a supplier box.'}
+                ? 'No supplier yet — this is the item’s own price. Add a supplier to price it from their invoices.'
+                : 'No supplier yet — this is the item’s own price. A manager can add a supplier.'}
             </div>
           </div>
         ) : (
@@ -506,7 +506,7 @@ export function SupplierOffersSection({
             onClick={() => openForm('add')}
             className="text-xs font-medium text-gold-2 hover:text-gold transition-colors disabled:opacity-50"
           >
-            + Add supplier box
+            + Add supplier
           </button>
         ))}
       </div>
@@ -516,7 +516,7 @@ export function SupplierOffersSection({
   return (
     <div className="space-y-2">
       <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-ink-4 font-semibold">
-        Supplier boxes · {offers.length}
+        Suppliers · {offers.length}
       </div>
       {offers.length > 0 && (
       <div className="border border-line rounded-lg divide-y divide-line overflow-hidden">
@@ -531,7 +531,7 @@ export function SupplierOffersSection({
                 type="button"
                 disabled={saving || !canSetPrimary}
                 onClick={() => setPrimary(o.id)}
-                title={o.isPrimary ? 'Main box' : canSetPrimary ? 'Make this the main box' : 'Not the main box'}
+                title={o.isPrimary ? 'Main supplier' : canSetPrimary ? 'Make this the main supplier' : 'Not the main supplier'}
                 className="shrink-0 p-1 disabled:cursor-default"
               >
                 <Star size={14} className={o.isPrimary ? 'text-gold fill-gold' : canSetPrimary ? 'text-line-2 hover:text-gold' : 'text-line-2'} />
@@ -608,7 +608,7 @@ export function SupplierOffersSection({
           onClick={() => openForm('add')}
           className="text-xs font-medium text-gold-2 hover:text-gold transition-colors disabled:opacity-50"
         >
-          + Add supplier box
+          + Add supplier
         </button>
       ))}
     </div>

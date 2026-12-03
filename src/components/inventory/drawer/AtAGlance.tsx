@@ -69,7 +69,7 @@ export function AtAGlance({
         <ClipboardCheck size={16} className="text-gold" /> Count it{activeRc ? ` · ${activeRc.name}` : ''}
       </button>
       {!activeRc && (
-        <div className="text-[11.5px] text-ink-4 text-center">Pick a revenue center at the top of the page to count.</div>
+        <div className="text-[11.5px] text-ink-4 text-center">Pick a kitchen at the top of the page to count.</div>
       )}
       {canEdit && (
         <div className="text-[11.5px] text-ink-4 text-center">Edit on a computer to change this item.</div>

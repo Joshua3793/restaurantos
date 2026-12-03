@@ -14,7 +14,7 @@ import { seesItemMoney, canEditItems } from '@/lib/inventory-redact'
 import { lastDeliveryDay } from '@/lib/drawer-copy'
 import {
   Header, HeaderBadges, HeaderFacts, AtAGlance, BridgesSection,
-  CostLine, StockSection, BoxesSection, HistorySection, ItemEditForm,
+  CostLine, StockSection, BoxesSection, HistorySection, UsedInSection, ItemEditForm,
   DEFAULT_CHAIN, DEFAULT_PRICING, buildEditForm, chainChanged, chainFromItem, normalizeItem,
   type EditForm, type InventoryItem, type PriceHistoryRow, type StockMovementsResponse,
 } from './drawer'
@@ -377,6 +377,26 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
               <div className="p-4 space-y-4">
                 <HeaderBadges item={item} />
 
+                {/* Round 2 order: what's on hand (and par) → what it costs → what
+                    uses it → who sells it → about the item → how it converts →
+                    how suppliers write it → what happened. */}
+
+                {/* 1 — what is on hand, and par for this kitchen */}
+                <StockSection
+                  item={item}
+                  showRcPanel={revenueCenters.length > 1}
+                  defaultRcId={defaultRcId}
+                  canEdit={canEdit}
+                  onPulled={() => {
+                    fetch(`/api/inventory/${item.id}`).then(r => r.json()).then(d => setItem(normalizeItem(d)))
+                    onUpdated?.()
+                  }}
+                  stockMovements={stockMovements}
+                  stockLoading={stockLoading}
+                  activeRc={activeRc}
+                  onCount={() => setShowQuick(true)}
+                />
+
                 {(() => {
                   const { c, ci, ppb } = costInputs(item)
                   return (
@@ -391,11 +411,11 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
                         // BoxesSection renders exactly when the viewer sees money.
                         boxesShown={seesMoney}
                       />
-                      <div className="grid grid-cols-2 gap-3 text-[13px]">
-                        <HeaderFacts item={item} c={c} baseUnit={ci.baseUnit} seesMoney={seesMoney} />
-                      </div>
 
-                      {/* 3 — who sells it */}
+                      {/* 3 — which recipes use it */}
+                      <UsedInSection item={item} />
+
+                      {/* 4 — who sells it */}
                       <BoxesSection
                         item={item}
                         seesMoney={seesMoney}
@@ -405,7 +425,12 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
                         priceHistory={priceHistory}
                       />
 
-                      {/* 4 — how it converts */}
+                      {/* 5 — about the item */}
+                      <div className="grid grid-cols-2 gap-3 text-[13px]">
+                        <HeaderFacts item={item} c={c} baseUnit={ci.baseUnit} seesMoney={seesMoney} />
+                      </div>
+
+                      {/* 6 — how it converts */}
                       <BridgesSection
                         item={item}
                         chain={c.chain}
@@ -418,7 +443,7 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
                   )
                 })()}
 
-                {/* 5 — how each supplier writes this item on its invoices (W7) — MANAGER+. */}
+                {/* 7 — how each supplier writes this item on its invoices (W7) — MANAGER+. */}
                 {/* Editing work — a computer job: not on a phone. */}
                 {canEdit && !item.recipe && (
                   <div className="hidden sm:block sm:empty:hidden">
@@ -426,23 +451,7 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
                   </div>
                 )}
 
-                {/* 6 — what is on hand */}
-                <StockSection
-                  item={item}
-                  showRcPanel={revenueCenters.length > 1}
-                  defaultRcId={defaultRcId}
-                  canEdit={canEdit}
-                  onPulled={() => {
-                    fetch(`/api/inventory/${item.id}`).then(r => r.json()).then(setItem)
-                    onUpdated?.()
-                  }}
-                  stockMovements={stockMovements}
-                  stockLoading={stockLoading}
-                  activeRc={activeRc}
-                  onCount={() => setShowQuick(true)}
-                />
-
-                {/* 7 — what happened */}
+                {/* 8 — what happened */}
                 <HistorySection
                   item={item}
                   canMerge={canMerge}

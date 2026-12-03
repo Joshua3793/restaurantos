@@ -72,7 +72,7 @@ export function Header({
               onClick={onCount}
               aria-label="Count"
               disabled={!activeRc}
-              title={activeRc ? `Quick count (${activeRc.name})` : 'Pick a revenue center to quick-count'}
+              title={activeRc ? `Quick count (${activeRc.name})` : 'Pick a kitchen to count'}
               // Phones count from At a glance's full-width button instead.
               className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 border border-line text-[12px] font-medium text-ink-2 rounded-[8px] hover:border-ink-3 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
@@ -164,17 +164,22 @@ export function HeaderFacts({ item, c, baseUnit, seesMoney }: {
 }) {
   const dimLabel = c.dimension === 'MASS' ? 'Weight' : c.dimension === 'VOLUME' ? 'Volume' : 'Count'
   // No storage-area tile: the header already says it under the name.
+  // Plain words (Round 2): no Dimension / base unit / pack. A "barcode" that is
+  // just a supplier's item code (Sysco 5114725) is not shown — the supplier card
+  // already says "code 5114725".
+  const top = c.chain[0]?.unit ?? 'case'
+  const barcode = item.barcode && !(item.supplierCodes ?? []).includes(item.barcode) ? item.barcode : null
   const rows: [string, string][] = item.recipe ? [
-    ['Supplier',      item.supplier?.name || '—'],
-    ['Linked recipe', item.recipe.name],
-    ['Dimension',     `${dimLabel} · ${baseUnit}`],
-    ['Count unit',    c.countUnit],
+    ['Main supplier',    item.supplier?.name || '—'],
+    ['Made from recipe', item.recipe.name],
+    ['Measured by',      dimLabel],
+    ['Counted in',       c.countUnit],
   ] : [
-    ['Supplier',       item.supplier?.name || '—'],
-    ['Dimension',      `${dimLabel} · ${baseUnit}`],
-    ...(seesMoney ? [['Pricing', c.pricing.mode === 'RATE' ? `Rate · per ${canonicalUom(c.pricing.rateUnit)}` : 'Per pack'] as [string, string]] : []),
-    ['Count unit',     c.countUnit],
-    ...(item.barcode ? [['Barcode', item.barcode] as [string, string]] : []),
+    ['Main supplier',  item.supplier?.name || '—'],
+    ['Measured by',    dimLabel],
+    ...(seesMoney ? [['Priced', c.pricing.mode === 'RATE' ? `Per ${canonicalUom(c.pricing.rateUnit)}` : `By the ${top}`] as [string, string]] : []),
+    ['Counted in',     c.countUnit],
+    ...(barcode ? [['Barcode', barcode] as [string, string]] : []),
   ]
   return (
     <>

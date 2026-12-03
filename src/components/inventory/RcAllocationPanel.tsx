@@ -101,7 +101,7 @@ export function RcAllocationPanel({ itemId, countUOM, defaultRcId, toDisplay, on
     setPulling(false)
     if (!res.ok) {
       const d = await res.json()
-      setPullError(d.error || 'Pull failed')
+      setPullError(d.error || 'Could not move the stock. Try again.')
       return
     }
     setPullRcId(null)
@@ -184,11 +184,11 @@ export function RcAllocationPanel({ itemId, countUOM, defaultRcId, toDisplay, on
           <ArrowRight size={14} />
         </span>
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-gold-2 uppercase tracking-wide">Revenue centers</p>
+          <p className="text-xs font-semibold text-gold-2 uppercase tracking-wide">Kitchens</p>
           <p className="text-[11px] text-[#92722f] leading-tight">
             {allInMain
-              ? 'All stock is in the main pool — pull some into a revenue center.'
-              : `Distributed across ${distributedRcCount} revenue center${distributedRcCount === 1 ? '' : 's'}.`}
+              ? 'All stock is in the main kitchen — move some to another kitchen if it lives there.'
+              : `Spread across ${distributedRcCount} kitchen${distributedRcCount === 1 ? '' : 's'}.`}
           </p>
         </div>
       </div>
@@ -218,26 +218,26 @@ export function RcAllocationPanel({ itemId, countUOM, defaultRcId, toDisplay, on
                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: rcHex(rc.color) }} />
                 <span className={`flex-1 text-sm ${isDefaultRc ? 'font-semibold text-ink' : 'text-ink-3'}`}>
                   {rc.name}
-                  {isDefaultRc && <span className="text-xs text-ink-4 font-normal ml-1">main pool</span>}
+                  {isDefaultRc && <span className="text-xs text-ink-4 font-normal ml-1">main kitchen</span>}
                 </span>
                 {readOnly ? (
                   <span className={`shrink-0 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                     isMember ? 'bg-green-soft text-green-text border-green-soft' : 'bg-bg-2 text-ink-4 border-line'
                   }`}>
-                    {isMember ? '✓ in RC' : 'not in RC'}
+                    {isMember ? '✓ kept here' : 'not here'}
                   </span>
                 ) : (
                 <button
                   onClick={() => toggleMembership(rc.id, isMember)}
                   disabled={togglingRc === rc.id}
-                  title={isMember ? 'In this revenue center — click to remove (counts here)' : 'Not in this revenue center — click to add'}
+                  title={isMember ? 'Kept in this kitchen (it shows on its count) — click to remove' : 'Not kept in this kitchen — click to add'}
                   className={`shrink-0 text-[10px] font-mono px-2 py-0.5 rounded-full border transition-colors disabled:opacity-50 ${
                     isMember
                       ? 'bg-green-soft text-green-text border-green-soft'
                       : 'bg-bg-2 text-ink-4 border-line hover:text-ink-3'
                   }`}
                 >
-                  {isMember ? '✓ in RC' : '+ add'}
+                  {isMember ? '✓ kept here' : '+ add'}
                 </button>
                 )}
                 <span className="text-sm font-medium text-ink-2">
@@ -280,7 +280,7 @@ export function RcAllocationPanel({ itemId, countUOM, defaultRcId, toDisplay, on
                         : 'bg-gold/10 text-gold hover:bg-gold/15 border border-blue-soft'
                     }`}
                   >
-                    Pull <ArrowRight size={11} />
+                    Move stock <ArrowRight size={11} />
                   </button>
                 )}
               </div>
@@ -351,7 +351,7 @@ export function RcAllocationPanel({ itemId, countUOM, defaultRcId, toDisplay, on
               {isPulling && (
                 <div className="mt-3 pl-4 space-y-2">
                   <div className="text-xs text-ink-3">
-                    Available in main pool: <span className="font-medium text-ink-2">{toDisplay(theoretical[defaultRcId ?? ''] ?? 0).toFixed(2)} {countUOM}</span>
+                    Available in the main kitchen: <span className="font-medium text-ink-2">{toDisplay(theoretical[defaultRcId ?? ''] ?? 0).toFixed(2)} {countUOM}</span>
                   </div>
                   <div className="flex gap-2">
                     <input
@@ -371,7 +371,7 @@ export function RcAllocationPanel({ itemId, countUOM, defaultRcId, toDisplay, on
                       disabled={pulling || !pullQty}
                       className="px-3 py-1.5 bg-ink text-paper [&_svg]:text-gold rounded-lg text-sm font-medium hover:bg-ink-2 disabled:opacity-50"
                     >
-                      {pulling ? '…' : 'Pull'}
+                      {pulling ? '…' : 'Move'}
                     </button>
                   </div>
                   <input

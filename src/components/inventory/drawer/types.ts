@@ -89,6 +89,13 @@ export interface InventoryItem {
   bridgeUsedBy?: { id: string; name: string; type: string }[]
   /** The row version every save names (a mismatch → 409 STALE). */
   lastUpdated?: string
+  /** Every supplier's item code for this item — a barcode equal to one is hidden. */
+  supplierCodes?: string[]
+  /** Recipe lines that use this item (GET /api/inventory/[id]) — "Used in recipes". */
+  recipeIngredients?: {
+    qtyBase: number | string; unit: string
+    recipe: { id: string; name: string; type: string; isActive?: boolean } | null
+  }[]
 }
 
 export interface EditForm {

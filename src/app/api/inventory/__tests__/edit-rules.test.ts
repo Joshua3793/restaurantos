@@ -26,7 +26,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     inventoryItem: { findUnique: async () => ITEM, updateMany: (a: { data: Record<string, unknown> }) => updateMany(a) },
     recipe: { findFirst: async () => null, findMany: async () => [] },
-    inventorySupplierPrice: { count: async () => 0, findFirst: async () => null },
+    inventorySupplierPrice: { count: async () => 0, findFirst: async () => null, findMany: async () => [] },
     countLine: { count: async () => 0 },
     inventorySnapshot: { count: async () => 0 },
     invoiceScanItem: { count: async () => 0 },
