@@ -29,7 +29,7 @@ export function AlarmTray() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed z-40 left-3 right-3 bottom-[88px] md:left-auto md:right-5 md:bottom-5 md:w-[400px] flex flex-col gap-2"
+      className="fixed z-40 left-3 right-3 bottom-[calc(8.5rem+env(safe-area-inset-bottom,0px))] md:left-auto md:right-6 md:bottom-[92px] md:w-[400px] flex flex-col gap-2"
     >
       {shown.map(a => {
         const due = a.state === 'due'
