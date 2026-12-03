@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
+import { atLeast } from '@/lib/roles'
+import { assertRcWritable } from '@/lib/rc-scope'
 import { computeExpectedForItem } from '@/lib/count-expected'
 import { recordQuickCount } from '@/lib/quick-count'
 import { convertBaseToCountUom, resolveCountUom, countDimsOf } from '@/lib/count-uom'
@@ -65,12 +67,23 @@ async function handlePOST(req: NextRequest, { params }: { params: { id: string }
   if (!rcId)
     return NextResponse.json({ error: 'Pick a revenue center to quick-count' }, { status: 400 })
 
+  // Same kitchen write guard as the count-session routes.
+  try { await assertRcWritable(user, rcId) }
+  catch (e) {
+    if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
+    throw e
+  }
+
+  // Approving a count rewrites stock and food cost: managers only (2026-12-02).
+  // Below MANAGER the quick count is saved and sent for sign-off instead.
+  const canApprove = atLeast(user.role, 'MANAGER')
   const result = await recordQuickCount({
     itemId:      params.id,
     countedQty,
     selectedUom,
     rcId,
     countedBy:   user.name?.trim() || user.email,
+    approve:     canApprove,
   })
   if (!result.ok) {
     // Same body the inline version returned: { error } plus, for an invalid
@@ -79,6 +92,10 @@ async function handlePOST(req: NextRequest, { params }: { params: { id: string }
     if (result.message  !== undefined) failBody.message  = result.message
     if (result.itemName !== undefined) failBody.itemName = result.itemName
     return NextResponse.json(failBody, { status: result.status })
+  }
+
+  if ('pending' in result) {
+    return NextResponse.json({ ok: true, pending: true, sessionId: result.sessionId, expectedBase: result.expectedBase })
   }
 
   // Read back the locked variance for the UI ("you were X off").

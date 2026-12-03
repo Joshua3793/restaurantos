@@ -4,6 +4,7 @@ import { syncPrepToInventory } from '@/lib/recipeCosts'
 import { tombstonedRows, TOMBSTONE_EDIT_ERROR } from '@/lib/item-merge-rows'
 import { invalidatesTheoretical } from '@/lib/theoretical-cache'
 import { requireSession, AuthError } from '@/lib/auth'
+import { splitBulkDelete } from '@/lib/inventory-bulk-delete'
 
 // Mutating handlers must never be statically prerendered.
 export const dynamic = 'force-dynamic'
@@ -91,45 +92,43 @@ async function handlePOST(req: NextRequest) {
         break
       }
       case 'delete': {
-        // A by-product row holds a Restrict link: deleting its item would throw
-        // and roll the whole batch back. Refuse up front, naming it — and never
-        // drop the row silently, which would quietly raise that batch's cost.
-        const byproducts = await prisma.recipeByproduct.findMany({
-          where: { inventoryItemId: { in: ids } },
-          select: { inventoryItemId: true, inventoryItem: { select: { itemName: true } } },
-          distinct: ['inventoryItemId'],
-        })
-        if (byproducts.length) {
-          const names = byproducts.map(b => b.inventoryItem.itemName).join(', ')
-          return NextResponse.json(
-            { error: `${names} ${byproducts.length > 1 ? 'come' : 'comes'} off a prep recipe batch — take ${byproducts.length > 1 ? 'them' : 'it'} off that recipe first, or deactivate ${byproducts.length > 1 ? 'them' : 'it'} instead.`, blocked: true },
-            { status: 409 },
-          )
-        }
-        await prisma.$transaction([
-          prisma.recipeIngredient.updateMany({
-            where: { inventoryItemId: { in: ids } },
-            data:  { inventoryItemId: null },
-          }),
-          prisma.recipe.updateMany({
-            where: { inventoryItemId: { in: ids } },
-            data:  { inventoryItemId: null },
-          }),
-          prisma.invoiceScanItem.updateMany({
-            where: { matchedItemId: { in: ids } },
-            data:  { matchedItemId: null },
-          }),
-          prisma.invoiceLineItem.deleteMany({ where: { inventoryItemId: { in: ids } } }),
-          prisma.countLine.deleteMany({ where: { inventoryItemId: { in: ids } } }),
-          prisma.inventorySnapshot.deleteMany({ where: { inventoryItemId: { in: ids } } }),
-          prisma.wastageLog.deleteMany({ where: { inventoryItemId: { in: ids } } }),
-          prisma.priceAlert.deleteMany({ where: { inventoryItemId: { in: ids } } }),
-          // Retired table, still Restrict until the Stage 1e drop: its rows must
-          // go before the items. Supplier wordings (ItemSupplierAlias) cascade.
-          prisma.invoiceMatchRule.deleteMany({ where: { inventoryItemId: { in: ids } } }),
-          prisma.inventoryItem.deleteMany({ where: { id: { in: ids } } }),
+        // Same rule as deleting one item (DELETE /api/inventory/[id]): an item
+        // with any history — recipes, invoices, counts, wastage, transfers, prep,
+        // by-products — is never erased, because that history feeds past food
+        // cost. Those are switched off instead; only items nothing points at are
+        // really deleted. (Before 2026-12-02 bulk delete erased the history.)
+        const idList: string[] = Array.isArray(ids) ? ids : []
+        const where = { inventoryItemId: { in: idList } }
+        const [ri, rec, inv, cl, snap, wl, st, pi, bp] = await Promise.all([
+          prisma.recipeIngredient.findMany({ where, select: { inventoryItemId: true }, distinct: ['inventoryItemId'] }),
+          prisma.recipe.findMany({ where, select: { inventoryItemId: true }, distinct: ['inventoryItemId'] }),
+          prisma.invoiceLineItem.findMany({ where, select: { inventoryItemId: true }, distinct: ['inventoryItemId'] }),
+          prisma.countLine.findMany({ where, select: { inventoryItemId: true }, distinct: ['inventoryItemId'] }),
+          prisma.inventorySnapshot.findMany({ where, select: { inventoryItemId: true }, distinct: ['inventoryItemId'] }),
+          prisma.wastageLog.findMany({ where, select: { inventoryItemId: true }, distinct: ['inventoryItemId'] }),
+          prisma.stockTransfer.findMany({ where, select: { inventoryItemId: true }, distinct: ['inventoryItemId'] }),
+          prisma.prepItem.findMany({ where: { linkedInventoryItemId: { in: idList } }, select: { linkedInventoryItemId: true }, distinct: ['linkedInventoryItemId'] }),
+          prisma.recipeByproduct.findMany({ where, select: { inventoryItemId: true }, distinct: ['inventoryItemId'] }),
         ])
-        break
+        const used = new Set<string>()
+        for (const rows of [ri, rec, inv, cl, snap, wl, st, bp]) {
+          for (const r of rows as { inventoryItemId: string | null }[]) if (r.inventoryItemId) used.add(r.inventoryItemId)
+        }
+        for (const r of pi) if (r.linkedInventoryItemId) used.add(r.linkedInventoryItemId)
+        const { keep, erase } = splitBulkDelete(idList, used)
+
+        await prisma.$transaction([
+          ...(keep.length ? [prisma.inventoryItem.updateMany({ where: { id: { in: keep } }, data: { isActive: false } })] : []),
+          ...(erase.length ? [
+            // Metadata-only links, as in the single delete. StockAllocation,
+            // supplier boxes and supplier wordings cascade.
+            prisma.invoiceMatchRule.deleteMany({ where: { inventoryItemId: { in: erase } } }),
+            prisma.priceAlert.deleteMany({ where: { inventoryItemId: { in: erase } } }),
+            prisma.invoiceScanItem.updateMany({ where: { matchedItemId: { in: erase } }, data: { matchedItemId: null } }),
+            prisma.inventoryItem.deleteMany({ where: { id: { in: erase } } }),
+          ] : []),
+        ])
+        return NextResponse.json({ success: true, affected: idList.length, deleted: erase.length, deactivated: keep.length })
       }
       default:
         return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
@@ -138,7 +137,7 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ success: true, affected: ids.length })
   } catch (err) {
     console.error('[bulk] error:', err)
-    return NextResponse.json({ error: String(err) }, { status: 500 })
+    return NextResponse.json({ error: 'That change didn’t save. Try again.' }, { status: 500 })
   }
 }
 

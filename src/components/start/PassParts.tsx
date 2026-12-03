@@ -414,7 +414,7 @@ export function numberRows(d: Pick<StartData, 'yesterday' | 'foodCost' | 'countF
     .filter(r => opts.foodCost || r.key === 'sales')
   if (d.hasOrders) {
     const n = d.low.top.length + d.low.more
-    rows.push({ key: 'low', label: 'Running low', value: n === 0 ? 'Nothing' : `${n} ${n === 1 ? 'item' : 'items'}`, href: '/inventory' })
+    rows.push({ key: 'low', label: 'Running low', value: n === 0 ? 'Nothing' : `${n} ${n === 1 ? 'item' : 'items'}`, href: '/inventory?orderList=1' })
   }
   return rows
 }

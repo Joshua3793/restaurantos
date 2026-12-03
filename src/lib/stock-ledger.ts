@@ -35,6 +35,8 @@ export interface ItemLedger {
   openingBase: number
   /** Session date of the OLDEST count contributing to `openingBase`; null = never counted. */
   openingDate: Date | null
+  /** Newest count in the opening (equals openingDate for a single kitchen). */
+  openingLatestDate: Date | null
   /** True when `openingBase` is the item's stock pool rather than a physical count. */
   openingIsCount: boolean
   /** Every movement the engine applied, newest first. Signed, in baseUnit. */
@@ -121,6 +123,7 @@ export async function buildItemLedger(itemId: string, rcId?: string | null): Pro
   const openingIsCount = counted != null
   const openingBase = openingIsCount ? counted!.qtyBase : (inScope ? openingFromEngine : Number(item.stockOnHand))
   const openingDate = openingIsCount ? new Date(counted!.date) : null
+  const openingLatestDate = openingIsCount ? new Date(counted!.latestDate) : null
 
   const movementSum = events.reduce((acc, e) => acc + e.qtyBase, 0)
   const residual = theoreticalBase - (openingBase + movementSum)
@@ -132,6 +135,7 @@ export async function buildItemLedger(itemId: string, rcId?: string | null): Pro
   return {
     openingBase,
     openingDate,
+    openingLatestDate,
     openingIsCount,
     events,
     theoreticalBase,

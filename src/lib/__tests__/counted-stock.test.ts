@@ -44,6 +44,8 @@ describe('reduceCountedLines', () => {
     ])
     // A sum is only as fresh as its stalest part — "Oldest Count" must say 1 July.
     expect(out.get('flour')!.date).toBe('2026-07-01T00:00:00.000Z')
+    // …and carries the newest too, which the item drawer leads with.
+    expect(out.get('flour')!.latestDate).toBe('2026-08-01T00:00:00.000Z')
   })
 
   it('keeps items separate', () => {

@@ -36,7 +36,7 @@ export interface StockReconciliation {
 }
 
 export interface StockMovementsResponse {
-  lastCount: { qty: number; unit: string; date: string | null; dayKey?: string | null }
+  lastCount: { qty: number; unit: string; date: string | null; dayKey?: string | null; latestDayKey?: string | null }
   theoretical: { qty: number; unit: string }
   movements: StockMovement[]
   reconciliation?: StockReconciliation

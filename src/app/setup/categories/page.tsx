@@ -62,18 +62,30 @@ export default function CategoriesPage() {
 
   const handleEdit = async (id: string) => {
     if (!editName.trim()) return
-    await fetch(`/api/categories/${id}`, {
+    setError('')
+    const res = await fetch(`/api/categories/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: editName.trim() }),
-    })
+    }).catch(() => null)
+    if (!res || !res.ok) {
+      const data = res ? await res.json().catch(() => ({})) : {}
+      setError(data.error || 'Rename didn’t save. Try again.')
+      return
+    }
     setEditId(null)
     fetchCats()
   }
 
   const handleDelete = async (id: string, name: string) => {
-    if (!confirm(`Delete category "${name}"? Items using it will keep their current category string but it won't appear in this list.`)) return
-    await fetch(`/api/categories/${id}`, { method: 'DELETE' })
+    if (!confirm(`Delete category "${name}"?`)) return
+    setError('')
+    const res = await fetch(`/api/categories/${id}`, { method: 'DELETE' }).catch(() => null)
+    if (!res || !res.ok) {
+      const data = res ? await res.json().catch(() => ({})) : {}
+      setError(data.error || 'Delete didn’t save. Try again.')
+      return
+    }
     fetchCats()
   }
 

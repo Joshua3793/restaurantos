@@ -17,6 +17,18 @@ export function shortDay(day: string): string {
   return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]}`
 }
 
+/**
+ * "Counted 29 Nov" for the drawer's stock. The stock adds up every kitchen, and
+ * `oldest` is the stalest kitchen's count in that total: when it differs from
+ * the newest it is named too, so "Counted 1 Oct" never shows for an item the
+ * Kitchen counted on 29 Nov (2026-12-02).
+ */
+export function countedLine(newest: string, oldest?: string | null): string {
+  const n = shortDay(newest)
+  if (!oldest || oldest.slice(0, 10) === newest.slice(0, 10)) return `Counted ${n}`
+  return `Counted ${n} · another kitchen ${shortDay(oldest)}`
+}
+
 /** Money per a unit, the one way the drawer writes it: "$29.82/kg". */
 export function moneyPerUnit(amount: number, unit: string): string {
   return `${formatCurrency(amount)}/${unit}`

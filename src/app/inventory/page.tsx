@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation'
 import { formatCurrency, formatUnitPrice, formatPricePerBase, categoryDot, PACK_UOMS, COUNT_UOMS, BASE_UNITS, PURCHASE_UNITS, QTY_UOMS, calcPricePerBaseUnit, calcConversionFactor, deriveBaseUnit, getUnitDimension, compatibleCountUnits, isMeasuredUnit } from '@/lib/utils'
 import { convertCountQtyToBase, convertBaseToCountUom, getCountableUoms, resolveCountUom, formatPurchaseDisplay } from '@/lib/count-uom'
 import { matchesPill, isCountedThisWeek, type InventoryPill } from '@/lib/inventory-pills'
+import { bulkDeleteMessage } from '@/lib/inventory-bulk-delete'
 import { stockInHandQty, stockInHandValue, stockInHandKpis } from '@/lib/stock-in-hand'
 import {
   DIMENSION_BASE, pricePerBaseUnit as chainPricePerBaseUnit, basePerUnit, asChainItem,
@@ -85,8 +86,19 @@ const COL_DEFAULT_DIR: Record<ColKey, ColDir> = {
  * The "counted …" sub-line under a row's stock figure. Null when there is nothing
  * to say. Defined once because the desktop row and the mobile card must not drift.
  */
+/**
+ * A count date as "Nov 30". Count days are stored as UTC-midnight markers; read in
+ * the browser's Pacific time they walk back a day (the 30 Nov count showed as
+ * "Nov 29"), so a marker is printed in UTC and a real instant in local time.
+ */
+function countDay(d: string, withYear = false): string {
+  const t = new Date(d)
+  const marker = t.getTime() % 86_400_000 === 0
+  return t.toLocaleDateString('en-CA', { month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), ...(marker ? { timeZone: 'UTC' } : {}) })
+}
+
 function countedSubline(item: InventoryItem, stockInHand: boolean) {
-  const short = (d: string) => new Date(d).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })
+  const short = (d: string) => countDay(d)
   if (!item.countedDateScoped || item.countedQtyScoped == null) return null
   // Both branches read the count taken in THIS scope. They used to read countedStock
   // (which on a non-default RC is the DEFAULT pool's stock) dated by the item's global
@@ -383,32 +395,19 @@ function InventoryPageInner() {
   useEffect(() => { fetchItems() }, [fetchItems])
   useAppRefresh(fetchItems)
 
-  const deepLinkItemId = useRef<string | null>(null)
-  // Deep-link: ?item=id opens that item's drawer; ?orderList=1 opens the order list
+  // Deep-link: ?item=id opens that item's drawer; ?orderList=1 opens the order list.
+  // Keyed on the values, not mount, so a link followed while the page is already
+  // open (global search, a Signal) still opens the item. The drawer loads the item
+  // by id itself, so an item outside the current filters opens without reading
+  // the whole list first.
+  const deepItem      = searchParams.get('item')
+  const deepOrderList = searchParams.get('orderList')
   useEffect(() => {
-    const itemId    = searchParams.get('item')
-    const orderList = searchParams.get('orderList')
-    if (orderList === '1') {
-      setShowOrderList(true)
-    }
-    if (itemId) deepLinkItemId.current = itemId
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []) // run once on mount
-
-  // Resolve the ?item deep-link from the list the page is loading anyway. Only an
-  // item outside the current scope/filters falls back to the unscoped list — which
-  // is the most expensive inventory read, so it must not run on every deep-link.
+    if (deepOrderList === '1') setShowOrderList(true)
+  }, [deepOrderList])
   useEffect(() => {
-    const itemId = deepLinkItemId.current
-    if (!itemId || !loaded) return
-    deepLinkItemId.current = null
-    const match = items.find(i => i.id === itemId)
-    if (match) { openItem(match); return }
-    fetch('/api/inventory').then(r => r.json()).then((all: InventoryItem[]) => {
-      const m = Array.isArray(all) ? all.find(i => i.id === itemId) : undefined
-      if (m) openItem(m)
-    })
-  }, [loaded, items, openItem])
+    if (deepItem) drawerApi.current?.open(deepItem)
+  }, [deepItem])
 
   useEffect(() => {
     fetch('/api/suppliers').then(r => r.json()).then(setSuppliers)
@@ -429,12 +428,14 @@ function InventoryPageInner() {
     })
   }, [])
 
-  // Default form category once categories load
+  // The add form always has a real category: the dropdown shows the first one when
+  // the field is blank, so the field must hold it too. Re-runs after a save resets
+  // the form (the second new item of a visit used to save with no category).
   useEffect(() => {
     if (categories.length > 0 && !form.category) {
       setForm(f => ({ ...f, category: categories[0].name }))
     }
-  }, [categories])
+  }, [categories, form.category])
 
   const catNames = useMemo(() => categories.map(c => c.name), [categories])
 
@@ -577,8 +578,20 @@ function InventoryPageInner() {
   // Checkbox helpers
   const toggleCheck = (id: string) =>
     setCheckedIds(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
+  // "Select all" picks what the list shows: rows in a folded category group are
+  // left out, so a bulk action never reaches items nobody can see.
+  const selectableIds = useMemo(
+    () => sortBy === 'category'
+      ? sortedItems.filter(i => !collapsedCats.has(i.category)).map(i => i.id)
+      : sortedItems.map(i => i.id),
+    [sortedItems, sortBy, collapsedCats],
+  )
   const toggleAll = () =>
-    setCheckedIds(checkedIds.size === sortedItems.length ? new Set() : new Set(sortedItems.map(i => i.id)))
+    setCheckedIds(selectableIds.length > 0 && selectableIds.every(id => checkedIds.has(id)) ? new Set() : new Set(selectableIds))
+  // Ticks belong to the list they were made on: a new search, filter, pill or
+  // revenue center clears them, so "tick all → change search → Delete" can't
+  // reach rows that left the screen.
+  useEffect(() => { setCheckedIds(new Set()) }, [search, catFilter, supplierFilter, areaFilter, activePill, showNonStocked, activeRc?.id])
   const toggleCatGroup = (rows: InventoryItem[]) => {
     const ids = rows.map(r => r.id)
     const allOn = ids.every(id => checkedIds.has(id))
@@ -588,12 +601,19 @@ function InventoryPageInner() {
   // Bulk action
   const executeBulk = async (action: string, value?: string) => {
     if (!checkedIds.size) return
-    await fetch('/api/inventory/bulk', {
+    const res = await fetch('/api/inventory/bulk', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids: Array.from(checkedIds), action, value }),
-    })
-    setCheckedIds(new Set()); setBulkAction(''); setShowBulkMenu(false)
+    }).catch(() => null)
+    const d = res ? await res.json().catch(() => ({})) : {}
+    setBulkAction(''); setShowBulkMenu(false)
+    // A refused or failed bulk keeps the ticks so it can be retried.
+    if (!res || !res.ok) { showToast({ type: 'error', title: d?.error || 'That change didn’t save. Try again.' }); return }
+    if (action === 'delete') {
+      showToast({ type: 'success', title: bulkDeleteMessage(Number(d.deleted ?? 0), Number(d.deactivated ?? 0)) })
+    }
+    setCheckedIds(new Set())
     fetchItems()
   }
 
@@ -624,11 +644,16 @@ function InventoryPageInner() {
 
   const executeBulkAllergen = async (allergens: string[], mode: 'add' | 'replace') => {
     setShowBulkAllergen(false)
-    await fetch('/api/inventory/bulk', {
+    const res = await fetch('/api/inventory/bulk', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids: Array.from(checkedIds), action: 'assignAllergens', value: { allergens, mode } }),
-    })
+    }).catch(() => null)
+    if (!res || !res.ok) {
+      const d = res ? await res.json().catch(() => ({})) : {}
+      showToast({ type: 'error', title: d?.error || 'Allergens didn’t save. Try again.' })
+      return
+    }
     fetchItems()
     setCheckedIds(new Set())
   }
@@ -1167,7 +1192,7 @@ function InventoryPageInner() {
           </div>
           <div className="font-mono text-[11px] text-ink-3 mt-2">
             {lastCount
-              ? `${lastCount.label} · ${new Date(lastCount.sessionDate).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}${lastCount.counts ? ` · ${lastCount.counts.counted} of ${lastCount.counts.total} items counted` : ''}`
+              ? `${lastCount.label} · ${countDay(lastCount.sessionDate)}${lastCount.counts ? ` · ${lastCount.counts.counted} of ${lastCount.counts.total} items counted` : ''}`
               : 'No prior count'}
           </div>
         </div>
@@ -1244,7 +1269,7 @@ function InventoryPageInner() {
             <div className="font-mono text-[10.5px] text-ink-3 tracking-[0.01em]">OLDEST COUNT</div>
             <div className="text-[22px] font-semibold tracking-[-0.03em] leading-none mt-3 text-ink">
               {sihKpis.oldestCountDate
-                ? new Date(sihKpis.oldestCountDate).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })
+                ? countDay(String(sihKpis.oldestCountDate), true)
                 : '—'}
             </div>
           </div>
@@ -1812,11 +1837,11 @@ function InventoryPageInner() {
               </div>
               <div>
                 <h3 className="font-semibold text-ink">Delete {checkedIds.size} item{checkedIds.size > 1 ? 's' : ''}?</h3>
-                <p className="text-xs text-ink-3 mt-0.5">This action cannot be undone.</p>
+                <p className="text-xs text-ink-3 mt-0.5">Items with history are switched off instead.</p>
               </div>
             </div>
             <p className="text-sm text-ink-3 mb-5">
-              You are about to permanently delete <span className="font-semibold text-ink">{checkedIds.size} inventory item{checkedIds.size > 1 ? 's' : ''}</span>. This will remove them from all records.
+              Items never used anywhere are <span className="font-semibold text-ink">deleted for good</span>. Items on an invoice, count, recipe or wastage log are <span className="font-semibold text-ink">switched off</span> instead, so past food cost stays right.
             </p>
             <div className="flex gap-3">
               <button
@@ -1884,7 +1909,7 @@ function InventoryPageInner() {
                 <th className="pl-4 py-[10px] pr-2 w-8">
                   {canEdit && (
                     <button onClick={toggleAll} className="text-ink-4 hover:text-gold">
-                      {checkedIds.size === sortedItems.length && sortedItems.length > 0
+                      {selectableIds.length > 0 && selectableIds.every(id => checkedIds.has(id))
                         ? <CheckSquare size={15} className="text-gold" /> : <Square size={15} />}
                     </button>
                   )}

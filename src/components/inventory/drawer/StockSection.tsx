@@ -2,7 +2,7 @@
 import { ClipboardCheck } from 'lucide-react'
 import { RcAllocationPanel } from '@/components/inventory/RcAllocationPanel'
 import { resolveCountUom } from '@/lib/count-uom'
-import { shortDay } from '@/lib/drawer-copy'
+import { countedLine } from '@/lib/drawer-copy'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { CollapsibleSection } from './CollapsibleSection'
 import {
@@ -31,7 +31,8 @@ export function StockSection({
   onCount: () => void
 }) {
   const last = stockMovements?.lastCount
-  const lastDay = last?.date ? (last.dayKey ?? last.date.slice(0, 10)) : null
+  const lastDay = last?.date ? (last.latestDayKey ?? last.dayKey ?? last.date.slice(0, 10)) : null
+  const oldestDay = last?.date ? (last.dayKey ?? last.date.slice(0, 10)) : null
   return (
     <CollapsibleSection name="stock" title="Stock">
 
@@ -55,7 +56,7 @@ export function StockSection({
             {last ? `${last.qty.toFixed(2)} ${last.unit}` : '—'}
           </div>
           <div className="text-[11px] text-ink-4 mt-0.5">
-            {stockLoading ? 'Loading…' : lastDay ? `Counted ${shortDay(lastDay)}` : 'Never counted — count it to start its stock'}
+            {stockLoading ? 'Loading…' : lastDay ? countedLine(lastDay, oldestDay) : 'Never counted — count it to start its stock'}
           </div>
         </div>
         <div className="bg-bg-2 border border-line rounded-[10px] p-3">

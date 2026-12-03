@@ -44,6 +44,10 @@ export function QuickCountSheet({ item, onClose, onDone }: Props) {
   const [selectedUom, setSelectedUom] = useState(() => resolveCountUom(dims) || item.baseUnit)
   const [inputQty, setInputQty] = useState(0)
   const [caseQty, setCaseQty]   = useState(0)
+  // Save stays off until a number is entered: the sheet opens at 0, and an
+  // untouched Save used to record the item as counted at zero. A real zero
+  // goes through "Out of stock".
+  const [touched, setTouched]   = useState(false)
   const [expectedBase, setExp]  = useState<number | null>(null)
   const [loading, setLoading]   = useState(true)
   const [saving, setSaving]     = useState(false)
@@ -95,6 +99,7 @@ export function QuickCountSheet({ item, onClose, onDone }: Props) {
     setSelectedUom(label)
     setInputQty(0)
     setCaseQty(0)
+    setTouched(false)
   }
 
   // Submit the count in BASE units (selectedUom = baseUnit) so the optional
@@ -117,6 +122,16 @@ export function QuickCountSheet({ item, onClose, onDone }: Props) {
       if (!res.ok) {
         toast.show({ type: 'error', title: 'Count failed', message: data?.error })
         setSaving(false)
+        return
+      }
+      if (data.pending) {
+        toast.show({
+          type: 'success',
+          title: `Counted ${item.itemName}`,
+          message: 'Sent to a manager. Stock updates when they approve.',
+        })
+        onDone?.({ variancePct: 0, varianceCost: 0 })
+        onClose()
         return
       }
       const pct = Number(data.variancePct ?? 0)
@@ -168,24 +183,24 @@ export function QuickCountSheet({ item, onClose, onDone }: Props) {
         {/* Big stepper */}
         <div className="text-center font-mono text-[10px] text-ink-3 uppercase tracking-[0.06em] mt-4 mb-2">{selectedUom} on hand</div>
         <div className="flex items-center gap-3">
-          <button onClick={() => setInputQty(v => Math.max(0, Math.round((v - stepBy) * 100) / 100))}
+          <button onClick={() => { setTouched(true); setInputQty(v => Math.max(0, Math.round((v - stepBy) * 100) / 100)) }}
             className="w-[60px] h-[60px] rounded-2xl bg-bg-2 border border-line grid place-items-center shrink-0 active:bg-line"><Minus size={26} className="text-ink-2" /></button>
-          <input type="number" inputMode="decimal" value={inputQty} onChange={e => setInputQty(parseFloat(e.target.value) || 0)}
+          <input type="number" inputMode="decimal" value={inputQty} onChange={e => { setTouched(true); setInputQty(parseFloat(e.target.value) || 0) }}
             onFocus={e => e.target.select()}
             className="flex-1 min-w-0 h-[60px] text-center text-[40px] font-semibold tracking-[-0.03em] border-2 border-gold rounded-2xl focus:outline-none text-ink" min={0} step={stepBy} />
-          <button onClick={() => setInputQty(v => Math.round((v + stepBy) * 100) / 100)}
+          <button onClick={() => { setTouched(true); setInputQty(v => Math.round((v + stepBy) * 100) / 100) }}
             className="w-[60px] h-[60px] rounded-2xl bg-ink grid place-items-center shrink-0 active:bg-ink-2"><Plus size={26} className="text-gold" /></button>
         </div>
-        <div className="text-center font-mono text-[10.5px] text-ink-4 mt-2">tap to type</div>
+        <div className="text-center font-mono text-[10.5px] text-ink-4 mt-2">{touched ? 'tap to type' : 'enter what’s on the shelf · nothing left? tap Out of stock'}</div>
 
         {/* Unopened cases */}
         {showCases && (
           <div className="flex items-center justify-between gap-3 border-t border-line mt-3 pt-3">
             <span className="font-mono text-[11px] text-ink-2 uppercase tracking-[0.03em]">+ unopened cases <span className="text-ink-4">({f(caseBase)} {item.baseUnit}/{topUnit || 'CS'})</span></span>
             <div className="flex items-center gap-2 shrink-0">
-              <button onClick={() => setCaseQty(v => Math.max(0, v - 1))} className="w-9 h-9 rounded-[9px] bg-bg-2 border border-line grid place-items-center active:bg-line"><Minus size={16} className="text-ink-2" /></button>
+              <button onClick={() => { setTouched(true); setCaseQty(v => Math.max(0, v - 1)) }} className="w-9 h-9 rounded-[9px] bg-bg-2 border border-line grid place-items-center active:bg-line"><Minus size={16} className="text-ink-2" /></button>
               <span className="w-6 text-center text-[16px] font-semibold tabular-nums">{caseQty}</span>
-              <button onClick={() => setCaseQty(v => v + 1)} className="w-9 h-9 rounded-[9px] bg-ink grid place-items-center active:bg-ink-2"><Plus size={16} className="text-gold" /></button>
+              <button onClick={() => { setTouched(true); setCaseQty(v => v + 1) }} className="w-9 h-9 rounded-[9px] bg-ink grid place-items-center active:bg-ink-2"><Plus size={16} className="text-gold" /></button>
             </div>
           </div>
         )}
@@ -215,7 +230,7 @@ export function QuickCountSheet({ item, onClose, onDone }: Props) {
         })()}
 
         {/* Save */}
-        <button onClick={() => submit()} disabled={saving || !activeRc}
+        <button onClick={() => submit()} disabled={saving || !activeRc || !touched}
           className="w-full h-12 bg-ink text-paper rounded-[12px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-4 disabled:opacity-50">
           {saving ? <Loader2 size={17} className="animate-spin" /> : <Check size={17} className="text-gold" />} Save count
         </button>

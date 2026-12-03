@@ -72,6 +72,9 @@ async function handlePOST(req: NextRequest) {
   if (allowShouty !== true && typeof rest.itemName === 'string' && isShoutyName(rest.itemName.trim())) {
     return NextResponse.json({ error: SHOUTY_HINT_PLAIN, code: 'SHOUTY_NAME' }, { status: 400 })
   }
+  // A blank category hides the item from every category filter and count group.
+  // Drop it so the column default applies rather than storing ''.
+  if (typeof rest.category === 'string' && !rest.category.trim()) delete rest.category
   // Strip any stray non-column keys the client may have sent.
   delete rest.pricePerBaseUnit; delete rest.baseUnit
   delete rest.dimension; delete rest.pricing; delete rest.countUnit
