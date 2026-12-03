@@ -14,8 +14,8 @@ import { seesItemMoney, canEditItems } from '@/lib/inventory-redact'
 import { lastDeliveryDay } from '@/lib/drawer-copy'
 import {
   Header, HeaderBadges, HeaderFacts, AtAGlance, BridgesSection,
-  CostLine, StockSection, BoxesSection, HistorySection, ItemEditForm,
-  DEFAULT_CHAIN, DEFAULT_PRICING, buildEditForm, chainChanged, chainFromItem, normalizeItem,
+  CostLine, StockSection, BoxesSection, HistorySection, UsedInSection, ItemEditForm,
+  DEFAULT_CHAIN, DEFAULT_PRICING, buildEditForm, chainChanged, chainFromItem, formIsDirty, normalizeItem,
   type EditForm, type InventoryItem, type PriceHistoryRow, type StockMovementsResponse,
 } from './drawer'
 
@@ -49,7 +49,17 @@ function costInputs(item: InventoryItem) {
 // ─── Main component ────────────────────────────────────────────────────────────
 
 export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = 'z-50', initialEditMode = false }: Props) {
-  useBackDismiss(!!itemId, onClose)
+  // Every way out (backdrop, X, Back, Cancel) asks first when Edit has unsaved
+  // changes (Round 2) — they used to vanish without a word.
+  const editOpenedAs = useRef<EditForm | null>(null)
+  const editRef = useRef<{ on: boolean; form: EditForm | null }>({ on: false, form: null })
+  const okToLeaveEdit = () => {
+    const { on, form } = editRef.current
+    if (!on || !form || !editOpenedAs.current || !formIsDirty(editOpenedAs.current, form)) return true
+    return confirm('Discard your changes?')
+  }
+  const requestClose = () => { if (okToLeaveEdit()) onClose() }
+  useBackDismiss(!!itemId, requestClose)
   const { revenueCenters, activeRc } = useRc()
   const defaultRcId = revenueCenters.find(rc => rc.isDefault)?.id ?? null
   // Default-deny: `role` is null while /api/me is in flight (same pattern as
@@ -83,6 +93,7 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
     eachMeasureQty: null, eachMeasureUnit: 'g',
     densityGPerMl: null,
   })
+  editRef.current = { on: editMode, form: editForm }
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([])
   const [storageAreas, setStorageAreas] = useState<{ id: string; name: string }[]>([])
   const [priceHistory, setPriceHistory] = useState<PriceHistoryRow[]>([])
@@ -124,13 +135,17 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
   useEffect(() => {
     if (!initialEditMode || appliedInitialEdit.current || !item || !canEdit) return
     appliedInitialEdit.current = true
-    setEditForm(buildEditForm(item))
+    const f = buildEditForm(item)
+    editOpenedAs.current = f
+    setEditForm(f)
     setEditMode(true)
   }, [initialEditMode, item, canEdit])
 
   const openEdit = () => {
     if (!item) return
-    setEditForm(buildEditForm(item))
+    const f = buildEditForm(item)
+    editOpenedAs.current = f
+    setEditForm(f)
     setEditMode(true)
   }
 
@@ -160,7 +175,9 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
     if (!fresh) return
     const n = normalizeItem(fresh)
     setItem(n)
-    setEditForm(buildEditForm(n))
+    const f = buildEditForm(n)
+    editOpenedAs.current = f
+    setEditForm(f)
     setEditMode(true)
   }
 
@@ -293,6 +310,12 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
       const n = normalizeItem(fresh)
       setItem(n)
       const b = buildEditForm(n)
+      // The measure change is saved already — it is not an unsaved edit.
+      const measure = {
+        dimension: b.dimension, chain: b.chain, pricing: b.pricing, countUnit: b.countUnit,
+        eachMeasureQty: b.eachMeasureQty, eachMeasureUnit: b.eachMeasureUnit, densityGPerMl: b.densityGPerMl,
+      }
+      editOpenedAs.current = mode === 'rebuild' ? b : editOpenedAs.current && { ...editOpenedAs.current, ...measure }
       if (mode === 'rebuild') setEditForm(b)
       else setEditForm(f => ({
         ...f,
@@ -305,7 +328,7 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
   }
 
   return (
-    <div className={`fixed inset-0 ${zClassName} flex items-end sm:items-stretch sm:justify-end`} onClick={onClose}>
+    <div className={`fixed inset-0 ${zClassName} flex items-end sm:items-stretch sm:justify-end`} onClick={requestClose}>
       {/* Plain dim, no backdrop-blur: a blur over the whole inventory list repaints
           every frame behind the drawer and froze the app. */}
       <div className="absolute inset-0 bg-black/40" />
@@ -328,14 +351,14 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
               onNameChange={itemName => setEditForm(f => ({ ...f, itemName }))}
               saving={saving}
               onSave={handleSave}
-              onCancel={() => setEditMode(false)}
+              onCancel={() => { if (okToLeaveEdit()) setEditMode(false) }}
               activeRc={activeRc}
               onCount={() => setShowQuick(true)}
               canMerge={canMerge}
               onMerge={() => setMergeOpen(true)}
               canEdit={canEdit}
               onEdit={openEdit}
-              onClose={onClose}
+              onClose={requestClose}
             />
 
             {editMode ? (
@@ -377,6 +400,26 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
               <div className="p-4 space-y-4">
                 <HeaderBadges item={item} />
 
+                {/* Round 2 order: what's on hand (and par) → what it costs → what
+                    uses it → who sells it → about the item → how it converts →
+                    how suppliers write it → what happened. */}
+
+                {/* 1 — what is on hand, and par for this kitchen */}
+                <StockSection
+                  item={item}
+                  showRcPanel={revenueCenters.length > 1}
+                  defaultRcId={defaultRcId}
+                  canEdit={canEdit}
+                  onPulled={() => {
+                    fetch(`/api/inventory/${item.id}`).then(r => r.json()).then(d => setItem(normalizeItem(d)))
+                    onUpdated?.()
+                  }}
+                  stockMovements={stockMovements}
+                  stockLoading={stockLoading}
+                  activeRc={activeRc}
+                  onCount={() => setShowQuick(true)}
+                />
+
                 {(() => {
                   const { c, ci, ppb } = costInputs(item)
                   return (
@@ -391,11 +434,11 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
                         // BoxesSection renders exactly when the viewer sees money.
                         boxesShown={seesMoney}
                       />
-                      <div className="grid grid-cols-2 gap-3 text-[13px]">
-                        <HeaderFacts item={item} c={c} baseUnit={ci.baseUnit} seesMoney={seesMoney} />
-                      </div>
 
-                      {/* 3 — who sells it */}
+                      {/* 3 — which recipes use it */}
+                      <UsedInSection item={item} />
+
+                      {/* 4 — who sells it */}
                       <BoxesSection
                         item={item}
                         seesMoney={seesMoney}
@@ -405,7 +448,12 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
                         priceHistory={priceHistory}
                       />
 
-                      {/* 4 — how it converts */}
+                      {/* 5 — about the item */}
+                      <div className="grid grid-cols-2 gap-3 text-[13px]">
+                        <HeaderFacts item={item} c={c} baseUnit={ci.baseUnit} seesMoney={seesMoney} />
+                      </div>
+
+                      {/* 6 — how it converts */}
                       <BridgesSection
                         item={item}
                         chain={c.chain}
@@ -418,7 +466,7 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
                   )
                 })()}
 
-                {/* 5 — how each supplier writes this item on its invoices (W7) — MANAGER+. */}
+                {/* 7 — how each supplier writes this item on its invoices (W7) — MANAGER+. */}
                 {/* Editing work — a computer job: not on a phone. */}
                 {canEdit && !item.recipe && (
                   <div className="hidden sm:block sm:empty:hidden">
@@ -426,23 +474,7 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
                   </div>
                 )}
 
-                {/* 6 — what is on hand */}
-                <StockSection
-                  item={item}
-                  showRcPanel={revenueCenters.length > 1}
-                  defaultRcId={defaultRcId}
-                  canEdit={canEdit}
-                  onPulled={() => {
-                    fetch(`/api/inventory/${item.id}`).then(r => r.json()).then(setItem)
-                    onUpdated?.()
-                  }}
-                  stockMovements={stockMovements}
-                  stockLoading={stockLoading}
-                  activeRc={activeRc}
-                  onCount={() => setShowQuick(true)}
-                />
-
-                {/* 7 — what happened */}
+                {/* 8 — what happened */}
                 <HistorySection
                   item={item}
                   canMerge={canMerge}

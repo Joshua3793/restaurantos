@@ -15,7 +15,7 @@ import type { SupplierOfferStats } from '@/lib/supplier-offers'
 import { offerPriceLabel, offerDerivation } from '@/lib/invoice/offer-copy'
 import { removeBoxMessage } from '@/lib/box-copy'
 import { formatPurchaseDisplay } from '@/lib/count-uom'
-import { boxPriceText, packPriceLine, shortDay, sortBoxes } from '@/lib/drawer-copy'
+import { boxPriceText, makeMainQuestion, packPriceLine, shortDay, sortBoxes } from '@/lib/drawer-copy'
 import { PackChainEditor, PricingEditor } from './ItemChainEditor'
 import { Combobox } from './Combobox'
 
@@ -221,7 +221,7 @@ function BoxCard({
             <span className="text-[13.5px] font-medium text-ink">{o.supplierName}</span>
             {o.isPrimary && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-gold-soft text-gold-2 text-[10.5px] font-medium">
-                <Star size={10} className="text-gold fill-gold" /> Main
+                <Star size={10} className="text-gold fill-gold" /> Main supplier
               </span>
             )}
             {isCheapest && <span className="text-[10.5px] font-medium text-green-text">Cheapest</span>}
@@ -324,7 +324,12 @@ export function SupplierOffersSection({
   useEffect(() => { load() }, [load])
 
   const setPrimary = async (offerId: string) => {
+    const target = offers?.find(o => o.id === offerId)
+    if (!target || target.isPrimary) return
+    // It re-prices the item and every recipe that uses it — ask first (Round 2).
+    if (!confirm(makeMainQuestion(target.supplierName, fmtPpb(target.pricePerBaseUnit, baseUnit)))) return
     setSaving(true)
+    setListError(null)
     setOffers(prev => prev ? prev.map(o => ({ ...o, isPrimary: o.id === offerId })) : prev)
     const res = await fetch(`/api/inventory/${itemId}/suppliers`, {
       method: 'PATCH',
@@ -332,6 +337,7 @@ export function SupplierOffersSection({
       body: JSON.stringify({ offerId }),
     }).then(r => (r.ok ? r.json() : null)).catch(() => null)
     setSaving(false)
+    if (!res) setListError(`Could not make ${target.supplierName} the main supplier. Try again.`)
     load()
     // One item refresh: `onChanged` already re-fetches after any box write, so
     // `onRepriced` is only the fallback for a caller that passes nothing else.
@@ -445,8 +451,8 @@ export function SupplierOffersSection({
             <div className="font-mono text-ink tabular-nums">{packPriceLine(itemPricing, itemChain, baseUnit ?? DIMENSION_BASE[dimension])}</div>
             <div className="text-ink-4 mt-0.5">
               {canEdit
-                ? 'No supplier box yet — this is the item’s own price. Add a box to price it from a supplier.'
-                : 'No supplier box yet — this is the item’s own price. A manager can add a supplier box.'}
+                ? 'No supplier yet — this is the item’s own price. Add a supplier to price it from their invoices.'
+                : 'No supplier yet — this is the item’s own price. A manager can add a supplier.'}
             </div>
           </div>
         ) : (
@@ -494,7 +500,7 @@ export function SupplierOffersSection({
         {listError && <p className="text-xs text-red-text">{listError}</p>}
         {cheaperThanPrimary && (
           <div className="text-[11.5px] text-gold-2">
-            A cheaper supplier is available — {fmtPpb(cheapest, baseUnit)} against the main box&rsquo;s {fmtPpb(primaryOffer!.pricePerBaseUnit, baseUnit)}.
+            A cheaper supplier is available — {fmtPpb(cheapest, baseUnit)} against the main supplier&rsquo;s {fmtPpb(primaryOffer!.pricePerBaseUnit, baseUnit)}.
           </div>
         )}
         {canEdit && (open === 'add' ? (
@@ -506,7 +512,7 @@ export function SupplierOffersSection({
             onClick={() => openForm('add')}
             className="text-xs font-medium text-gold-2 hover:text-gold transition-colors disabled:opacity-50"
           >
-            + Add supplier box
+            + Add supplier
           </button>
         ))}
       </div>
@@ -516,7 +522,7 @@ export function SupplierOffersSection({
   return (
     <div className="space-y-2">
       <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-ink-4 font-semibold">
-        Supplier boxes · {offers.length}
+        Suppliers · {offers.length}
       </div>
       {offers.length > 0 && (
       <div className="border border-line rounded-lg divide-y divide-line overflow-hidden">
@@ -531,7 +537,7 @@ export function SupplierOffersSection({
                 type="button"
                 disabled={saving || !canSetPrimary}
                 onClick={() => setPrimary(o.id)}
-                title={o.isPrimary ? 'Main box' : canSetPrimary ? 'Make this the main box' : 'Not the main box'}
+                title={o.isPrimary ? 'Main supplier' : canSetPrimary ? 'Make this the main supplier' : 'Not the main supplier'}
                 className="shrink-0 p-1 disabled:cursor-default"
               >
                 <Star size={14} className={o.isPrimary ? 'text-gold fill-gold' : canSetPrimary ? 'text-line-2 hover:text-gold' : 'text-line-2'} />
@@ -594,7 +600,7 @@ export function SupplierOffersSection({
       {listError && <p className="text-xs text-red-text">{listError}</p>}
       {cheaperThanPrimary && (
         <div className="font-mono text-[10.5px] text-gold-2">
-          Cheaper supplier available — {fmtPpb(cheapest, baseUnit)} vs main box {fmtPpb(primaryOffer!.pricePerBaseUnit, baseUnit)}.
+          Cheaper supplier available — {fmtPpb(cheapest, baseUnit)} vs main supplier {fmtPpb(primaryOffer!.pricePerBaseUnit, baseUnit)}.
         </div>
       )}
       {canEdit && (open === 'add' ? (
@@ -608,7 +614,7 @@ export function SupplierOffersSection({
           onClick={() => openForm('add')}
           className="text-xs font-medium text-gold-2 hover:text-gold transition-colors disabled:opacity-50"
         >
-          + Add supplier box
+          + Add supplier
         </button>
       ))}
     </div>

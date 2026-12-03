@@ -97,14 +97,6 @@ export function countValueSentence(
   return `Counts value it at ${price} (main box price${who}${when}).`
 }
 
-/** One "Price paid" row's amount. The price-history read carries no pricing
- *  mode or rate unit, so the amount can't name its unit honestly — it names
- *  the invoice instead: "$18.65 (invoice 444158797)". */
-export function pricePaidText(row: { unitPrice: number; invoiceNumber: string | null }): string {
-  const money = formatCurrency(row.unitPrice)
-  return row.invoiceNumber ? `${money} (invoice ${row.invoiceNumber})` : money
-}
-
 /** The header's exception badges, in a fixed order. An ordinary item has none. */
 export function badgeList(item: { isActive: boolean; isStocked: boolean; recipe: unknown }): string[] {
   const out: string[] = []
@@ -166,7 +158,7 @@ export function boxPriceText(pricing: unknown, chain: PackLink[] | null | undefi
   const rate = pricing as { mode?: string; rateUnit?: string } | null
   if (rate?.mode === 'RATE') return moneyPerUnit(amount, unitWord(rate.rateUnit))
   const top = Array.isArray(chain) && chain.length ? chain[0].unit : 'case'
-  return `${formatCurrency(amount)} per ${top}`
+  return `${formatCurrency(amount)} per ${sayUnit(top)}`
 }
 
 /** The price line of an item with no supplier box: its own price and what one
@@ -189,4 +181,73 @@ export function sortBoxes<T extends { isPrimary: boolean; pricePerBaseUnit: numb
     if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1
     return key(a) - key(b)
   })
+}
+
+// ─── Round 2 (inventory audit, 2026-12-02) ───────────────────────────────────
+
+const CASE_UNITS = new Set(['cs', 'case', 'cases', 'ca', 'bx', 'box'])
+const DOZEN_UNITS = new Set(['dz', 'doz', 'dozen'])
+const EACH_UNITS = new Set(['ea', 'each', 'ct', 'pc', 'pcs', 'un', 'unit'])
+const RATE_UNITS = new Set(['kg', 'lb', 'lbs', 'g', 'oz', 'l', 'ml'])
+
+/** What an invoice line's price is per: "$88.33 a case", "$5.92 per lb". An
+ *  invoice unit it does not know shows the money alone, never "a undefined". */
+const SAY_UNIT: Record<string, string> = {
+  cs: 'case', ca: 'case', ea: 'each', pk: 'pack', pkg: 'pack', bx: 'box', dz: 'dozen', doz: 'dozen', ct: 'each', pc: 'piece',
+}
+
+/** A pack unit as a chef says it: "cs" → "case", "ea" → "each". Others as written. */
+export function sayUnit(u: string | null | undefined): string {
+  const k = (u ?? '').trim().toLowerCase().replace(/\.$/, '')
+  return SAY_UNIT[k] ?? (u ?? '').trim()
+}
+
+export function pricePerText(row: { unitPrice: number; rawUnit?: string | null }): string {
+  const money = formatCurrency(row.unitPrice)
+  const u = (row.rawUnit ?? '').trim().toLowerCase().replace(/\.$/, '')
+  if (CASE_UNITS.has(u)) return `${money} a case`
+  if (DOZEN_UNITS.has(u)) return `${money} a dozen`
+  if (EACH_UNITS.has(u)) return `${money} each`
+  if (RATE_UNITS.has(u)) return `${money} per ${u === 'lbs' ? 'lb' : u}`
+  return money
+}
+
+export interface RecipeUse { recipeId: string; name: string; kind: 'Prep' | 'Menu'; amount: string; href: string }
+
+/** "Used in recipes": one row per active recipe (an ingredient listed twice is
+ *  added up per unit), by name, each linking to its own page. */
+export function usedInRecipes(ings: {
+  qtyBase: number | string; unit: string
+  recipe: { id: string; name: string; type: string; isActive?: boolean } | null
+}[]): RecipeUse[] {
+  const by = new Map<string, { name: string; type: string; qty: Map<string, number> }>()
+  for (const ing of ings) {
+    const r = ing.recipe
+    if (!r || r.isActive === false) continue
+    const e = by.get(r.id) ?? { name: r.name, type: r.type, qty: new Map<string, number>() }
+    e.qty.set(ing.unit, (e.qty.get(ing.unit) ?? 0) + Number(ing.qtyBase))
+    by.set(r.id, e)
+  }
+  return [...by.entries()]
+    .map(([id, e]) => ({
+      recipeId: id,
+      name: e.name,
+      kind: (e.type === 'MENU' ? 'Menu' : 'Prep') as RecipeUse['kind'],
+      amount: [...e.qty.entries()].map(([u, q]) => `${trim(q)} ${u}`).join(' + '),
+      href: e.type === 'MENU' ? `/menu?item=${id}` : `/recipes?item=${id}`,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** The question before a supplier becomes the main one — it re-prices recipes. */
+export function makeMainQuestion(supplier: string, price: string): string {
+  return `Make ${supplier} the main supplier? Recipe costs will use its price (${price}).`
+}
+
+/** The par box as typed: blank = no par (null), a number ≥ 0, else 'bad'. */
+export function parInput(text: string): number | null | 'bad' {
+  const t = text.trim()
+  if (t === '') return null
+  const n = Number(t)
+  return Number.isFinite(n) && n >= 0 ? n : 'bad'
 }

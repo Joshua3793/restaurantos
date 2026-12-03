@@ -49,7 +49,7 @@ vi.mock('@/lib/prisma', () => ({
     recipeByproduct: { count: async () => 0, findMany: async () => [] },
     wastageLog: { count: async () => 0 },
     stockTransfer: { count: async () => 0 },
-    inventorySupplierPrice: { count: async () => 1 },
+    inventorySupplierPrice: { count: async () => 1, findMany: async () => [{ supplierItemCode: "5114725" }] },
   },
 }))
 vi.mock('@/lib/auth', () => ({

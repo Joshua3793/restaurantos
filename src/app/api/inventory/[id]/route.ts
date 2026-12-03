@@ -41,10 +41,15 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   // The edit rules the drawer needs up front: whether a measure change would
   // rewrite history, how many supplier boxes there are, and which recipes cost
   // only through the each-measure bridge.
-  const [h, usedBy] = await Promise.all([itemHistory(item.id), bridgeUsedBy(item.id)])
+  const [h, usedBy, codes] = await Promise.all([
+    itemHistory(item.id), bridgeUsedBy(item.id),
+    prisma.inventorySupplierPrice.findMany({ where: { inventoryItemId: item.id }, select: { supplierItemCode: true } }),
+  ])
   const body = {
     ...withLastCost(withSupplier(item)), purchasePrice: listedPrice(item), costBasis,
     hasHistory: hasHistory(h), offerCount: h.offers, bridgeUsedBy: usedBy,
+    // The drawer hides a "barcode" that is just a supplier's item code.
+    supplierCodes: codes.map(c => c.supplierItemCode).filter((c): c is string => !!c),
   }
   // STAFF opens this drawer from the count page — quantities and units only.
   return NextResponse.json(seesItemMoney(user.role) ? body : redactInventoryItem(body))

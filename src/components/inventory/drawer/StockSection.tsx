@@ -5,6 +5,7 @@ import { resolveCountUom } from '@/lib/count-uom'
 import { countedLine } from '@/lib/drawer-copy'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { CollapsibleSection } from './CollapsibleSection'
+import { ParField } from './ParField'
 import {
   baseToDisplay, displayStock, formatDay, itemChainDims, unbridgedAdvice,
   type InventoryItem, type MovementType, type StockMovementsResponse,
@@ -60,7 +61,7 @@ export function StockSection({
           </div>
         </div>
         <div className="bg-bg-2 border border-line rounded-[10px] p-3">
-          <div className="font-mono text-[10px] text-ink-3 uppercase tracking-[0.04em]">Expected now</div>
+          <div className="font-mono text-[10px] text-ink-3 uppercase tracking-[0.04em]">Should have now</div>
           <div className="font-mono text-[15px] font-semibold text-ink tabular-nums mt-1">
             {stockMovements
               ? `${stockMovements.theoretical.qty.toFixed(2)} ${stockMovements.theoretical.unit}`
@@ -70,17 +71,27 @@ export function StockSection({
         </div>
       </div>
 
+      {/* Phones set par in At a glance, at the top. */}
+      <div className="hidden sm:block">
+        <ParField
+          itemId={item.id}
+          unit={resolveCountUom(itemChainDims(item)) || item.baseUnit}
+          activeRc={activeRc}
+          canEdit={canEdit}
+        />
+      </div>
+
       <button
         type="button"
         onClick={onCount}
         disabled={!activeRc}
-        title={activeRc ? `Count it now (${activeRc.name})` : 'Pick a revenue center to count'}
+        title={activeRc ? `Count it now (${activeRc.name})` : 'Pick a kitchen to count'}
         className="w-full flex items-center justify-center gap-1.5 px-3 py-2 border border-line bg-paper text-[12.5px] font-medium text-ink-2 rounded-[8px] hover:border-ink-3 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
       >
         <ClipboardCheck size={13} /> Count now{activeRc ? ` · ${activeRc.name}` : ''}
       </button>
       {!activeRc && (
-        <div className="text-[11px] text-ink-4 text-center">Pick a revenue center at the top of the page to count.</div>
+        <div className="text-[11px] text-ink-4 text-center">Pick a kitchen at the top of the page to count.</div>
       )}
 
       {/* Reconciliation strip — the drawer's whole promise on one line:

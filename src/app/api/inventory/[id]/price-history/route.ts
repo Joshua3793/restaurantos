@@ -59,6 +59,9 @@ export async function GET(
       // browser's zone walks a UTC-midnight invoice date back to the previous day.
       dayKey:         resolved ? displayDayKey(resolved) : null,
       invoiceNumber:  s.session.invoiceNumber,
+      // The drawer links the invoice (/invoices?session=) and says what the price is per.
+      sessionId:      s.session.id,
+      rawUnit:        s.rawUnit,
       supplierName:   s.session.supplierName,
       unitPrice:      Number(s.rawUnitPrice),
       // rawLineTotal is what the invoice actually billed. Never re-derive it as

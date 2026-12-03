@@ -26,7 +26,7 @@ export function BoxesSection({ item, seesMoney, canEdit, measureTick, onRefresh,
   if (!seesMoney) return null
   if (item.recipe) {
     return (
-      <CollapsibleSection name="boxes" title="Supplier boxes">
+      <CollapsibleSection name="boxes" title="Suppliers">
         <Link
           href={`/recipes?item=${item.recipe.id}`}
           className="block bg-paper border border-line rounded-[10px] px-3 py-2.5 text-[13px] text-ink-2 hover:border-ink-3 transition-colors"
@@ -38,7 +38,7 @@ export function BoxesSection({ item, seesMoney, canEdit, measureTick, onRefresh,
   }
   const c = chainFromItem(item)
   return (
-    <CollapsibleSection name="boxes" title="Supplier boxes">
+    <CollapsibleSection name="boxes" title="Suppliers">
       <SupplierOffersSection
         // A measure change (or its undo) re-expresses every box — re-mount
         // so the list re-loads and no box form stays open in the old measure.

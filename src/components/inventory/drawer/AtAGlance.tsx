@@ -3,6 +3,7 @@ import { ClipboardCheck } from 'lucide-react'
 import { boxPriceText, priceEach, countedLine } from '@/lib/drawer-copy'
 import { resolveCountUom } from '@/lib/count-uom'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
+import { ParField } from './ParField'
 import { displayStock, itemChainDims, type InventoryItem, type StockMovementsResponse } from './types'
 
 /** Phone only (below `sm`): the three questions a cook asks of an item — do we
@@ -55,6 +56,9 @@ export function AtAGlance({
             </span>
           </div>
         ))}
+        <div className="px-3 py-2.5">
+          <ParField itemId={item.id} unit={unit} activeRc={activeRc} canEdit={canEdit} compact />
+        </div>
       </div>
       <button
         type="button"
@@ -65,7 +69,7 @@ export function AtAGlance({
         <ClipboardCheck size={16} className="text-gold" /> Count it{activeRc ? ` · ${activeRc.name}` : ''}
       </button>
       {!activeRc && (
-        <div className="text-[11.5px] text-ink-4 text-center">Pick a revenue center at the top of the page to count.</div>
+        <div className="text-[11.5px] text-ink-4 text-center">Pick a kitchen at the top of the page to count.</div>
       )}
       {canEdit && (
         <div className="text-[11.5px] text-ink-4 text-center">Edit on a computer to change this item.</div>

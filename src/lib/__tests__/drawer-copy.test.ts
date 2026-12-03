@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   recipeCostSentence, countValueSentence, badgeList, bridgeSentence, shortDay, priceEach, lastDeliveryDay,
-  boxPriceText, packPriceLine, sortBoxes, moneyPerUnit, pricePaidText,
+  boxPriceText, packPriceLine, sortBoxes, moneyPerUnit,
 } from '@/lib/drawer-copy'
 
 describe('moneyPerUnit', () => {
@@ -119,16 +119,6 @@ describe('countValueSentence', () => {
   it('no price at all: says what to do', () => {
     expect(countValueSentence(0, 'each', null, null))
       .toBe('Counts value it at $0.00/each — it has no price yet. Add a supplier box, or set its price in Edit.')
-  })
-})
-
-describe('pricePaidText', () => {
-  it('the amount and the invoice it was on', () => {
-    expect(pricePaidText({ unitPrice: 18.65, invoiceNumber: '444158797' })).toBe('$18.65 (invoice 444158797)')
-  })
-  it('no invoice number: just the amount', () => {
-    expect(pricePaidText({ unitPrice: 18.65, invoiceNumber: '' })).toBe('$18.65')
-    expect(pricePaidText({ unitPrice: 3.49, invoiceNumber: null })).toBe('$3.49')
   })
 })
 
