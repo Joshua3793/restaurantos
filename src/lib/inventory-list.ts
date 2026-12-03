@@ -85,6 +85,26 @@ export function parseInventoryListParams(searchParams: URLSearchParams): Invento
  * invalidate it (`invalidatesTheoretical`); the 30 s TTL covers other instances.
  */
 
+/**
+ * The list's search box (Round 3): it always said "Search items, suppliers,
+ * SKUs…" but matched item names only. Now: the name, the barcode, the main
+ * supplier's name, and any supplier box's supplier name or item code
+ * (typing "Sysco" or "5114725" finds Brioche).
+ */
+export function itemSearchWhere(search: string) {
+  const q = search.trim()
+  if (!q) return {}
+  const has = { contains: q, mode: 'insensitive' as const }
+  return {
+    OR: [
+      { itemName: has },
+      { barcode: has },
+      { supplier: { name: has } },
+      { supplierPrices: { some: { OR: [{ supplierName: has }, { supplierItemCode: has }] } } },
+    ],
+  }
+}
+
 /** Attach theoreticalStock, countedStock, lastCountDate and the scoped counted figure. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function attachTheoreticalFields<T extends Record<string, any>>(
@@ -175,7 +195,7 @@ export async function fetchInventoryList(
 
   const itemWhere = {
     AND: [
-      search ? { itemName: { contains: search, mode: 'insensitive' as const } } : {},
+      itemSearchWhere(search),
       category ? { category } : {},
       // "items this supplier sells" — a box from that supplier, primary or not
       supplierId ? { supplierPrices: { some: { supplierId } } } : {},

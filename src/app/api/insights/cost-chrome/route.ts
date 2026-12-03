@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { startOfWeek } from '@/lib/dates'
-import { getTheoreticalStockMapCached } from '@/lib/theoretical-cache'
+import { onHandMap, stockValue } from '@/lib/stock-value'
 import { PRICING_SELECT } from '@/lib/item-model'
 import { lastCost } from '@/lib/cost-basis'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
@@ -133,23 +133,9 @@ export async function GET(req: NextRequest) {
   // not) so the banner is scoped to that RC, exactly like the inventory list.
   // Under a Location lens (no single rcId) constrain the ΣRC aggregate to the
   // location's child RCs via allowedRcIds — otherwise on-hand leaks to global.
-  const theoreticalRcId: string | null = rcId || null
-  // No id list: `inventory` is exactly the active stocked set the engine covers by
-  // default, and the id-less key is the one the inventory list shares.
-  const theoreticalMap = await getTheoreticalStockMapCached(
-    theoreticalRcId, undefined, locRcIds ? new Set(locRcIds) : null,
-  )
-
-  // onHand:
-  //   concrete RC → Σ theoreticalMap[item] × price   (map already scoped to rcId)
-  //   no RC (all) → Σ theoreticalMap[item] × price   (map is the ΣRC sum)
-  // No separate allocation add-back: each per-RC map already includes that RC's
-  // allocation-based stock, and getTheoreticalStockMap(rcId) returns 0 for items
-  // not allocated to a non-default RC. Price is computed on-read from the chain.
-  const onHand = inventory.reduce(
-    (sum, it) => sum + (theoreticalMap.get(it.id) ?? Number(it.stockOnHand)) * lastCost(it),
-    0,
-  )
+  // One stock value for the whole app — see src/lib/stock-value.ts. The map is
+  // scoped to the kitchen (or the location's kitchens, or all), exactly like the list.
+  const onHand = stockValue(inventory, await onHandMap(rcId, locRcIds), lastCost)
   const sourceItemCount = inventory.length
 
   // ── Purchases ÷ food-sales, week-to-date ──────────────────────────────

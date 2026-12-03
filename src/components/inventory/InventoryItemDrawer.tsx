@@ -105,15 +105,15 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
     setLoading(true)
     setStockLoading(true)
     Promise.all([
-      fetch(`/api/inventory/${itemId}`).then(r => r.json()),
+      // A dead link (?item=<deleted id>) must land on "Item not found", not crash the page.
+      fetch(`/api/inventory/${itemId}`).then(r => (r.ok ? r.json() : null)).catch(() => null),
       fetch('/api/categories').then(r => r.json()),
       fetch('/api/storage-areas').then(r => r.json()),
       // LEAD+ only server-side — a STAFF 403 must land as an empty list, not an error body.
       fetch(`/api/inventory/${itemId}/price-history`).then(r => (r.ok ? r.json() : [])).catch(() => []),
     ]).then(([fetchedItem, cats, areas, ph]) => {
       if (!live) return
-      const normalized = normalizeItem(fetchedItem)
-      setItem(normalized)
+      setItem(fetchedItem ? normalizeItem(fetchedItem) : null)
       setCategories(cats)
       setStorageAreas(areas)
       setPriceHistory(ph)
@@ -288,6 +288,20 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
     return p
   }
 
+  // Phone: switch the item off (or back on) without a computer — Round 3. Same
+  // MANAGER+ action as the list's switch; history stays, it just leaves the lists.
+  async function switchActive(): Promise<boolean> {
+    if (!item) return false
+    const res = await fetch('/api/inventory/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [item.id], action: item.isActive ? 'deactivate' : 'activate' }),
+    }).catch(() => null)
+    if (!res || !res.ok) return false
+    await refreshItem()
+    return true
+  }
+
   // A measure change (or its undo) rewrites the item's measure, pack, price,
   // bridge, stock, supplier boxes and every frozen count/receipt — so besides
   // the shared refetch, the stock panel is re-read (its units changed), the
@@ -393,6 +407,7 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
                       stockLoading={stockLoading}
                       activeRc={activeRc}
                       onCount={() => setShowQuick(true)}
+                      onSwitch={switchActive}
                     />
                   )
                 })()}

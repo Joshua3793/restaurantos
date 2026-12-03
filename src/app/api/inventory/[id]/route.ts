@@ -27,7 +27,6 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     include: {
       ...PRIMARY_SUPPLIER_INCLUDE,
       storageArea: true,
-      invoiceLineItems: { include: { invoice: true } },
       recipeIngredients: { include: { recipe: true } },
       recipe: { select: { id: true, name: true, baseYieldQty: true, yieldUnit: true } },
     },

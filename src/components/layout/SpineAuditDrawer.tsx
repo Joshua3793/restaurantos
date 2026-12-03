@@ -41,21 +41,23 @@ interface SpineAuditData {
 
 interface SpineAuditDrawerProps {
   open: boolean
+  /** The kitchen picked at the top — same scope as the strip, so the totals match. */
+  rcId?: string | null
   onClose: () => void
 }
 
-export function SpineAuditDrawer({ open, onClose }: SpineAuditDrawerProps) {
+export function SpineAuditDrawer({ open, rcId = null, onClose }: SpineAuditDrawerProps) {
   const [data, setData] = useState<SpineAuditData | null>(null)
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
     if (!open) return
     setLoading(true)
-    fetch('/api/insights/spine-audit', { cache: 'no-store' })
+    fetch(`/api/insights/spine-audit${rcId ? `?rcId=${rcId}` : ''}`, { cache: 'no-store' })
       .then(r => r.ok ? r.json() : null)
       .then(json => { if (json) setData(json) })
       .finally(() => setLoading(false))
-  }, [open])
+  }, [open, rcId])
 
   useEffect(() => {
     if (!open) return
