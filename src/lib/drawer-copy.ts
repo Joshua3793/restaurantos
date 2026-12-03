@@ -158,7 +158,7 @@ export function boxPriceText(pricing: unknown, chain: PackLink[] | null | undefi
   const rate = pricing as { mode?: string; rateUnit?: string } | null
   if (rate?.mode === 'RATE') return moneyPerUnit(amount, unitWord(rate.rateUnit))
   const top = Array.isArray(chain) && chain.length ? chain[0].unit : 'case'
-  return `${formatCurrency(amount)} per ${top}`
+  return `${formatCurrency(amount)} per ${sayUnit(top)}`
 }
 
 /** The price line of an item with no supplier box: its own price and what one
@@ -192,6 +192,16 @@ const RATE_UNITS = new Set(['kg', 'lb', 'lbs', 'g', 'oz', 'l', 'ml'])
 
 /** What an invoice line's price is per: "$88.33 a case", "$5.92 per lb". An
  *  invoice unit it does not know shows the money alone, never "a undefined". */
+const SAY_UNIT: Record<string, string> = {
+  cs: 'case', ca: 'case', ea: 'each', pk: 'pack', pkg: 'pack', bx: 'box', dz: 'dozen', doz: 'dozen', ct: 'each', pc: 'piece',
+}
+
+/** A pack unit as a chef says it: "cs" → "case", "ea" → "each". Others as written. */
+export function sayUnit(u: string | null | undefined): string {
+  const k = (u ?? '').trim().toLowerCase().replace(/\.$/, '')
+  return SAY_UNIT[k] ?? (u ?? '').trim()
+}
+
 export function pricePerText(row: { unitPrice: number; rawUnit?: string | null }): string {
   const money = formatCurrency(row.unitPrice)
   const u = (row.rawUnit ?? '').trim().toLowerCase().replace(/\.$/, '')

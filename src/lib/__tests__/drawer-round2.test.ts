@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { pricePerText, usedInRecipes, makeMainQuestion, parInput } from '@/lib/drawer-copy'
+import { pricePerText, usedInRecipes, makeMainQuestion, parInput, sayUnit } from '@/lib/drawer-copy'
 import { formIsDirty, type EditForm } from '@/components/inventory/drawer/types'
 
 // Inventory audit Round 2 (2026-12-02): the item drawer's new words.
@@ -63,4 +63,12 @@ describe('formIsDirty', () => {
   it('untouched → clean', () => expect(formIsDirty(base, { ...base, chain: [{ unit: 'case', per: 8 }] })).toBe(false))
   it('name typed → dirty', () => expect(formIsDirty(base, { ...base, itemName: 'Brioche bun' })).toBe(true))
   it('allergen added → dirty', () => expect(formIsDirty(base, { ...base, allergens: ['Wheat', 'Egg', 'Milk'] })).toBe(true))
+})
+
+describe('sayUnit', () => {
+  it('cs → case, ea → each, kg stays', () => {
+    expect(sayUnit('cs')).toBe('case')
+    expect(sayUnit('EA')).toBe('each')
+    expect(sayUnit('kg')).toBe('kg')
+  })
 })

@@ -5,7 +5,7 @@ import { canonicalUom } from '@/lib/uom'
 import { CategoryBadge } from '@/components/CategoryBadge'
 import { StockStatus } from '@/components/StockStatus'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
-import { badgeList } from '@/lib/drawer-copy'
+import { badgeList, sayUnit } from '@/lib/drawer-copy'
 import { displayStock, type InventoryItem, type ItemChainForm } from './types'
 
 // ─── Sticky header: name, storage area, actions ──────────────────────────────
@@ -173,12 +173,12 @@ export function HeaderFacts({ item, c, baseUnit, seesMoney }: {
     ['Main supplier',    item.supplier?.name || '—'],
     ['Made from recipe', item.recipe.name],
     ['Measured by',      dimLabel],
-    ['Counted in',       c.countUnit],
+    ['Counted in',       sayUnit(c.countUnit)],
   ] : [
     ['Main supplier',  item.supplier?.name || '—'],
     ['Measured by',    dimLabel],
-    ...(seesMoney ? [['Priced', c.pricing.mode === 'RATE' ? `Per ${canonicalUom(c.pricing.rateUnit)}` : `By the ${top}`] as [string, string]] : []),
-    ['Counted in',     c.countUnit],
+    ...(seesMoney ? [['Priced', c.pricing.mode === 'RATE' ? `Per ${canonicalUom(c.pricing.rateUnit)}` : `By the ${sayUnit(top)}`] as [string, string]] : []),
+    ['Counted in',     sayUnit(c.countUnit)],
     ...(barcode ? [['Barcode', barcode] as [string, string]] : []),
   ]
   return (

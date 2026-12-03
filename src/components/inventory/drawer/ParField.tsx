@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
-import { parInput } from '@/lib/drawer-copy'
+import { parInput, sayUnit } from '@/lib/drawer-copy'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 
 const trim = (n: number) => String(+n.toFixed(3))
@@ -76,7 +76,7 @@ export function ParField({ itemId, unit, activeRc, canEdit, compact = false }: {
           <div className="font-mono text-[10px] text-ink-3 uppercase tracking-[0.04em]">Par · {activeRc.name}</div>
           {!canEdit && (
             <div className="font-mono text-[15px] font-semibold text-ink tabular-nums mt-1">
-              {par === undefined ? '…' : par == null ? 'No par set' : `${trim(par)} ${unit}`}
+              {par === undefined ? '…' : par == null ? 'No par set' : `${trim(par)} ${sayUnit(unit)}`}
             </div>
           )}
         </div>
@@ -92,7 +92,7 @@ export function ParField({ itemId, unit, activeRc, canEdit, compact = false }: {
               onKeyDown={e => { if (e.key === 'Enter' && changed) save() }}
               className="w-20 border border-line rounded-[8px] px-2 py-1.5 text-[14px] text-right tabular-nums focus:outline-none focus:ring-2 focus:ring-gold"
             />
-            <span className="text-[12px] text-ink-3">{unit}</span>
+            <span className="text-[12px] text-ink-3">{sayUnit(unit)}</span>
             {changed && (
               <button
                 type="button" onClick={save} disabled={saving}
