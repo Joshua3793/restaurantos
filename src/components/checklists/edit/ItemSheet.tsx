@@ -89,6 +89,7 @@ export function ItemForm({
   const [tempUnitId, setTempUnitId] = useState(item?.tempUnitId ?? '')
   const [days, setDays] = useState<boolean[]>(() => daysToToggles(item?.days ?? ALL_DAYS))
   const [dueBy, setDueBy] = useState(item?.dueBy ?? '')
+  const [alarm, setAlarm] = useState(item?.alarm ?? false)
   const [catId, setCatId] = useState(categoryId)
   const [listsBusy, setListsBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -103,7 +104,7 @@ export function ItemForm({
     if (busy) return
     const parsed = parseItemInput({
       title, howTo, isBlocker, answer, unit, safeMin, safeMax,
-      tempUnitId: tempUnitId || null, days: togglesToDays(days), dueBy, categoryId: catId,
+      tempUnitId: tempUnitId || null, days: togglesToDays(days), dueBy, alarm, categoryId: catId,
     })
     if (!parsed.ok) { setError(parsed.error); return }
     setError(null)
@@ -275,6 +276,27 @@ export function ItemForm({
           </span>
           <span className="text-[12.5px] text-ink-3">The cook sees “by {dueBy ? dueBy.replace(/^0/, '') : '8:45'}”; it turns red when it’s late.</span>
         </label>
+
+        {dueBy && (
+          <div className="flex items-center gap-3 border border-line rounded-xl px-3.5 py-3">
+            <span className="flex-1 flex flex-col gap-0.5">
+              <span className="text-[14.5px] font-semibold">Alarm</span>
+              <span className="text-[12.5px] text-ink-3">
+                Reminds the cooks on this list 15 min before, then rings at {dueBy.replace(/^0/, '')} until it’s done
+              </span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={alarm}
+              aria-label="Alarm"
+              onClick={() => setAlarm((v: boolean) => !v)}
+              className={`flex-none relative w-[52px] h-8 rounded-full p-0 ${alarm ? 'bg-green' : 'bg-line-2'}`}
+            >
+              <span className={`absolute top-[3px] w-[26px] h-[26px] rounded-full bg-paper transition-[left] ${alarm ? 'left-[23px]' : 'left-[3px]'}`} />
+            </button>
+          </div>
+        )}
 
         <label className="flex flex-col gap-1.5">
           <span className={FIELD_LABEL}>CATEGORY</span>

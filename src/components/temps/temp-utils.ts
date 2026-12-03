@@ -22,6 +22,8 @@ export interface TempUnit {
   safeMax: number | null
   revenueCenterId: string | null
   sortOrder: number
+  /** 'HH:MM' times a cook must check this unit; phones remind + ring. */
+  checkTimes?: string[]
   readings?: TempReading[] // today's readings, when loaded with ?date=
 }
 
@@ -158,7 +160,7 @@ export interface TempHandlers {
   logReading: (uid: string, temp: number, time: string) => Promise<LogResult>
   removeReading: (id: string, uid: string) => void | Promise<void>
   addUnit: (u: { name: string; type: TempType; safeMin: number | null; safeMax: number | null }) => void | Promise<void>
-  updateUnit: (id: string, patch: { name?: string; safeMin?: number | null; safeMax?: number | null }) => void | Promise<void>
+  updateUnit: (id: string, patch: { name?: string; safeMin?: number | null; safeMax?: number | null; checkTimes?: string }) => void | Promise<void>
   deleteUnit: (id: string) => void | Promise<void>
 }
 

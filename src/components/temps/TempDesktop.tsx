@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Plus, X, Trash2, Clock, Download, Thermometer, Snowflake, Flame, Wand2,
 } from 'lucide-react'
@@ -344,6 +344,12 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
   const [name, setName] = useState(u.name)
   const [min, setMin] = useState(u.safeMin == null ? '' : String(u.safeMin))
   const [max, setMax] = useState(u.safeMax == null ? '' : String(u.safeMax))
+  const [times, setTimes] = useState((u.checkTimes ?? []).join(', '))
+  const savedTimes = (u.checkTimes ?? []).join(', ')
+  useEffect(() => setTimes(savedTimes), [savedTimes])
+  const commitTimes = () => {
+    if (times !== (u.checkTimes ?? []).join(', ')) handlers.updateUnit(u.id, { checkTimes: times })
+  }
 
   const [saving, setSaving] = useState(false)
   // In-page confirms (no window.confirm — the app shell has none).
@@ -408,6 +414,17 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
           />
           <span>°C</span>
         </div>
+        {(canManage || times) && (
+          <label className="flex items-center gap-1.5 font-mono text-[11px] text-ink-3" title="Phones remind 15 min before and ring at each time until someone logs a temp">
+            <span className="uppercase tracking-[0.03em] text-ink-4">Check at</span>
+            <input
+              value={times} placeholder="10:00, 15:00" aria-label="Check times"
+              onChange={e => setTimes(e.target.value)} onBlur={commitTimes} readOnly={!canManage}
+              onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+              className="font-mono text-[12px] font-semibold border border-line bg-bg rounded-md py-1 px-[7px] w-[150px] text-ink-2 outline-none focus:border-ink-3"
+            />
+          </label>
+        )}
         <span className="flex-1" />
         {statusBadge}
         {canManage && (confirmUnit ? (

@@ -23,7 +23,7 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
       where: { id: params.id, isActive: true, category: { isActive: true, station: { isActive: true } } },
       select: {
         id: true, linkId: true, title: true, howTo: true, isBlocker: true, answer: true, unit: true,
-        safeMin: true, safeMax: true, tempUnitId: true, days: true, dueBy: true,
+        safeMin: true, safeMax: true, tempUnitId: true, days: true, dueBy: true, alarm: true,
         category: { select: { name: true, phase: true, stationId: true, station: { select: { revenueCenterId: true } } } },
       },
     })

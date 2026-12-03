@@ -17,6 +17,8 @@ export type EditItem = {
   days: number
   /** 'HH:MM' or null. */
   dueBy: string | null
+  /** Phones ring at dueBy. */
+  alarm?: boolean
   /** Shared by every copy of this job on other lists; null = on this list only. */
   linkId: string | null
 }
@@ -56,7 +58,7 @@ export function numberPill(unit: string | null, min: number | null, max: number 
 export function itemPills(item: EditItem, phase: Phase, tempUnitName: string | null, lists = 1): ItemPill[] {
   const pills: ItemPill[] = []
   if (item.isBlocker) pills.push({ label: phase === 'OPEN' ? 'BEFORE DOORS' : 'BEFORE YOU LEAVE', tone: 'red' })
-  if (item.dueBy) pills.push({ label: `BY ${dueText(item.dueBy)}`, tone: 'grey' })
+  if (item.dueBy) pills.push({ label: `${item.alarm ? '⏰ ' : ''}BY ${dueText(item.dueBy)}`, tone: 'grey' })
   if (item.answer === 'NUMBER') pills.push({ label: numberPill(item.unit, item.safeMin, item.safeMax), tone: 'blue' })
   else if (item.answer === 'TEMP') pills.push({ label: `TEMP · ${tempUnitName ?? 'unit removed'}`, tone: 'blue' })
   const d = daysLabel(item.days)
