@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { NextRequest } from 'next/server'
 
 // Reopening an approved count and deleting a count are MANAGER+. Every other
-// PATCH on the session stays open to any counter — Approve itself marks the
-// session UPDATING (and reverts to PENDING_REVIEW on failure) through this route.
+// PATCH on the session stays open to any counter, except approving: since
+// 2026-12-02 only a manager may mark it UPDATING / FINALIZED (Approve).
 
 const RANK: Record<string, number> = { STAFF: 0, LEAD: 1, MANAGER: 2, ADMIN: 3, OWNER: 4 }
 
@@ -59,13 +59,20 @@ describe('count session reopen / delete gate', () => {
   })
 
   it.each([
-    ['IN_PROGRESS', 'UPDATING'],      // Approve marks the session
-    ['UPDATING', 'PENDING_REVIEW'],   // Approve failed — revert
-  ])('a cook can still move %s → %s (normal approve flow)', async (from, to) => {
+    ['IN_PROGRESS', 'PENDING_REVIEW'], // Send for sign-off
+    ['UPDATING', 'PENDING_REVIEW'],    // Approve failed — revert
+  ])('a cook can still move %s → %s', async (from, to) => {
     status = from
     const res = await detail.PATCH(patch({ status: to }), ctx)
     expect(res.status).toBe(200)
     expect(update).toHaveBeenCalledOnce()
+  })
+
+  it('a cook cannot start an approve (IN_PROGRESS → UPDATING) — managers approve', async () => {
+    status = 'IN_PROGRESS'
+    const res = await detail.PATCH(patch({ status: 'UPDATING' }), ctx)
+    expect(res.status).toBe(403)
+    expect(update).not.toHaveBeenCalled()
   })
 
   it('a cook can still edit the label of an approved count', async () => {
