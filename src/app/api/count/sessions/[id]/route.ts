@@ -112,6 +112,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (existing.status === 'FINALIZED' && body.status !== undefined && body.status !== 'FINALIZED' && !atLeast(user.role, 'MANAGER')) {
     return NextResponse.json({ error: 'Only a manager can reopen an approved count.' }, { status: 403 })
   }
+  // Below MANAGER a count can only be worked on or sent for sign-off — never marked
+  // approved (UPDATING is the first half of Approve). Managers approve (2026-12-02).
+  if (body.status !== undefined && !['IN_PROGRESS', 'PENDING_REVIEW'].includes(body.status) && !atLeast(user.role, 'MANAGER')) {
+    return NextResponse.json({ error: 'Only a manager can approve a count.' }, { status: 403 })
+  }
   const data: Record<string, unknown> = {}
   if (body.label       !== undefined) data.label       = body.label
   if (body.countedBy   !== undefined) data.countedBy   = body.countedBy

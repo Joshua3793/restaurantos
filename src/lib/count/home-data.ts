@@ -15,12 +15,13 @@ import { weekDays, weekSlots, nextFullCountDay, type PlanShape, type Slot } from
 export interface CountPlanDto extends PlanShape { hotListSize: number }
 
 export interface DoNextRow {
-  kind: 'SLOT' | 'MISSED' | 'STALE' | 'NO_AREA' | 'NEVER'
+  kind: 'SIGNOFF' | 'SLOT' | 'MISSED' | 'STALE' | 'NO_AREA' | 'NEVER'
   title: string
   detail: string
   count?: number
   slot?: Slot
   itemIds?: string[]
+  sessionId?: string
 }
 
 export interface CountHomeDto {
@@ -71,8 +72,15 @@ export function buildDoNext(input: {
   stale: string[]
   noArea: number
   never: string[]
+  waiting?: { id: string; label: string }[]
 }): DoNextRow[] {
   const rows: DoNextRow[] = []
+  const waiting = input.waiting ?? []
+  if (waiting.length) rows.push({
+    kind: 'SIGNOFF', sessionId: waiting[0].id, count: waiting.length,
+    title: waiting.length === 1 ? `${waiting[0].label} is waiting for sign-off` : `${waiting.length} counts waiting for sign-off`,
+    detail: 'a manager checks the far-off items and approves',
+  })
   const label = (s: Slot) => s.kind === 'HOT' ? 'Hot list' : s.kind === 'FULL' ? 'Full count' : input.areaName(s.areaId ?? '')
   for (const s of input.week.filter(x => x.day === input.today && (x.state === 'DUE' || x.state === 'IN_PROGRESS'))) {
     rows.push({
@@ -127,6 +135,10 @@ export async function buildCountHome(rcId: string, today: string): Promise<Count
     }),
     earliest ? buildPurchaseMap(earliest, rcId, cutoff, undefined, undefined, ids) : Promise.resolve(new Map<string, number>()),
   ])
+  const waiting = await prisma.countSession.findMany({
+    where: { revenueCenterId: rcId, status: 'PENDING_REVIEW' },
+    orderBy: { sessionDate: 'asc' }, select: { id: true, label: true },
+  })
 
   // Latest finalized line per item (lines arrive newest first).
   const lastLine = new Map<string, (typeof lines)[number]>()
@@ -171,7 +183,7 @@ export async function buildCountHome(rcId: string, today: string): Promise<Count
     today, plan, week, nextFull: nextFullCountDay(today), hotList,
     hotSetSize: hotSet(cands).size,
     doNext: buildDoNext({
-      today, week, hotCount: hotList.length, stale, never,
+      today, week, hotCount: hotList.length, stale, never, waiting,
       areaName: id => areaMap.get(id)?.name ?? 'Area',
       noArea: items.filter(i => !i.storageArea).length,
     }),

@@ -14,9 +14,10 @@ export const maxDuration = 60
 
 // POST /api/count/sessions/:id/finalize
 export async function POST(_req: NextRequest, { params }: { params: { id: string } }) {
-  // Finalizing is part of the count flow, which STAFF run — no minRole.
+  // Approving rewrites stock and food cost: managers only (Joshua, 2026-12-02).
+  // Cooks and leads send the count for sign-off instead (PATCH status PENDING_REVIEW).
   let user
-  try { user = await requireSession() }
+  try { user = await requireSession('MANAGER') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e

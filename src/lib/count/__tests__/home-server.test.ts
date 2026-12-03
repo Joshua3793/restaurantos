@@ -65,6 +65,13 @@ describe('buildDoNext', () => {
   })
 })
 
+describe('buildDoNext sign-off', () => {
+  it('puts counts waiting for a manager first', () => {
+    const rows = buildDoNext({ today: '2026-12-02', week: [], areaName: () => '', hotCount: 0, stale: [], noArea: 0, never: [], waiting: [{ id: 's9', label: 'Hot list' }] })
+    expect(rows[0]).toMatchObject({ kind: 'SIGNOFF', sessionId: 's9', title: 'Hot list is waiting for sign-off' })
+  })
+})
+
 describe('cleanPlan', () => {
   it('accepts a good plan and rejects bad days, sizes and areas', () => {
     expect(cleanPlan({ hotListDays: [6, 3, 3], hotListSize: 20, areaDays: { '4': 'f', '5': '' } }, new Set(['f'])))
