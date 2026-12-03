@@ -37,6 +37,7 @@ import { ScanItemFlow, type ScannedItem } from '@/components/scan/ScanItemFlow'
 import { ScanButton } from '@/components/scan/ScanButton'
 import { CountHome, type StartTarget } from '@/components/count/home/CountHome'
 import { CountWalk } from '@/components/count/walk/CountWalk'
+import { ReviewCheck } from '@/components/count/review/ReviewCheck'
 import { prepDayKey } from '@/lib/prep-day'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -77,6 +78,8 @@ interface Line {
   updatedAt?: string               // for optimistic concurrency on PATCH
   /** Recount state: null | 'ASKED' | 'DONE' (src/lib/count/recount.ts). */
   recount?: string | null
+  /** The first number, kept when a recount replaced it (base unit). */
+  firstCountedQtyBase?: number | string | null
 }
 
 interface CountAreaRow {
@@ -1410,6 +1413,42 @@ export default function CountPage() {
       }).catch(() => {})
       setToast(`No signal — the count wasn't approved (${(err as Error).message}). Reopen it to try again.`)
       await loadSessions()
+    }
+  }
+
+  // Cooks and leads don't approve (managers only, 2026-12-02): they send the count
+  // for sign-off once every count on it has reached the server.
+  const [sendingSignoff, setSendingSignoff] = useState(false)
+  const handleSendForSignoff = async () => {
+    if (!active || sendingSignoff) return
+    setSendingSignoff(true)
+    const sessionId = active.id
+    try {
+      if (pendingCountForSession(sessionId) > 0) {
+        setOfflineSyncing(true)
+        const { rejected } = await flushCountQueue()
+        setOfflineSyncing(false)
+        setPendingCount(loadCountQueue().length)
+        if (rejected.length > 0) {
+          setToast(`Can't send yet — ${rejected.length} count${rejected.length !== 1 ? 's were' : ' was'} rejected: ${rejected[0].message}`)
+          return
+        }
+      }
+      const waiting = pendingCountForSession(sessionId)
+      if (waiting > 0) { setToast(`${waiting} count${waiting !== 1 ? 's' : ''} not sent yet — wait for signal, then send again.`); return }
+      const res = await fetch(`/api/count/sessions/${sessionId}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'PENDING_REVIEW' }),
+      })
+      if (!res.ok) { setToast('Could not send — try again.'); return }
+      setToast('Sent for sign-off — a manager will approve it.')
+      await loadSessions()
+      setView('list'); setActive(null)
+    } catch {
+      setToast('No signal — nothing was sent. Try again.')
+    } finally {
+      setOfflineSyncing(false)
+      setSendingSignoff(false)
     }
   }
 
@@ -3705,6 +3744,23 @@ export default function CountPage() {
           )}
         </div>
 
+        {/* Before approval only: once approved, the item's own count is its new baseline. */}
+        {showPrevious && !isFinalized && (
+          <ReviewCheck
+            sessionId={active.id}
+            lines={lines}
+            seesMoney={seesMoney}
+            onShowAll={() => document.getElementById('all-lines')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          />
+        )}
+        {!seesMoney && !isFinalized && (
+          <div className="bg-paper border border-line rounded-xl p-4 mb-5 flex flex-col gap-1">
+            <span className="text-[14px] font-semibold">{active.status === 'PENDING_REVIEW' ? 'Waiting for a manager' : 'Send it for sign-off'}</span>
+            <span className="text-[13px] text-ink-3 leading-snug">Stock updates when a manager approves. {active.status === 'PENDING_REVIEW' ? 'It’s on their Count home.' : 'They see the far-off items and approve.'}</span>
+          </div>
+        )}
+
+        <div id="all-lines" className="scroll-mt-4" />
         {/* Stats — mobile compact strip */}
         <div className="flex md:hidden gap-2 mb-4">
           {[
@@ -3906,11 +3962,19 @@ export default function CountPage() {
               >
                 ← Back
               </button>
-              <button onClick={handleFinalize} disabled={finalizing}
-                className="flex-[2] py-3 bg-ink text-paper rounded-[10px] text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                <Check size={15} className="text-gold" /> {finalizing ? 'Updating…' : 'Approve & update'}
-              </button>
+              {seesMoney ? (
+                <button onClick={handleFinalize} disabled={finalizing}
+                  className="flex-[2] py-3 bg-ink text-paper rounded-[10px] text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  <Check size={15} className="text-gold" /> {finalizing ? 'Updating…' : 'Approve & update stock'}
+                </button>
+              ) : (
+                <button onClick={handleSendForSignoff} disabled={sendingSignoff || active.status === 'PENDING_REVIEW'}
+                  className="flex-[2] py-3 bg-ink text-paper rounded-[10px] text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  {active.status === 'PENDING_REVIEW' ? 'Waiting for a manager' : sendingSignoff ? 'Sending…' : <>Send for sign-off <span className="text-gold">→</span></>}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -3924,12 +3988,20 @@ export default function CountPage() {
               >
                 <ArrowLeft size={16} /> Back to counting
               </button>
-              <button onClick={handleFinalize} disabled={finalizing}
-                className="flex-1 py-3 bg-ink text-paper rounded-[10px] text-[13px] font-semibold hover:bg-ink-2 disabled:opacity-50 flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <Check size={16} className="text-gold" />
-                {finalizing ? 'Updating…' : 'Approve & update inventory'}
-              </button>
+              {seesMoney ? (
+                <button onClick={handleFinalize} disabled={finalizing}
+                  className="flex-1 py-3 bg-ink text-paper rounded-[10px] text-[13px] font-semibold hover:bg-ink-2 disabled:opacity-50 flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Check size={16} className="text-gold" />
+                  {finalizing ? 'Updating…' : 'Approve & update stock'}
+                </button>
+              ) : (
+                <button onClick={handleSendForSignoff} disabled={sendingSignoff || active.status === 'PENDING_REVIEW'}
+                  className="flex-1 py-3 bg-ink text-paper rounded-[10px] text-[13px] font-semibold hover:bg-ink-2 disabled:opacity-50 flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  {active.status === 'PENDING_REVIEW' ? 'Waiting for a manager' : sendingSignoff ? 'Sending…' : <>Send for sign-off <span className="text-gold">→</span></>}
+                </button>
+              )}
             </div>
           </div>
         ) : (
