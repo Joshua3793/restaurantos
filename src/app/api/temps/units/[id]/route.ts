@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
+import { serializeUnit } from '@/lib/temps/units'
+import { parseCheckTimes } from '@/lib/alarms/rules'
 
 export const dynamic = 'force-dynamic'
-
-const num = (v: unknown) => (v == null ? null : Number(v))
 
 // ── PATCH /api/temps/units/[id] ───────────────────────────────────────────────
 // Edit name and/or safe range. Pass null (or '') for a one-sided limit. MANAGER+.
@@ -25,18 +25,15 @@ export async function PATCH(
     if (body.safeMin !== undefined) data.safeMin = body.safeMin === null || body.safeMin === '' ? null : Number(body.safeMin)
     if (body.safeMax !== undefined) data.safeMax = body.safeMax === null || body.safeMax === '' ? null : Number(body.safeMax)
     if (body.sortOrder !== undefined) data.sortOrder = Number(body.sortOrder)
+    if (body.checkTimes !== undefined) {
+      const t = parseCheckTimes(body.checkTimes)
+      if (t === undefined) return NextResponse.json({ error: 'Check times must be like 10:00, 15:00' }, { status: 400 })
+      data.checkTimes = t
+    }
 
     const unit = await prisma.tempUnit.update({ where: { id: params.id }, data })
 
-    return NextResponse.json({
-      id: unit.id,
-      name: unit.name,
-      type: unit.type,
-      safeMin: num(unit.safeMin),
-      safeMax: num(unit.safeMax),
-      revenueCenterId: unit.revenueCenterId,
-      sortOrder: unit.sortOrder,
-    })
+    return NextResponse.json(serializeUnit(unit))
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('[temps/units PATCH]', err)

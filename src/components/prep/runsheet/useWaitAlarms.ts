@@ -19,6 +19,7 @@ import type { PrepItemRich } from '@/components/prep/types'
 import { onTheGo, alarmShouldRing, type GoRow } from '@/lib/prep-on-the-go'
 import { nextAction, type CookItem } from '@/lib/prep-steps'
 import { isNative } from '@/lib/capacitor'
+import { buzz, chime, unlockAudio } from '@/lib/alarm-sound'
 import {
   cancelNotifications, notifyPermission, pendingNotificationIds, scheduleNotifications,
   type LocalNotificationSpec,
@@ -26,54 +27,6 @@ import {
 
 const MUTE_KEY = 'prep.alarms.muted'
 const TICK_MS = 15_000
-
-let audioCtx: AudioContext | null = null
-function getAudio(): AudioContext | null {
-  try {
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!Ctx) return null
-    audioCtx = audioCtx ?? new Ctx()
-    return audioCtx
-  } catch { return null }
-}
-/** iPhones (and Chrome before any tap) only let a page make sound after a tap:
- *  create + resume the audio on the first touch and play one silent sample, so
- *  the alarm's later chime is allowed. */
-function unlockAudio() {
-  try {
-    const ctx = getAudio()
-    if (!ctx) return
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
-    const src = ctx.createBufferSource()
-    src.buffer = ctx.createBuffer(1, 1, 22050)
-    src.connect(ctx.destination)
-    src.start(0)
-  } catch { /* sound unavailable */ }
-}
-function chime() {
-  try {
-    const ctx = getAudio()
-    if (!ctx) return
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
-    const tone = (freq: number, at: number) => {
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      osc.type = 'sine'
-      osc.frequency.value = freq
-      gain.gain.setValueAtTime(0.2, ctx.currentTime + at)
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + at + 0.15)
-      osc.connect(gain).connect(ctx.destination)
-      osc.start(ctx.currentTime + at)
-      osc.stop(ctx.currentTime + at + 0.16)
-    }
-    tone(880, 0)
-    tone(660, 0.18)
-  } catch { /* sound unavailable — the banner still shows */ }
-}
-
-function buzz() {
-  try { navigator.vibrate?.([200, 100, 200]) } catch { /* no vibration */ }
-}
 
 function notify(row: GoRow<PrepItemRich>) {
   try {

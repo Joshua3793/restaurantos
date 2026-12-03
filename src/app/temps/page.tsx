@@ -1,4 +1,5 @@
 'use client'
+import { markAlarmDone } from '@/lib/alarms/events'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, CloudOff } from 'lucide-react'
 import type { Role } from '@prisma/client'
@@ -247,6 +248,7 @@ export default function TempChartsPage() {
         showToast(`Not saved — ${out.error}`)
         return { status: 'error', error: out.error }
       }
+      markAlarmDone({ kind: 'TEMP', unitId: uid, time })
       if (out.outcome === 'retry') {
         enqueueReading(reading)
         refreshQueued()

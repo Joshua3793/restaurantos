@@ -17,6 +17,8 @@ export type ItemData = {
   days: number
   /** 'HH:MM' (24h, Pacific) or null for no time. */
   dueBy: string | null
+  /** Ring cooks' phones at dueBy. Only kept when there is a due time. */
+  alarm: boolean
   categoryId: string
 }
 
@@ -103,6 +105,6 @@ export function parseItemInput(body: unknown): ItemInputResult {
 
   return {
     ok: true,
-    data: { title, howTo, isBlocker: b.isBlocker === true, answer, unit, safeMin, safeMax, tempUnitId, days, dueBy, categoryId },
+    data: { title, howTo, isBlocker: b.isBlocker === true, answer, unit, safeMin, safeMax, tempUnitId, days, dueBy, alarm: dueBy != null && b.alarm === true, categoryId },
   }
 }

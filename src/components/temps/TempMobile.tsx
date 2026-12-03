@@ -244,6 +244,7 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
   const [showRange, setShowRange] = useState(false)
   const [minBuf, setMinBuf] = useState(u.safeMin == null ? '' : String(u.safeMin))
   const [maxBuf, setMaxBuf] = useState(u.safeMax == null ? '' : String(u.safeMax))
+  const [timesBuf, setTimesBuf] = useState((u.checkTimes ?? []).join(', '))
   const [editing, setEditing] = useState(false)
   const [buf, setBuf] = useState('')
   const [saving, setSaving] = useState(false)
@@ -470,6 +471,14 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
                 <span className="text-ink-4 mt-3.5">–</span>
                 <RangeField label="MAX °C" value={maxBuf} onChange={setMaxBuf} onCommit={commitRange} />
               </div>
+              <div className="font-mono text-[10.5px] text-ink-3 mb-1.5 uppercase tracking-[0.02em]">Check at — phones ring for cooks on shift</div>
+              <input
+                value={timesBuf} placeholder="10:00, 15:00, 21:00" aria-label="Check times"
+                onChange={e => setTimesBuf(e.target.value)}
+                onBlur={() => { if (timesBuf !== (u.checkTimes ?? []).join(', ')) handlers.updateUnit(u.id, { checkTimes: timesBuf }) }}
+                onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                className="w-full h-11 mb-3 px-3 font-mono text-[15px] font-semibold text-ink bg-paper border border-line rounded-[10px] outline-none"
+              />
               {confirmUnit ? (
                 <div className="flex flex-col gap-2">
                   <span className="text-[13.5px] font-semibold text-red-text">Delete &ldquo;{u.name}&rdquo;? Its readings stay in History.</span>

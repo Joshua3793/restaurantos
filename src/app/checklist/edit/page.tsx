@@ -85,7 +85,7 @@ function locate(station: EditStation, itemId: string): { cat: CategoryTree; phas
 /** A job's saved fields as the save route reads them. */
 const asData = (it: EditItem, categoryId: string): ItemData => ({
   title: it.title, howTo: it.howTo, isBlocker: it.isBlocker, answer: it.answer, unit: it.unit,
-  safeMin: it.safeMin, safeMax: it.safeMax, tempUnitId: it.tempUnitId, days: it.days, dueBy: it.dueBy, categoryId,
+  safeMin: it.safeMin, safeMax: it.safeMax, tempUnitId: it.tempUnitId, days: it.days, dueBy: it.dueBy, alarm: it.alarm ?? false, categoryId,
 })
 
 function useWide(): boolean {

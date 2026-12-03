@@ -7,7 +7,7 @@
 
 /** The job fields every copy shares. Category and place on the list stay per copy. */
 export const JOB_FIELDS = [
-  'title', 'howTo', 'isBlocker', 'answer', 'unit', 'safeMin', 'safeMax', 'tempUnitId', 'days', 'dueBy',
+  'title', 'howTo', 'isBlocker', 'answer', 'unit', 'safeMin', 'safeMax', 'tempUnitId', 'days', 'dueBy', 'alarm',
 ] as const
 
 export type Copy = { id: string; stationId: string }

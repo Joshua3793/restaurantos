@@ -29,21 +29,21 @@ describe('parseItemInput', () => {
   it('a valid NUMBER item round-trips', () => {
     expect(ok(base)).toEqual({
       title: 'Lowboy temp', howTo: 'Probe the middle shelf', isBlocker: true, answer: 'NUMBER',
-      unit: '°C', safeMin: 0, safeMax: 4, tempUnitId: null, days: 127, dueBy: null, categoryId: 'c1',
+      unit: '°C', safeMin: 0, safeMax: 4, tempUnitId: null, days: 127, dueBy: null, alarm: false, categoryId: 'c1',
     })
   })
 
   it('a valid TICK item round-trips and drops unit, range and Temps unit', () => {
     expect(ok({ ...base, answer: 'TICK', tempUnitId: 't1', isBlocker: false, howTo: '  ' })).toEqual({
       title: 'Lowboy temp', howTo: null, isBlocker: false, answer: 'TICK',
-      unit: null, safeMin: null, safeMax: null, tempUnitId: null, days: 127, dueBy: null, categoryId: 'c1',
+      unit: null, safeMin: null, safeMax: null, tempUnitId: null, days: 127, dueBy: null, alarm: false, categoryId: 'c1',
     })
   })
 
   it('a valid TEMP item round-trips; unit and range come from the Temps unit', () => {
     expect(ok({ ...base, answer: 'TEMP', tempUnitId: 't1', unit: '°F', safeMin: 3, safeMax: 1 })).toEqual({
       title: 'Lowboy temp', howTo: 'Probe the middle shelf', isBlocker: true, answer: 'TEMP',
-      unit: null, safeMin: null, safeMax: null, tempUnitId: 't1', days: 127, dueBy: null, categoryId: 'c1',
+      unit: null, safeMin: null, safeMax: null, tempUnitId: 't1', days: 127, dueBy: null, alarm: false, categoryId: 'c1',
     })
   })
 
@@ -170,4 +170,14 @@ describe('due by', () => {
       expect(parseItemInput({ ...base, dueBy: bad })).toEqual({ ok: false, error: 'Due by must be a time like 08:45' })
     }
   })
+
+describe('parseItemInput alarm', () => {
+  const base = { title: 'Gas off', answer: 'TICK', days: 127, categoryId: 'c1' }
+  it('keeps the alarm only when there is a due time', () => {
+    const on = parseItemInput({ ...base, dueBy: '22:00', alarm: true })
+    expect(on.ok && on.data.alarm).toBe(true)
+    const noTime = parseItemInput({ ...base, dueBy: '', alarm: true })
+    expect(noTime.ok && noTime.data.alarm).toBe(false)
+  })
+})
 })

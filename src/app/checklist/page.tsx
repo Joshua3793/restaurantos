@@ -27,6 +27,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useAppRefresh } from '@/lib/app-refresh'
 import { useBackDismiss } from '@/lib/back-stack'
 import { lineOrder, type ListFilter } from '@/lib/checklists/list-layout'
+import { markAlarmDone } from '@/lib/alarms/events'
 
 // /checklist — the cook's opening / closing list for their station(s).
 // ?station=<id> (LEAD+): work that station's list for its crew — opened from
@@ -307,6 +308,7 @@ function ChecklistScreen() {
         body: JSON.stringify(action),
       }))
       reloadOnConflict(r)
+      if (r.ok) markAlarmDone({ kind: 'REFRESH' })
       return r
     } finally {
       setBusy(line.id, false)
@@ -325,6 +327,7 @@ function ChecklistScreen() {
   const queueAnswer = (lineId: string, action: LineAction, at: Date) => {
     if (!user?.id) return false
     enqueueLine({ lineId, action, takenAt: at.toISOString(), userId: user.id, userName: queueName })
+    if (action.action !== 'untick') markAlarmDone({ kind: 'CHECK', lineId })
     refreshQueued()
     // A job already waiting: send in order behind it, now if there is signal.
     if (typeof navigator === 'undefined' || navigator.onLine !== false) void flush()

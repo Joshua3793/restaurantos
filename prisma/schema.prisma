@@ -1151,6 +1151,8 @@ model TempUnit {
   revenueCenterId String? // null = shared across all centers (mirrors Count)
   isActive        Boolean        @default(true) // soft-delete; readings stay in history
   sortOrder       Int            @default(0)
+  // 'HH:MM' Pacific times a cook must check this unit; phones remind + ring. [] = no alarms.
+  checkTimes      Json           @default("[]")
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
   readings        TempReading[]
@@ -1328,6 +1330,8 @@ model ChecklistItem {
   days       Int                @default(127)
   // 'HH:MM' Pacific: when the job should be done by. null = no time.
   dueBy      String?
+  // Ring cooks' phones at dueBy (reminder 15 min before) until the job is done.
+  alarm      Boolean            @default(false)
   // Copies of one job on several lists share a linkId: same job, done once.
   linkId     String?
   sortOrder  Int                @default(0)
