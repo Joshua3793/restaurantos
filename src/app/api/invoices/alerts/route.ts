@@ -26,7 +26,7 @@ export async function GET() {
     prisma.recipeAlert.findMany({
       where: { acknowledged: false },
       include: {
-        recipe: { select: { id: true, name: true, menuPrice: true } },
+        recipe: { select: { id: true, name: true, menuPrice: true, type: true } },
         session: { select: { id: true, supplierName: true, invoiceDate: true } },
       },
       orderBy: { createdAt: 'desc' },

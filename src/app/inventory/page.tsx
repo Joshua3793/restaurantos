@@ -413,6 +413,11 @@ function InventoryPageInner() {
   useEffect(() => {
     if (deepOrderList === '1') setShowOrderList(true)
   }, [deepOrderList])
+  // ?area=none — the count screen's "Sort them": the items with no storage area.
+  const deepArea = searchParams.get('area')
+  useEffect(() => {
+    if (deepArea === 'none') setAreaFilter('none')
+  }, [deepArea])
   useEffect(() => {
     if (deepItem) drawerApi.current?.open(deepItem)
   }, [deepItem])
@@ -1479,6 +1484,7 @@ function InventoryPageInner() {
         </select>
         <select value={areaFilter} onChange={e => setAreaFilter(e.target.value)} className="hidden sm:block border border-line bg-paper rounded-[9px] px-3 py-[9px] text-[13px] text-ink-2 focus:outline-none min-w-[120px]">
           <option value="">All areas</option>
+          <option value="none">No storage area</option>
           {storageAreas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
         </select>
         <div className="hidden sm:flex bg-paper border border-line rounded-[9px] p-[3px] shrink-0">
@@ -1700,6 +1706,7 @@ function InventoryPageInner() {
                   className="w-full border border-line rounded-xl px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gold"
                 >
                   <option value="">All Areas</option>
+                  <option value="none">No storage area</option>
                   {storageAreas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select>
               </div>
