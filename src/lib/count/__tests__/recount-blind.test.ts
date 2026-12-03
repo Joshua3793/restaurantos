@@ -33,7 +33,7 @@ describe('blind count', () => {
     expect(seesPreviousCount('STAFF' as never)).toBe(false)
   })
   it('strips expected, gap and last count from a line, keeps what was counted', () => {
-    const b = redactBlindLine(line) as Record<string, any>
+    const b = redactBlindLine(line) as unknown as { expectedQty: unknown; variancePct: unknown; varianceCost: unknown; firstCountedQtyBase: unknown; countedQty: unknown; inventoryItem: Record<string, unknown> }
     expect(b.expectedQty).toBeNull(); expect(b.variancePct).toBeNull(); expect(b.varianceCost).toBeNull(); expect(b.firstCountedQtyBase).toBeNull()
     expect(b.inventoryItem.lastCountQty).toBeNull(); expect(b.inventoryItem.stockOnHand).toBeNull()
     expect(b.countedQty).toBe('18.4'); expect(b.inventoryItem.baseUnit).toBe('g')
@@ -41,6 +41,6 @@ describe('blind count', () => {
   it('leaves an approved count alone', () => {
     const s = { status: 'FINALIZED', lines: [line] }
     expect(redactBlindSession(s)).toBe(s)
-    expect((redactBlindSession({ status: 'IN_PROGRESS', lines: [line] }).lines[0] as any).expectedQty).toBeNull()
+    expect((redactBlindSession({ status: 'IN_PROGRESS', lines: [line] }).lines[0] as { expectedQty: unknown }).expectedQty).toBeNull()
   })
 })
