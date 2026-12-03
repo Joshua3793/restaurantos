@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { PRICING_SELECT } from '@/lib/item-model'
 import { lastCost } from '@/lib/cost-basis'
+import { onHandMap, onHandQty, stockValue } from '@/lib/stock-value'
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
@@ -112,11 +113,11 @@ export async function POST(req: NextRequest) {
 
     // Derive inventory stats
     const totalItems = inventoryItems.length
-    const outOfStockItems = inventoryItems.filter(i => Number(i.stockOnHand) <= 0)
-    const totalValue = inventoryItems.reduce(
-      (sum, i) => sum + Number(i.stockOnHand) * lastCost(i),
-      0,
-    )
+    // Same on-hand and stock value as the inventory list and the top strip
+    // (src/lib/stock-value.ts — Round 3, one stock value).
+    const stockMap = await onHandMap(rcId ?? null)
+    const outOfStockItems = inventoryItems.filter(i => onHandQty(stockMap, i) <= 0)
+    const totalValue = stockValue(inventoryItems, stockMap, lastCost)
 
     // Top 5 categories by count
     const categoryCounts: Record<string, number> = {}

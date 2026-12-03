@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { matchesPill, isCountedThisWeek, type PillItem } from '../inventory-pills'
+import { matchesPill, isCountedThisWeek, rowStatus, needsOrdering, type PillItem } from '../inventory-pills'
 import { resolveCountUom } from '../count-uom'
 
 const NOW = new Date('2026-08-11T12:00:00.000Z')
@@ -9,6 +9,7 @@ const item = (over: Partial<PillItem> = {}): PillItem => ({
   pricePerBaseUnit: 5,
   theoreticalStock: 10,
   stockOnHand: 10,
+  countedQtyScoped: 10,
   parLevel: null,
   baseUnit: 'g',
   countUnit: 'g',
@@ -31,6 +32,31 @@ describe('isCountedThisWeek', () => {
   })
 })
 
+describe('rowStatus / needsOrdering', () => {
+  it('ran out → out, needs ordering', () => {
+    const it = item({ countedQtyScoped: 3, theoreticalStock: 0 })
+    expect(rowStatus(it)).toBe('out')
+    expect(needsOrdering(it)).toBe(true)
+  })
+  it('below par → low, needs ordering', () => {
+    const it = item({ theoreticalStock: 1, parLevel: 5 })
+    expect(rowStatus(it)).toBe('low')
+    expect(needsOrdering(it)).toBe(true)
+  })
+  it('counted at zero, no par → none, no order', () => {
+    const it = item({ countedQtyScoped: 0, theoreticalStock: 0 })
+    expect(rowStatus(it)).toBe('none')
+    expect(needsOrdering(it)).toBe(false)
+  })
+  it('a par of 0 is no par', () => {
+    expect(rowStatus(item({ countedQtyScoped: 0, theoreticalStock: 0, parLevel: 0 }))).toBe('none')
+  })
+  it('never counted and empty → notCounted', () => {
+    expect(rowStatus(item({ countedQtyScoped: null, theoreticalStock: 0 }))).toBe('notCounted')
+  })
+  it('in stock → ok', () => expect(rowStatus(item())).toBe('ok'))
+})
+
 describe('matchesPill', () => {
   it('all matches everything', () => {
     expect(matchesPill('all', item({ lastCountDate: null }), NOW)).toBe(true)
@@ -45,30 +71,43 @@ describe('matchesPill', () => {
     expect(matchesPill('notCounted', stale, NOW)).toBe(true)
   })
 
-  it('highValue needs a price above a cent per base unit', () => {
-    expect(matchesPill('highValue', item({ pricePerBaseUnit: 0.5 }), NOW)).toBe(true)
-    expect(matchesPill('highValue', item({ pricePerBaseUnit: 0.001 }), NOW)).toBe(false)
+  // Round 3 (2026-12-03): High value = $100+ on the shelf (was any item over 1¢/g: 336 of 479).
+  it('highValue = $100 or more on hand', () => {
+    expect(matchesPill('highValue', item({ pricePerBaseUnit: 10, theoreticalStock: 10 }), NOW)).toBe(true)  // $100
+    expect(matchesPill('highValue', item({ pricePerBaseUnit: 9.99, theoreticalStock: 10 }), NOW)).toBe(false)
+    expect(matchesPill('highValue', item({ pricePerBaseUnit: 50, theoreticalStock: 0 }), NOW)).toBe(false)
   })
 
-  it('outOfStock reads theoretical stock, not the counted quantity', () => {
-    expect(matchesPill('outOfStock', item({ theoreticalStock: 0 }), NOW)).toBe(true)
-    expect(matchesPill('outOfStock', item({ theoreticalStock: -2 }), NOW)).toBe(true)
-    expect(matchesPill('outOfStock', item({ theoreticalStock: 3 }), NOW)).toBe(false)
+  // Round 3 (Joshua's pick): Out of stock = only what needs ordering. 213 of the 218
+  // old "out" items were counted at 0 on the shelf; 5 had run out since the count.
+  it('outOfStock = ran out since the last count', () => {
+    expect(matchesPill('outOfStock', item({ countedQtyScoped: 4, theoreticalStock: 0 }), NOW)).toBe(true)
+    expect(matchesPill('outOfStock', item({ countedQtyScoped: 4, theoreticalStock: -2 }), NOW)).toBe(true)
+    expect(matchesPill('outOfStock', item({ countedQtyScoped: 4, theoreticalStock: 3 }), NOW)).toBe(false)
+  })
+
+  it('counted at zero with no par is not out of stock', () => {
+    expect(matchesPill('outOfStock', item({ countedQtyScoped: 0, theoreticalStock: 0 }), NOW)).toBe(false)
+  })
+
+  it('never counted with no par is not out of stock', () => {
+    expect(matchesPill('outOfStock', item({ countedQtyScoped: null, theoreticalStock: 0 }), NOW)).toBe(false)
+  })
+
+  it('an item with a par at zero is out of stock, however it got there', () => {
+    expect(matchesPill('outOfStock', item({ countedQtyScoped: 0, theoreticalStock: 0, parLevel: 2 }), NOW)).toBe(true)
   })
 
   it('effStock uses rcStock when theoreticalStock is null', () => {
-    // When theoreticalStock is null, rcStock should be used
     expect(matchesPill('outOfStock', item({ theoreticalStock: null, rcStock: 7 }), NOW)).toBe(false)
     expect(matchesPill('outOfStock', item({ theoreticalStock: null, rcStock: 0 }), NOW)).toBe(true)
   })
 
   it('effStock uses theoreticalStock over rcStock', () => {
-    // When both are present, theoreticalStock wins
     expect(matchesPill('outOfStock', item({ theoreticalStock: 5, rcStock: 0 }), NOW)).toBe(false)
   })
 
   it('effStock falls back to stockOnHand when both theoretical and rcStock are null', () => {
-    // The full fallback chain: theoretical -> rcStock -> stockOnHand
     expect(matchesPill('outOfStock', item({ theoreticalStock: null, rcStock: null, stockOnHand: 0 }), NOW)).toBe(true)
     expect(matchesPill('outOfStock', item({ theoreticalStock: null, rcStock: null, stockOnHand: 5 }), NOW)).toBe(false)
   })

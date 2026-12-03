@@ -1,5 +1,6 @@
 'use client'
-import { ClipboardCheck } from 'lucide-react'
+import { useState } from 'react'
+import { ClipboardCheck, Loader2 } from 'lucide-react'
 import { boxPriceText, priceEach, countedLine } from '@/lib/drawer-copy'
 import { resolveCountUom } from '@/lib/count-uom'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
@@ -9,9 +10,10 @@ import { displayStock, itemChainDims, type InventoryItem, type StockMovementsRes
 /** Phone only (below `sm`): the three questions a cook asks of an item — do we
  *  have it, what does it cost, who sells it — answered before any section,
  *  with the quick count one tap away. Prices only for a viewer who sees money
- *  (the API nulls them below LEAD anyway). Editing lives on a computer. */
+ *  (the API nulls them below LEAD anyway). Par and switching the item off work
+ *  here; the rest of editing lives on a computer. */
 export function AtAGlance({
-  item, ppb, baseUnit, seesMoney, canEdit, stockMovements, stockLoading, activeRc, onCount,
+  item, ppb, baseUnit, seesMoney, canEdit, stockMovements, stockLoading, activeRc, onCount, onSwitch,
 }: {
   item: InventoryItem
   /** The item's price per base unit — pricePerBaseUnit of its chain. */
@@ -23,7 +25,19 @@ export function AtAGlance({
   stockLoading: boolean
   activeRc: RevenueCenter | null
   onCount: () => void
+  /** Switch the item off / back on (MANAGER+). Resolves false when the save failed. */
+  onSwitch?: () => Promise<boolean>
 }) {
+  const [switching, setSwitching] = useState(false)
+  const [switchError, setSwitchError] = useState(false)
+  const flip = async () => {
+    if (!onSwitch) return
+    if (item.isActive && !confirm(`Switch off ${item.itemName}? It leaves the lists and counts. Its history stays, and you can switch it back on.`)) return
+    setSwitching(true); setSwitchError(false)
+    const ok = await onSwitch()
+    setSwitching(false)
+    if (!ok) setSwitchError(true)
+  }
   const onHand = +displayStock(item).toFixed(2)
   // Same unit displayStock converts into (StockSection's label), not the raw countUnit.
   const unit = resolveCountUom(itemChainDims(item)) || item.baseUnit || baseUnit
@@ -71,8 +85,22 @@ export function AtAGlance({
       {!activeRc && (
         <div className="text-[11.5px] text-ink-4 text-center">Pick a kitchen at the top of the page to count.</div>
       )}
+      {canEdit && onSwitch && (
+        <button
+          type="button"
+          onClick={flip}
+          disabled={switching}
+          className="w-full min-h-[44px] flex items-center justify-center gap-2 px-3 bg-paper border border-line text-ink-2 text-[14px] font-medium rounded-[10px] disabled:opacity-50"
+        >
+          {switching && <Loader2 size={14} className="animate-spin" />}
+          {item.isActive ? 'Switch off this item' : 'Switch this item back on'}
+        </button>
+      )}
+      {switchError && (
+        <div role="alert" className="text-[11.5px] text-red-text text-center">Couldn&apos;t switch it. Try again.</div>
+      )}
       {canEdit && (
-        <div className="text-[11.5px] text-ink-4 text-center">Edit on a computer to change this item.</div>
+        <div className="text-[11.5px] text-ink-4 text-center">Names, units and suppliers are changed on a computer.</div>
       )}
     </section>
   )

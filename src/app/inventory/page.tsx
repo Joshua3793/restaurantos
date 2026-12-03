@@ -3,7 +3,7 @@ import React, { useEffect, useState, useCallback, useMemo, useRef, Suspense } fr
 import { useSearchParams } from 'next/navigation'
 import { formatCurrency, formatUnitPrice, formatPricePerBase, categoryDot, PACK_UOMS, COUNT_UOMS, BASE_UNITS, PURCHASE_UNITS, QTY_UOMS, calcPricePerBaseUnit, calcConversionFactor, deriveBaseUnit, getUnitDimension, compatibleCountUnits, isMeasuredUnit } from '@/lib/utils'
 import { convertCountQtyToBase, convertBaseToCountUom, getCountableUoms, resolveCountUom, formatPurchaseDisplay } from '@/lib/count-uom'
-import { matchesPill, isCountedThisWeek, type InventoryPill } from '@/lib/inventory-pills'
+import { matchesPill, isCountedThisWeek, rowStatus, needsOrdering, type InventoryPill, type RowStatus } from '@/lib/inventory-pills'
 import { bulkDeleteMessage } from '@/lib/inventory-bulk-delete'
 import { stockInHandQty, stockInHandValue, stockInHandKpis } from '@/lib/stock-in-hand'
 import {
@@ -222,6 +222,40 @@ function SortTh({ col, label, colSort, onSort, className = '' }: {
   )
 }
 
+const STATUS_PILL: Record<RowStatus, { label: string; cls: string }> = {
+  out:        { label: 'Out of stock',  cls: 'bg-red-soft text-red-text' },
+  low:        { label: 'Low stock',     cls: 'bg-gold-soft text-gold-2' },
+  none:       { label: 'None on hand',  cls: 'bg-bg-2 text-ink-3' },
+  notCounted: { label: 'Not counted',   cls: 'bg-bg-2 text-ink-4' },
+  ok:         { label: 'In stock',      cls: 'bg-green-soft text-green-text' },
+}
+
+/** The list's status chip (Round 3). Module scope: a component defined inside the
+ *  page body would remount on every render. */
+function StatusPill({ status }: { status: RowStatus }) {
+  const p = STATUS_PILL[status]
+  return (
+    <span className={`font-mono text-[10px] px-[9px] py-[3px] rounded-full font-medium inline-flex items-center gap-[5px] whitespace-nowrap ${p.cls}`}>
+      <span className="w-[5px] h-[5px] rounded-full bg-current opacity-70 inline-block shrink-0" />{p.label}
+    </span>
+  )
+}
+
+/** The phone row's short status after the quantity. */
+const MOBILE_STATUS: Record<RowStatus, string> = {
+  out: ' · OUT', low: ' · LOW', none: ' · none on hand', notCounted: '', ok: '',
+}
+
+/** Loading look for a top card number — never a fake "$0.00" (Round 3). */
+function CardSkeleton({ dark = false, small = false }: { dark?: boolean; small?: boolean }) {
+  return (
+    <span
+      aria-label="Loading"
+      className={`inline-block align-middle rounded-[6px] animate-pulse ${dark ? 'bg-white/15' : 'bg-line'} ${small ? 'h-[18px] w-16' : 'h-[34px] w-28'}`}
+    />
+  )
+}
+
 export default function InventoryPage() {
   return (
     <Suspense fallback={null}>
@@ -284,7 +318,14 @@ function InventoryPageInner() {
   const [suppliers,    setSuppliers]    = useState<Supplier[]>([])
   const [storageAreas, setStorageAreas] = useState<StorageArea[]>([])
   const [categories,   setCategories]   = useState<Category[]>([])
+  // What is typed, and what the list asks for — 250 ms after the last key, so a
+  // word is one request, not one per letter (Round 3).
+  const [searchText,   setSearchText]   = useState('')
   const [search,       setSearch]       = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(searchText.trim()), 250)
+    return () => clearTimeout(t)
+  }, [searchText])
   const [catFilter,       setCatFilter]       = useState('')
   const [supplierFilter,  setSupplierFilter]  = useState('')
   const [areaFilter,      setAreaFilter]      = useState('')
@@ -341,7 +382,8 @@ function InventoryPageInner() {
   // totalCountedValue is the value of the lines that were actually counted (incl.
   // "Same as last" confirmations) — blank lines never enter it. `counts` says how
   // much of the list that covered.
-  const [lastCount,    setLastCount]    = useState<{ totalCountedValue: number; label: string; sessionDate: string; counts?: { total: number; counted: number } } | null>(null)
+  // undefined = loading, null = no count yet; totalCountedValue null = money hidden for this role.
+  const [lastCount,    setLastCount]    = useState<{ totalCountedValue: number | null; label: string; sessionDate: string; counts?: { total: number; counted: number } } | null | undefined>(undefined)
   const [showOrderList, setShowOrderList] = useState(false)
   const [orderTab, setOrderTab] = useState<'all' | 'belowPar' | 'outOfStock'>('all')
   const [orderQtys,    setOrderQtys]    = useState<Record<string, string>>({})
@@ -364,8 +406,21 @@ function InventoryPageInner() {
     return p
   }, [search, catFilter, supplierFilter, areaFilter, activeRcId, activeRc, activeKind, activeLocationId, showNonStocked, showInactive])
 
+  // The whole kitchen (or location / all) with no search or filters: what the top
+  // cards and the order list read, so typing "goat" doesn't shrink the stock value
+  // or hide items that need ordering (inventory audit Round 3).
+  const wholeScopeParams = useCallback(() => {
+    const p = new URLSearchParams()
+    setScopeParams(p, { activeKind, activeRcId, activeRc, activeLocationId })
+    p.set('isActive', 'true')
+    return p
+  }, [activeRcId, activeRc, activeKind, activeLocationId])
+  const [scopeItems, setScopeItems] = useState<InventoryItem[] | null>(null)
+
   // False until the first list response lands — the skeleton shows instead of "No items found".
   const [loaded, setLoaded] = useState(false)
+  // A failed load says so, with Try again — it used to look like an empty kitchen.
+  const [loadError, setLoadError] = useState(false)
   // Only the latest request may write: a slower earlier one (e.g. before a filter change) is dropped.
   const loadSeq = useRef(0)
   const fetchItems = useCallback(() => {
@@ -373,15 +428,27 @@ function InventoryPageInner() {
     // "All" list (the most expensive one) only to throw it away.
     if (!scopeReady) return
     const seq = ++loadSeq.current
-    fetch(`/api/inventory?${listParams()}`)
-      .then(r => r.json())
-      .then((data: InventoryItem[]) => {
+    const lp = listParams().toString()
+    const sp = wholeScopeParams().toString()
+    const load = (qs: string) => fetch(`/api/inventory?${qs}`).then(r => {
+      if (!r.ok) throw new Error(String(r.status))
+      return r.json()
+    }).then((data: InventoryItem[]) => (Array.isArray(data) ? data.map(normalizeItem) : []))
+    // No search or filter on → the list IS the whole kitchen: one request, not two.
+    const listReq = load(lp)
+    const scopeReq = lp === sp ? listReq : load(sp)
+    listReq
+      .then(rows => {
         if (seq !== loadSeq.current) return
-        setItems(Array.isArray(data) ? data.map(normalizeItem) : [])
+        setItems(rows)
+        setLoadError(false)
         setLoaded(true)
       })
-      .catch(() => { if (seq === loadSeq.current) setLoaded(true) })
-  }, [listParams, scopeReady])
+      .catch(() => { if (seq === loadSeq.current) { setLoadError(true); setLoaded(true) } })
+    scopeReq
+      .then(rows => { if (seq === loadSeq.current) setScopeItems(rows) })
+      .catch(() => { /* cards keep their last numbers; the list shows the error */ })
+  }, [listParams, wholeScopeParams, scopeReady])
 
   // Export the current view: the list filters, plus the basis (Stock in Hand vs the
   // priced catalogue) and the active status pill, which the page applies client-side.
@@ -413,20 +480,31 @@ function InventoryPageInner() {
     fetch('/api/suppliers').then(r => r.json()).then(setSuppliers)
     fetch('/api/storage-areas').then(r => r.json()).then(setStorageAreas)
     fetch('/api/categories').then(r => r.json()).then(setCategories)
-    fetch('/api/count/sessions').then(r => r.json()).then((sessions: Array<{ status: string; totalCountedValue: number; label: string; sessionDate: string; finalizedAt: string | null; counts?: { total: number; counted: number } }>) => {
-      const finalized = sessions.filter(s => s.status === 'FINALIZED').sort((a, b) =>
+  }, [])
+
+  // Last counted value for the kitchen picked at the top (it was the newest count
+  // anywhere). Leads get the count without money — the card says so, not "$0".
+  useEffect(() => {
+    if (!scopeReady) return
+    let live = true
+    setLastCount(undefined)
+    const p = new URLSearchParams()
+    setScopeParams(p, { activeKind, activeRcId, activeRc, activeLocationId })
+    fetch(`/api/count/sessions?${p}`).then(r => (r.ok ? r.json() : [])).catch(() => []).then((sessions: Array<{ status: string; totalCountedValue?: number | string | null; label: string; sessionDate: string; finalizedAt: string | null; counts?: { total: number; counted: number } }>) => {
+      if (!live) return
+      const finalized = (Array.isArray(sessions) ? sessions : []).filter(s => s.status === 'FINALIZED').sort((a, b) =>
         new Date(b.finalizedAt ?? b.sessionDate).getTime() - new Date(a.finalizedAt ?? a.sessionDate).getTime()
       )
-      if (finalized.length > 0) {
-        setLastCount({
-          totalCountedValue: parseFloat(String(finalized[0].totalCountedValue)),
-          label: finalized[0].label,
-          sessionDate: finalized[0].sessionDate,
-          counts: finalized[0].counts,
-        })
-      }
+      const last = finalized[0]
+      setLastCount(last ? {
+        totalCountedValue: last.totalCountedValue == null ? null : parseFloat(String(last.totalCountedValue)),
+        label: last.label,
+        sessionDate: last.sessionDate,
+        counts: last.counts,
+      } : null)
     })
-  }, [])
+    return () => { live = false }
+  }, [scopeReady, activeKind, activeRcId, activeRc, activeLocationId])
 
   // The add form always has a real category: the dropdown shows the first one when
   // the field is blank, so the field must hold it too. Re-runs after a save resets
@@ -454,14 +532,18 @@ function InventoryPageInner() {
     countUnit: i.countUnit,
   })
 
-  // KPIs — items are fetched active-only, so inactive items never enter these numbers.
+  // KPIs — the whole kitchen, never the searched/filtered rows (Round 3), and
+  // null until it has loaded so the cards show a loading look, not "$0.00".
+  // Stock value = Σ on hand × price: the same sum the top strip, Reports and the
+  // chat make (src/lib/stock-value.ts).
   const kpis = useMemo(() => {
-    const totalValue = items.reduce((s, i) =>
-      s + effStock(i) * parseFloat(String(i.pricePerBaseUnit)), 0)
-    const counted = items.filter(i => isCountedThisWeek(i)).length
-    return { totalValue, counted, notCounted: items.length - counted, activeCount: items.length }
+    if (!scopeItems) return null
+    const totalValue = scopeItems.reduce((s, i) =>
+      s + effStock(i) * (parseFloat(String(i.pricePerBaseUnit)) || 0), 0)
+    const counted = scopeItems.filter(i => isCountedThisWeek(i)).length
+    return { totalValue, counted, notCounted: scopeItems.length - counted, activeCount: scopeItems.length }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items])
+  }, [scopeItems])
 
   // Pill filter. matchesPill is the shared predicate the export also applies, so a
   // filtered export always matches the screen that produced it.
@@ -773,11 +855,10 @@ function InventoryPageInner() {
   const renderRow = (item: InventoryItem) => {
     const itemValue = basisValue(item)
     const basisQty  = basisDisplayStock(item)        // null = never counted
-    const stockQty  = displayStock(item)             // theoretical — drives the status pill
-    // isOut/isLow keep reading theoretical on purpose: the status pill answers "can we
-    // serve this tonight", which last month's counted quantity cannot.
-    const isOut     = stockQty <= 0
-    const isLow     = !isOut && item.parLevel != null && stockQty < item.parLevel
+    // The status reads theoretical stock on purpose: it answers "do we need to
+    // order this", which last month's counted quantity cannot. Round 3: "Out of
+    // stock" is only what needs ordering — see rowStatus.
+    const status = rowStatus(item)
     return (
       <tr
         key={item.id}
@@ -838,12 +919,7 @@ function InventoryPageInner() {
           </span>
         </td>
         <td className="px-3 py-[13px] hidden sm:table-cell">
-          {isOut
-            ? <span className="font-mono text-[10px] px-[9px] py-[3px] rounded-full bg-red-soft text-red-text font-medium inline-flex items-center gap-[5px] whitespace-nowrap"><span className="w-[5px] h-[5px] rounded-full bg-current opacity-70 inline-block shrink-0" />Out of stock</span>
-            : isLow
-            ? <span className="font-mono text-[10px] px-[9px] py-[3px] rounded-full bg-gold-soft text-gold-2 font-medium inline-flex items-center gap-[5px] whitespace-nowrap"><span className="w-[5px] h-[5px] rounded-full bg-current opacity-70 inline-block shrink-0" />Low stock</span>
-            : <span className="font-mono text-[10px] px-[9px] py-[3px] rounded-full bg-green-soft text-green-text font-medium inline-flex items-center gap-[5px] whitespace-nowrap"><span className="w-[5px] h-[5px] rounded-full bg-current opacity-70 inline-block shrink-0" />In stock</span>
-          }
+          <StatusPill status={status} />
         </td>
         <td className="px-3 py-[13px]" onClick={e => e.stopPropagation()}>
           <div className="flex items-center justify-end gap-2.5">
@@ -881,31 +957,35 @@ function InventoryPageInner() {
   }
 
   const renderMobileRow = (item: InventoryItem) => {
-    const inStock = effStock(item) > 0
+    const status = rowStatus(item)
+    // Only what needs ordering stands out (Round 3) — an item counted at zero on
+    // purpose is not an alarm.
+    const flag = needsOrdering(item)
     return (
       <div
         key={`m-${item.id}`}
         onClick={() => openItem(item)}
         className={`flex items-center gap-3 px-3 py-2.5 border-b border-line cursor-pointer active:bg-bg transition-colors ${
-          !inStock ? 'bg-gold-soft/40' : ''
+          flag ? 'bg-gold-soft/40' : ''
         } ${!item.isActive ? 'opacity-50' : ''}`}
       >
         {/* Category accent stripe — unified gold accent */}
-        <div className={`w-1 h-10 rounded-full shrink-0 ${inStock ? 'bg-line-2' : 'bg-gold'}`} />
+        <div className={`w-1 h-10 rounded-full shrink-0 ${flag ? 'bg-gold' : 'bg-line-2'}`} />
         <div className="flex-1 min-w-0">
-          <div className="text-[14px] font-medium text-ink tracking-[-0.01em] truncate flex items-center gap-1.5">
-            <span className="truncate">{item.itemName}</span>
+          {/* Names wrap — a cut-off name was the phone list's top complaint. */}
+          <div className="text-[14px] font-medium text-ink tracking-[-0.01em] flex items-center gap-1.5 flex-wrap">
+            <span className="break-words min-w-0">{item.itemName}</span>
             {item.isStocked === false && <span className="shrink-0 font-mono text-[9px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-bg-2 text-ink-3 border border-line">Not stocked</span>}
           </div>
           <div className="flex items-center gap-1.5 mt-0.5">
-            <span className={`font-mono text-[10.5px] ${inStock ? 'text-ink-3' : 'text-gold-2 font-semibold'}`}>
+            <span className={`font-mono text-[10.5px] ${flag ? 'text-gold-2 font-semibold' : 'text-ink-3'}`}>
               {(() => {
                 const q = basisDisplayStock(item)
                 // Never-counted rows show a bare em-dash — appending a unit to "—"
                 // reads as a broken value ("— kg"), not "unknown quantity".
                 return q === null ? '—' : <>{q.toFixed(1)} {item.countUnit || item.baseUnit}</>
               })()}
-              {!inStock && ' · OUT'}
+              {MOBILE_STATUS[status]}
             </span>
             {item.supplier && <span className="font-mono text-[10px] text-ink-4">· {item.supplier.name}</span>}
           </div>
@@ -1018,8 +1098,8 @@ function InventoryPageInner() {
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
           <input
             type="search"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
+            value={searchText}
+            onChange={e => setSearchText(e.target.value)}
             placeholder="Search items, suppliers, SKUs…"
             enterKeyHint="search"
             className="w-full h-11 pl-9 pr-3 border border-line rounded-[10px] text-[16px] font-[inherit] bg-paper text-ink focus:outline-none focus:border-ink-3 placeholder:text-ink-3"
@@ -1106,22 +1186,22 @@ function InventoryPageInner() {
         <div className="flex-shrink-0 bg-ink text-paper rounded-[12px] px-3 py-2.5 min-w-[140px]">
           <div className="font-mono text-[9px] uppercase tracking-[0.06em] text-ink-4">Theoretical Value</div>
           <div className="font-mono text-[18px] font-semibold text-paper mt-0.5 tracking-[-0.02em]">
-            {(() => { const [d,c] = formatCurrency(kpis.totalValue).split('.'); return <>{d}<span className="text-gold">.{c ?? '00'}</span></> })()}
+            {!kpis ? <CardSkeleton dark small /> : (() => { const [d,c] = formatCurrency(kpis.totalValue).split('.'); return <>{d}<span className="text-gold">.{c ?? '00'}</span></> })()}
           </div>
         </div>
         <div className="flex-shrink-0 bg-paper border border-line rounded-[12px] px-3 py-2.5 min-w-[100px]">
           <div className="font-mono text-[9px] uppercase tracking-[0.06em] text-ink-3">Counted</div>
           <div className="font-mono text-[18px] font-semibold text-ink mt-0.5 tracking-[-0.02em]">
-            {kpis.counted}<span className="text-[12px] font-normal text-ink-4"> / {kpis.activeCount}</span>
+            {!kpis ? <CardSkeleton small /> : <>{kpis.counted}<span className="text-[12px] font-normal text-ink-4"> / {kpis.activeCount}</span></>}
           </div>
         </div>
         <div className="flex-shrink-0 bg-gold-soft border border-[#fcd34d] rounded-[12px] px-3 py-2.5 min-w-[100px]">
           <div className="font-mono text-[9px] uppercase tracking-[0.06em] text-gold-2">Uncounted</div>
-          <div className="font-mono text-[18px] font-semibold text-gold-2 mt-0.5 tracking-[-0.02em]">{kpis.notCounted}</div>
+          <div className="font-mono text-[18px] font-semibold text-gold-2 mt-0.5 tracking-[-0.02em]">{!kpis ? <CardSkeleton small /> : kpis.notCounted}</div>
         </div>
         <div className="flex-shrink-0 bg-paper border border-line rounded-[12px] px-3 py-2.5 min-w-[80px]">
           <div className="font-mono text-[9px] uppercase tracking-[0.06em] text-ink-3">Active</div>
-          <div className="font-mono text-[18px] font-semibold text-ink mt-0.5 tracking-[-0.02em]">{kpis.activeCount}</div>
+          <div className="font-mono text-[18px] font-semibold text-ink mt-0.5 tracking-[-0.02em]">{!kpis ? <CardSkeleton small /> : kpis.activeCount}</div>
         </div>
       </div>
 
@@ -1167,14 +1247,16 @@ function InventoryPageInner() {
           <div>
             <div className="font-mono text-[10.5px] text-ink-4 tracking-[0.01em]">THEORETICAL STOCK VALUE</div>
             <div className="text-[48px] font-semibold tracking-[-0.045em] leading-none mt-2 whitespace-nowrap">
-              {formatCurrency(kpis.totalValue).split('.')[0]}
-              <sub className="text-[22px] font-medium text-gold tracking-[-0.02em] align-baseline ml-[1px]">
-                .{formatCurrency(kpis.totalValue).split('.')[1] ?? '00'}
-              </sub>
+              {!kpis ? <CardSkeleton dark /> : <>
+                {formatCurrency(kpis.totalValue).split('.')[0]}
+                <sub className="text-[22px] font-medium text-gold tracking-[-0.02em] align-baseline ml-[1px]">
+                  .{formatCurrency(kpis.totalValue).split('.')[1] ?? '00'}
+                </sub>
+              </>}
             </div>
           </div>
           <div className="font-mono text-[11px] text-ink-4 mt-2">
-            {kpis.activeCount} active items
+            {kpis ? `${kpis.activeCount} active items` : 'Loading…'}
           </div>
         </div>
 
@@ -1184,16 +1266,20 @@ function InventoryPageInner() {
           <div>
             <div className="font-mono text-[10.5px] text-ink-3 tracking-[0.01em]">LAST COUNTED VALUE</div>
             <div className="text-[34px] font-semibold tracking-[-0.04em] leading-none mt-2 text-ink whitespace-nowrap">
-              {lastCount ? formatCurrency(lastCount.totalCountedValue).split('.')[0] : '$0'}
-              <sub className="font-mono text-[18px] font-medium text-ink-3 tracking-[-0.02em] align-baseline ml-[1px]">
-                .{lastCount ? (formatCurrency(lastCount.totalCountedValue).split('.')[1] ?? '00') : '00'}
-              </sub>
+              {lastCount === undefined ? <CardSkeleton /> : lastCount?.totalCountedValue == null ? '—' : <>
+                {formatCurrency(lastCount.totalCountedValue).split('.')[0]}
+                <sub className="font-mono text-[18px] font-medium text-ink-3 tracking-[-0.02em] align-baseline ml-[1px]">
+                  .{formatCurrency(lastCount.totalCountedValue).split('.')[1] ?? '00'}
+                </sub>
+              </>}
             </div>
           </div>
           <div className="font-mono text-[11px] text-ink-3 mt-2">
-            {lastCount
+            {lastCount === undefined
+              ? 'Loading…'
+              : lastCount
               ? `${lastCount.label} · ${countDay(lastCount.sessionDate)}${lastCount.counts ? ` · ${lastCount.counts.counted} of ${lastCount.counts.total} items counted` : ''}`
-              : 'No prior count'}
+              : activeRc ? `No count yet in ${activeRc.name}` : 'No prior count'}
           </div>
         </div>
 
@@ -1201,9 +1287,9 @@ function InventoryPageInner() {
         <div className="bg-paper border border-line rounded-xl p-5 flex flex-col justify-between min-h-[128px]">
           <div>
             <div className="font-mono text-[10.5px] text-ink-3 tracking-[0.01em]">COUNTED THIS WEEK</div>
-            <div className="text-[34px] font-semibold tracking-[-0.04em] leading-none mt-2 text-ink-3">{kpis.counted}</div>
+            <div className="text-[34px] font-semibold tracking-[-0.04em] leading-none mt-2 text-ink-3">{!kpis ? <CardSkeleton /> : kpis.counted}</div>
           </div>
-          <div className="font-mono text-[11px] text-ink-3 mt-2">of {kpis.activeCount} active</div>
+          <div className="font-mono text-[11px] text-ink-3 mt-2">{kpis ? `of ${kpis.activeCount} active` : 'Loading…'}</div>
         </div>
 
         {/* Not Yet Counted — alert */}
@@ -1211,7 +1297,7 @@ function InventoryPageInner() {
           <div className="absolute top-[18px] right-[18px] w-[7px] h-[7px] rounded-full bg-gold" />
           <div>
             <div className="font-mono text-[10.5px] text-gold-2 tracking-[0.01em]">NOT YET COUNTED</div>
-            <div className="text-[34px] font-semibold tracking-[-0.04em] leading-none mt-2 text-gold-2">{kpis.notCounted}</div>
+            <div className="text-[34px] font-semibold tracking-[-0.04em] leading-none mt-2 text-gold-2">{!kpis ? <CardSkeleton /> : kpis.notCounted}</div>
           </div>
           <div className="font-mono text-[11px] text-gold-2 font-medium mt-2">Items need counting</div>
         </div>
@@ -1220,7 +1306,7 @@ function InventoryPageInner() {
         <div className="bg-paper border border-line rounded-xl p-5 flex flex-col justify-between min-h-[128px]">
           <div>
             <div className="font-mono text-[10.5px] text-ink-3 tracking-[0.01em]">ACTIVE ITEMS</div>
-            <div className="text-[34px] font-semibold tracking-[-0.04em] leading-none mt-2 text-ink">{kpis.activeCount}</div>
+            <div className="text-[34px] font-semibold tracking-[-0.04em] leading-none mt-2 text-ink">{!kpis ? <CardSkeleton /> : kpis.activeCount}</div>
           </div>
           <div className="font-mono text-[11px] text-ink-3 mt-2">
             Inactive items hidden
@@ -1436,8 +1522,8 @@ function InventoryPageInner() {
         <div className="relative flex-1">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
           <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
+            value={searchText}
+            onChange={e => setSearchText(e.target.value)}
             placeholder="Search items, suppliers, SKUs…"
             className="w-full pl-9 pr-3 py-2 sm:py-[9px] border border-line rounded-[9px] text-[13px] font-[inherit] bg-paper text-ink focus:outline-none placeholder:text-ink-3"
           />
@@ -1689,13 +1775,13 @@ function InventoryPageInner() {
 
       {/* Order List Modal */}
       {showOrderList && (() => {
-        const activeItems = items.filter(i => i.isActive && i.category !== 'PREPD')
-        const orderItems  = activeItems.filter(i =>
-          displayStock(i) <= 0 ||
-          (i.parLevel != null && displayStock(i) < i.parLevel)
-        )
-        const belowPar   = orderItems.filter(i => i.parLevel != null && displayStock(i) > 0 && displayStock(i) < i.parLevel)
-        const outOfStock = orderItems.filter(i => displayStock(i) <= 0)
+        // The whole kitchen, not the searched rows (Round 3) — a search for "goat"
+        // must not hide the zucchini that ran out.
+        const activeItems = (scopeItems ?? items).filter(i => i.isActive && i.category !== 'PREPD')
+        // Only what needs ordering (Round 3): ran out since the count, or at/under par.
+        const orderItems  = activeItems.filter(i => needsOrdering(i))
+        const belowPar   = orderItems.filter(i => rowStatus(i) === 'low')
+        const outOfStock = orderItems.filter(i => rowStatus(i) === 'out')
 
         const suggestedQty = (item: InventoryItem): string => {
           if (item.reorderQty != null) return String(item.reorderQty)
@@ -1784,7 +1870,7 @@ function InventoryPageInner() {
                       <div className="text-xs font-semibold text-ink-3 uppercase tracking-wide mb-2">{supplierName}</div>
                       <div className="space-y-1">
                         {grp.map(item => {
-                          const isOut = displayStock(item) <= 0
+                          const isOut = rowStatus(item) === 'out'
                           return (
                             <div key={item.id} className="flex items-center gap-2 bg-bg rounded-lg px-3 py-2">
                               <div className="flex-1 min-w-0">
@@ -1861,7 +1947,19 @@ function InventoryPageInner() {
         </div>
       )}
 
-      {!loaded ? <ListSkeleton rows={10} label="Loading inventory…" /> : (<>
+      {!loaded ? <ListSkeleton rows={10} label="Loading inventory…" /> : loadError ? (
+        <div role="alert" className="bg-paper border border-line rounded-[12px] py-12 px-4 text-center">
+          <div className="text-[14px] font-medium text-red-text">Couldn&apos;t load the inventory list.</div>
+          <div className="text-[12.5px] text-ink-3 mt-1">Check the connection, then try again.</div>
+          <button
+            type="button"
+            onClick={() => { setLoaded(false); fetchItems() }}
+            className="mt-4 px-4 py-2 bg-ink text-paper text-[13px] font-medium rounded-[8px]"
+          >
+            Try again
+          </button>
+        </div>
+      ) : (<>
       {/* Mobile list */}
       {isDesktop !== true && (
       <div className="block sm:hidden bg-paper rounded-[12px] border border-line overflow-hidden">
@@ -1869,7 +1967,7 @@ function InventoryPageInner() {
           budgetGroups(categoryGroups, collapsedCats, rowBudget).map(({ cat, rows, shown }) => {
             const catValue = rows.reduce((s, i) => s + basisValue(i), 0)
             const collapsed = collapsedCats.has(cat)
-            const belowPar = rows.filter(r => r.parLevel != null && displayStock(r) < (r.parLevel ?? 0)).length
+            const belowPar = rows.filter(r => needsOrdering(r)).length
             return (
               <React.Fragment key={`mg-${cat}`}>
                 <div
@@ -1882,7 +1980,7 @@ function InventoryPageInner() {
                     {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                     <span className="w-[7px] h-[7px] rounded-full shrink-0" style={{ background: categoryDot(cat) }} />
                     <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.06em]">{cat}</span>
-                    <span className="font-mono text-[10.5px] text-gold-2/80">· {rows.length} items{belowPar > 0 ? ` · ${belowPar} below par` : ''}</span>
+                    <span className="font-mono text-[10.5px] text-gold-2/80">· {rows.length} items{belowPar > 0 ? ` · ${belowPar} to order` : ''}</span>
                   </div>
                   <span className="font-mono text-[12px] font-semibold">{formatCurrency(catValue)}</span>
                 </div>

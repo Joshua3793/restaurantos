@@ -156,7 +156,7 @@ export function CostChrome({ onSpine = true, desktopOnly = false }: { onSpine?: 
       <div className="hidden md:block shrink-0 [&>div>button]:text-ink-4 [&>div>button]:p-1.5 [&>div>button:hover]:text-white [&>div>button:hover]:bg-white/10">
         <AlertsBell dropdownAlign="right" />
       </div>
-      {showKpis && <SpineAuditDrawer open={auditOpen} onClose={() => setAuditOpen(false)} />}
+      {showKpis && <SpineAuditDrawer open={auditOpen} rcId={activeRcId ?? null} onClose={() => setAuditOpen(false)} />}
     </div>
   )
 }

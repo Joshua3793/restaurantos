@@ -6,6 +6,7 @@ import { theoreticalCostForLineItems } from '@/lib/theoretical-cost'
 import { PRICING_SELECT } from '@/lib/item-model'
 import { lastCost, withLastCost } from '@/lib/cost-basis'
 import { PRIMARY_SUPPLIER_INCLUDE, withSupplier } from '@/lib/item-supplier'
+import { onHandMap, onHandQty } from '@/lib/stock-value'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { dedupeSalesEntries } from '@/lib/sales-dedup'
 
@@ -167,7 +168,13 @@ export async function GET(req: NextRequest) {
         )
       )
 
-  // Inventory value: stockOnHand (baseUnit) × pricePerBaseUnit
+  // Which items belong to this scope is decided above; HOW MUCH is on hand is the
+  // same number the inventory list and the top strip show (src/lib/stock-value.ts,
+  // Round 3 — one stock value). Out-of-stock and top-by-value below read it too.
+  const stockMap = await onHandMap(rcId || null, locRcIds)
+  for (const item of inventory) item.stockOnHand = onHandQty(stockMap, item)
+
+  // Inventory value: on hand (base unit) × unit cost
   const totalInventoryValue = inventory.reduce((sum, item) =>
     sum + item.stockOnHand * lastCost(item), 0)
 

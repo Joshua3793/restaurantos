@@ -6,6 +6,7 @@ import { PRICING_SELECT, asChainItem } from '@/lib/item-model'
 import { alertBuyingPrice } from '@/lib/price-alert-display'
 import { lastCost } from '@/lib/cost-basis'
 import { PRIMARY_SUPPLIER_INCLUDE, withSupplier } from '@/lib/item-supplier'
+import { onHandMap, onHandQty } from '@/lib/stock-value'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { fetchRecipeWithCost, dishServingCost } from '@/lib/recipeCosts'
 import { dedupeSalesEntries } from '@/lib/sales-dedup'
@@ -217,7 +218,7 @@ async function getSales(ctx: Ctx) {
 
 // ── Inventory ─────────────────────────────────────────────────────────────────
 async function getInventory(ctx: Ctx) {
-  const { win, rcId, isDefault, countRc, locRcIds, locOwnsDefault } = ctx
+  const { win, rcId, countRc, locRcIds } = ctx
   const [priceAlertRows, itemRows, countSessions] = await Promise.all([
     // Price changes are GLOBAL — PriceAlert has no RC column (a price change is
     // item-level, not revenue-center-specific). Windowed by the selected range.
@@ -249,22 +250,11 @@ async function getInventory(ctx: Ctx) {
   const priceAlerts = priceAlertRows.map(a => ({ ...a, inventoryItem: withSupplier(a.inventoryItem) }))
   const items = itemRows.map(withSupplier)
 
-  // RC-aware current stock (point-in-time): default RC = stockOnHand; non-default =
-  // its allocation; All = stockOnHand + every allocation. Mirrors the inventory page.
-  const effStock = (i: typeof items[number]) => {
-    // B5: Location lens sums only the location's child-RC stock — its own
-    // allocations, plus the pooled stockOnHand iff the location owns the default RC.
-    if (locRcIds) {
-      const allocSum = i.stockAllocations
-        .filter(a => locRcIds.includes(a.revenueCenterId))
-        .reduce((s, a) => s + Number(a.quantity), 0)
-      return (locOwnsDefault ? Number(i.stockOnHand) : 0) + allocSum
-    }
-    if (!rcId) return Number(i.stockOnHand) + i.stockAllocations.reduce((a, r) => a + Number(r.quantity), 0)
-    if (isDefault) return Number(i.stockOnHand)
-    const a = i.stockAllocations.find(x => x.revenueCenterId === rcId)
-    return a ? Number(a.quantity) : 0
-  }
+  // Current stock per item: the same on-hand as the inventory list and the top
+  // strip (src/lib/stock-value.ts — Round 3, one stock value), scoped to the
+  // kitchen, the location's kitchens, or all.
+  const stockMap = await onHandMap(rcId, locRcIds)
+  const effStock = (i: typeof items[number]) => onHandQty(stockMap, i)
 
   const now = new Date()
 

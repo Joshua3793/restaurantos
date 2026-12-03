@@ -4,6 +4,7 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { PRICING_SELECT } from '@/lib/item-model'
 import { lastCost } from '@/lib/cost-basis'
 import { PRIMARY_SUPPLIER_INCLUDE, withSupplier } from '@/lib/item-supplier'
+import { onHandMap, onHandQty } from '@/lib/stock-value'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,7 +20,7 @@ export const dynamic = 'force-dynamic'
  * - Latest PREP sync activity (recipe-derived writer)
  * - Items with stale or missing prices (data-quality nudges)
  */
-export async function GET(_req: NextRequest) {
+export async function GET(req: NextRequest) {
   // MANAGER+ only — mirrors /api/insights/cost-chrome, whose strip is the only
   // entry point to this drawer. Leaks more than the strip does: item-level
   // inventory values, supplier names and invoice totals.
@@ -29,7 +30,10 @@ export async function GET(_req: NextRequest) {
     throw e
   }
 
-  const [itemRows, recentInvoices, stalePrepd] = await Promise.all([
+  // Same scope and same on-hand as the strip that opens this drawer (Round 3:
+  // one stock value) — it used to read the pooled column for every kitchen.
+  const rcId = new URL(req.url).searchParams.get('rcId') || null
+  const [itemRows, recentInvoices, stalePrepd, stockMap] = await Promise.all([
     prisma.inventoryItem.findMany({
       where: { isActive: true, isStocked: true },
       select: {
@@ -68,6 +72,7 @@ export async function GET(_req: NextRequest) {
         },
       },
     }),
+    onHandMap(rcId),
   ])
 
   // Top by inventory value
@@ -80,8 +85,8 @@ export async function GET(_req: NextRequest) {
       category: it.category,
       baseUnit: it.baseUnit,
       pricePerBaseUnit: ppb,
-      stockOnHand: Number(it.stockOnHand),
-      inventoryValue: Number(it.stockOnHand) * ppb,
+      stockOnHand: onHandQty(stockMap, it),
+      inventoryValue: onHandQty(stockMap, it) * ppb,
       supplier: it.supplier?.name ?? null,
       lastUpdated: it.lastUpdated,
     }

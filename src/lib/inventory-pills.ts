@@ -6,6 +6,9 @@
  * same pill, so a filtered export cannot disagree with the screen that produced
  * it. `now` is injectable so the 7-day window is testable.
  *
+ * Round 3 (2026-12-03): Out of stock = only what needs ordering (ran out since
+ * the count, or at zero with a par); High value = $100+ on hand. See rowStatus.
+ *
  * These predicates read THEORETICAL stock on purpose, even in the Stock in Hand
  * view. "Out of stock" and "Low stock" drive reordering, and reordering must be
  * based on what is actually left, not on what was last counted.
@@ -36,6 +39,8 @@ export interface PillItem {
   rcStock?: number | string | null
   stockOnHand?: number | string | null
   parLevel?: number | string | null
+  /** Last physically counted quantity (base units) in this scope; null = never counted here. */
+  countedQtyScoped?: number | string | null
   baseUnit: string
   countUnit?: string | null
   dimension: string
@@ -78,6 +83,41 @@ export function isCountedThisWeek(item: PillItem, now: Date = new Date()): boole
   return new Date(item.lastCountDate) >= weekAgo
 }
 
+/** On-hand value worth calling "high value" (Round 3: was any item over 1¢/g). */
+export const HIGH_VALUE_DOLLARS = 100
+
+/** Counted above zero at its last count here, and now at or below zero. */
+export function ranOut(item: PillItem): boolean {
+  return num(item.countedQtyScoped) > 0 && effStock(item) <= 0
+}
+
+/** A par of 0 (or blank) asks for nothing — treated as no par. */
+function hasPar(item: PillItem): boolean {
+  return num(item.parLevel) > 0
+}
+
+/**
+ * One status per row (Round 3, Joshua's pick: "out of stock" = only what needs
+ * ordering). 'out' ran out since the count, or has a par and nothing left;
+ * 'low' has a par and is under it; 'none' is empty but was counted at zero
+ * (and has no par) — many items simply aren't kept; 'notCounted' is empty and
+ * never counted here; else 'ok'.
+ */
+export type RowStatus = 'out' | 'low' | 'none' | 'notCounted' | 'ok'
+export function rowStatus(item: PillItem): RowStatus {
+  const stock = effStock(item)
+  if (ranOut(item) || (hasPar(item) && stock <= 0)) return 'out'
+  if (hasPar(item) && displayStock(item) < num(item.parLevel)) return 'low'
+  if (stock <= 0) return item.countedQtyScoped == null ? 'notCounted' : 'none'
+  return 'ok'
+}
+
+/** On the order list: out of stock or under par. */
+export function needsOrdering(item: PillItem): boolean {
+  const s = rowStatus(item)
+  return s === 'out' || s === 'low'
+}
+
 export function matchesPill(
   pill: InventoryPill,
   item: PillItem,
@@ -86,12 +126,9 @@ export function matchesPill(
   switch (pill) {
     case 'counted':    return isCountedThisWeek(item, now)
     case 'notCounted': return !isCountedThisWeek(item, now)
-    case 'highValue':  return num(item.pricePerBaseUnit) > 0.01
-    case 'outOfStock': return effStock(item) <= 0
-    case 'lowStock':
-      return item.parLevel != null
-        && displayStock(item) > 0
-        && displayStock(item) < num(item.parLevel)
+    case 'highValue':  return effStock(item) * num(item.pricePerBaseUnit) >= HIGH_VALUE_DOLLARS - 1e-9
+    case 'outOfStock': return rowStatus(item) === 'out'
+    case 'lowStock':   return rowStatus(item) === 'low'
     default: return true
   }
 }
