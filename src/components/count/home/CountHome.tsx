@@ -81,6 +81,7 @@ function DoNextAction({ row, home, busy, readOnly, onStart, onOpenSession }: {
 }) {
   const btn = 'font-mono text-[11px] font-medium px-3 py-1.5 rounded-full border border-line-2 bg-paper text-ink-2 hover:bg-bg-2 disabled:opacity-50 whitespace-nowrap'
   if (row.kind === 'NO_AREA') return <a href="/inventory" className={btn}>Sort them</a>
+  if (row.kind === 'SIGNOFF' && row.sessionId) return <button className={btn} onClick={() => onOpenSession(row.sessionId!)}>Review</button>
   if (row.slot) {
     const s = row.slot
     if (s.state === 'IN_PROGRESS' && s.sessionId) return <button className={btn} onClick={() => onOpenSession(s.sessionId!)}>Continue</button>
@@ -93,7 +94,7 @@ function DoNextAction({ row, home, busy, readOnly, onStart, onOpenSession }: {
   return null
 }
 
-const KIND_TAG: Record<DoNextRow['kind'], string> = { SLOT: 'Today', MISSED: 'Missed', STALE: 'Overdue', NO_AREA: 'Set up', NEVER: 'Decide' }
+const KIND_TAG: Record<DoNextRow['kind'], string> = { SIGNOFF: 'Sign off', SLOT: 'Today', MISSED: 'Missed', STALE: 'Overdue', NO_AREA: 'Set up', NEVER: 'Decide' }
 
 function DoNext({ home, busy, readOnly, onStart, onOpenSession }: {
   home: CountHomeDto; busy: boolean; readOnly: boolean; onStart: Props['onStart']; onOpenSession: Props['onOpenSession']
@@ -111,7 +112,7 @@ function DoNext({ home, busy, readOnly, onStart, onOpenSession }: {
         <div key={i} className="border-t border-line px-4 py-3 flex items-center gap-3">
           <span className="font-mono text-[11px] text-ink-4 w-5 shrink-0">{String(i + 1).padStart(2, '0')}</span>
           <span className="hidden sm:block w-[72px] shrink-0">
-            <Pill text={KIND_TAG[row.kind]} cls={row.kind === 'MISSED' ? 'bg-red-soft text-red-text' : row.kind === 'SLOT' ? 'bg-gold-soft text-gold-2' : 'bg-bg-2 text-ink-3'} />
+            <Pill text={KIND_TAG[row.kind]} cls={row.kind === 'MISSED' ? 'bg-red-soft text-red-text' : row.kind === 'SLOT' || row.kind === 'SIGNOFF' ? 'bg-gold-soft text-gold-2' : 'bg-bg-2 text-ink-3'} />
           </span>
           <div className="min-w-0 flex-1">
             <div className="text-[14px] font-medium text-ink">{row.title}</div>
