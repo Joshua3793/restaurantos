@@ -247,7 +247,8 @@ export default function WastagePage() {
   useEffect(() => { fetchLogs() }, [fetchLogs])
   useAppRefresh(() => { void fetchLogs() })
   useEffect(() => {
-    fetch('/api/inventory').then(r => (r.ok ? r.json() : [])).then(rows => setInventoryItems(Array.isArray(rows) ? rows : []))
+    // The light picker list — the full inventory read works out stock for every item.
+    fetch('/api/inventory?view=picker').then(r => (r.ok ? r.json() : [])).then(rows => setInventoryItems(Array.isArray(rows) ? rows : []))
   }, [])
 
   const closeAdd = useCallback(() => setShowAdd(false), [])

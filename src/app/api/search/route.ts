@@ -5,6 +5,7 @@ import { PRICING_SELECT } from '@/lib/item-model'
 import { withLastCost } from '@/lib/cost-basis'
 import { requireSession, AuthError } from '@/lib/auth'
 import { seesItemMoney } from '@/lib/inventory-redact'
+import { nameMatchOr, rankByName } from '@/lib/item-search'
 
 // The header search box — every signed-in user has it. STAFF never sees money
 // (ROLE_DESCRIPTIONS), so below LEAD prices and recipe costs are nulled and
@@ -28,10 +29,12 @@ export async function GET(req: NextRequest) {
   const [inventoryRaw, rawRecipes, invoices, suppliers] = await Promise.all([
     prisma.inventoryItem.findMany({
       // non-stocked items are valid recipe ingredients — do NOT filter isStocked
-      where: { isActive: true, itemName: contains },
+      // Same matcher and ranking as every other item search (src/lib/item-search.ts):
+      // a broad first pass here, best 6 picked below — not the first 6 A→Z.
+      where: { isActive: true, OR: nameMatchOr('itemName', q) },
       select: { id: true, itemName: true, category: true, stockOnHand: true, ...PRICING_SELECT },
       orderBy: { itemName: 'asc' },
-      take: 6,
+      take: 60,
     }),
     prisma.recipe.findMany({
       where: { isActive: true, name: contains },
@@ -80,7 +83,7 @@ export async function GET(req: NextRequest) {
 
   // Keep the response's inventory[].pricePerBaseUnit field populated by
   // computing it from the chain (survives the legacy column drop).
-  const inventory = inventoryRaw.map(i => withLastCost(i))
+  const inventory = rankByName(inventoryRaw, q, i => i.itemName, 6).map(i => withLastCost(i))
 
   // Compute totalCost for each recipe the same way the recipes API does
   const recipes = rawRecipes.map(recipe => {

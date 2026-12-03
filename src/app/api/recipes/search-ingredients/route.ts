@@ -5,41 +5,8 @@ import { lastCost, windowedAvgCost } from '@/lib/cost-basis'
 import { requireSession, AuthError } from '@/lib/auth'
 import { seesItemMoney } from '@/lib/inventory-redact'
 import { nullKeys } from '@/lib/count-redact'
+import { fuzzyScore, nameMatchOr } from '@/lib/item-search'
 
-// Fuzzy score: how well does `query` match `target`?
-// Returns 0–100. Handles case, partial words, abbreviations.
-function fuzzyScore(query: string, target: string): number {
-  const q = query.toLowerCase().trim()
-  const t = target.toLowerCase().trim()
-
-  if (!q) return 100
-  if (t === q) return 100
-
-  // Exact substring match
-  if (t.includes(q)) return 90
-
-  // All query words appear somewhere in target
-  const qWords = q.split(/\s+/).filter(Boolean)
-  const tWords = t.split(/[\s\-/]+/).filter(Boolean)
-
-  const allQWordsInTarget = qWords.every(qw =>
-    tWords.some(tw => tw.startsWith(qw) || tw.includes(qw))
-  )
-  if (allQWordsInTarget) return 80
-
-  // Most query words match (handles typos / partial input)
-  const matchedWords = qWords.filter(qw =>
-    tWords.some(tw => tw.startsWith(qw) || tw.includes(qw))
-  )
-  const ratio = matchedWords.length / qWords.length
-  if (ratio >= 0.5) return Math.round(40 + ratio * 40)
-
-  // First-letter abbreviation match (e.g. "bf" → "beef")
-  const initials = tWords.map(w => w[0]).join('')
-  if (initials.includes(q)) return 50
-
-  return 0
-}
 
 export async function GET(req: NextRequest) {
   let user
@@ -63,13 +30,7 @@ export async function GET(req: NextRequest) {
         recipe: null,
         NOT: { category: { equals: 'PREPD', mode: 'insensitive' } },
         ...(q ? {
-          OR: [
-            { itemName: { contains: q, mode: 'insensitive' } },
-            // Also catch any word in the name matching any word in the query
-            ...q.split(/\s+/).filter(w => w.length > 1).map(word => ({
-              itemName: { contains: word, mode: 'insensitive' as const },
-            })),
-          ],
+          OR: nameMatchOr('itemName', q),
         } : {}),
       },
       select: { id: true, itemName: true, ...PRICING_SELECT, category: true },
@@ -81,12 +42,7 @@ export async function GET(req: NextRequest) {
         type: 'PREP',
         isActive: true,
         ...(q ? {
-          OR: [
-            { name: { contains: q, mode: 'insensitive' } },
-            ...q.split(/\s+/).filter(w => w.length > 1).map(word => ({
-              name: { contains: word, mode: 'insensitive' as const },
-            })),
-          ],
+          OR: nameMatchOr('name', q),
         } : {}),
       },
       select: {

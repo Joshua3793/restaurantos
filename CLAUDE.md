@@ -100,10 +100,13 @@ Stack: Next.js 14 App Router · TypeScript · Prisma + PostgreSQL (Supabase) · 
 
 **Mutators** (the only places that write `InventoryItem.packChain`/`pricing`):
 - [src/app/api/invoices/sessions/[id]/approve/route.ts](src/app/api/invoices/sessions/[id]/approve/route.ts) — **canonical writer**; the only spine-write that fires recipe re-cost / alerts. Also creates new items with a fresh chain.
-- [src/app/api/invoices/sessions/route.ts](src/app/api/invoices/sessions/route.ts) — session DELETE rolls `pricing` back to each line's `previousPrice` (format untouched).
+- [src/lib/invoice/rollback.ts](src/lib/invoice/rollback.ts) — invoice session DELETE restores each item's recorded pre-approve chain/pricing (`InvoiceApproveUndo`; see the invoice flow above).
 - [src/app/api/inventory/route.ts](src/app/api/inventory/route.ts) (create) and [src/app/api/inventory/[id]/pricing/route.ts](src/app/api/inventory/[id]/pricing/route.ts) (own price of a box-less item; PUT no longer writes the chain).
 - [src/lib/inventory-import.ts](src/lib/inventory-import.ts) + [src/app/api/inventory/import/route.ts](src/app/api/inventory/import/route.ts) — CSV import / migration.
 - [src/app/api/recipes/route.ts](src/app/api/recipes/route.ts) + [src/app/api/inventory/sync-prepd/route.ts](src/app/api/inventory/sync-prepd/route.ts) — create/backfill the linked `InventoryItem` for PREP recipes.
+- [src/lib/prep-recipe-item.ts](src/lib/prep-recipe-item.ts) `linkPrepInventoryItem` — the PREP item's placeholder chain on recipe create / Recipe Scan save; [src/app/api/recipes/[id]/save-scale/route.ts](src/app/api/recipes/[id]/save-scale/route.ts) — same for a scaled copy.
+- [src/app/api/recipes/[id]/byproducts/route.ts](src/app/api/recipes/[id]/byproducts/route.ts) — creates a by-product's item (fat, trim) with its chain.
+- [src/lib/remeasure-exec.ts](src/lib/remeasure-exec.ts) — a measure change (and its undo) re-expresses the item's chain/pricing with every box and frozen record.
 - [src/lib/recipeCosts.ts](src/lib/recipeCosts.ts) `syncPrepToInventory` — writes a PREP recipe's computed cost + yield chain back to its linked item.
 - [src/lib/primary-offer.ts](src/lib/primary-offer.ts) `syncPrimaryOfferToItem` / `setPrimaryOffer` — for items WITH supplier offers, the item's chain/pricing is the **primary offer's** value (sticky, manually chosen; invoice approve only re-prices when the line's supplier is primary). Stage 2a (2026-10-03): manual edits never flow item→box (`mirrorItemToPrimaryOffer` removed); an item's own price is editable via `PATCH /api/inventory/[id]/pricing` only while it has no box; `PUT /api/inventory/[id]` is an allow-list with `expectedLastUpdated`. Items with no offers author their own pricing (these helpers no-op). Invariant enforced by a partial unique index `(inventoryItemId) WHERE isPrimary`.
 

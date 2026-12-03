@@ -8,7 +8,7 @@ import { CollapsibleSection } from './CollapsibleSection'
 import type { InventoryItem, PriceHistoryRow } from './types'
 
 /** How many "Price paid" rows show before "Show more". */
-const PRICE_ROWS = 12
+const PRICE_ROWS = 6
 
 const dayOf = (h: PriceHistoryRow) => {
   const d = h.dayKey ?? h.invoiceDate

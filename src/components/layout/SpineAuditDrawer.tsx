@@ -199,7 +199,7 @@ export function SpineAuditDrawer({ open, rcId = null, onClose }: SpineAuditDrawe
             <p className="font-mono text-[10.5px] text-ink-3 pt-2 border-t border-line">
               The spine is a single Decimal column on InventoryItem.
               Read by recipes, menu, prep, count, sales, variance, cost-chrome.
-              Written only by: invoice approve, syncPrepToInventory, manual override, inventory-import, repair-prices.
+              Written only by: invoice approve, syncPrepToInventory, manual override, inventory-import.
             </p>
           </div>
         )}

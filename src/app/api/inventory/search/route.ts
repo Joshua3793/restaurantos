@@ -4,24 +4,10 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { PRICING_SELECT } from '@/lib/item-model'
 import { lastCost, listedPrice, withLastCost } from '@/lib/cost-basis'
 import { seesItemMoney, redactInventoryItem } from '@/lib/inventory-redact'
+import { fuzzyScore, nameMatchOr } from '@/lib/item-search'
 
 export const dynamic = 'force-dynamic'
 
-function fuzzyScore(query: string, target: string): number {
-  const q = query.toLowerCase().trim()
-  const t = target.toLowerCase().trim()
-  if (!q) return 100
-  if (t === q) return 100
-  if (t.includes(q)) return 90
-  const qWords = q.split(/\s+/).filter(Boolean)
-  const tWords = t.split(/[\s\-/]+/).filter(Boolean)
-  const allMatch = qWords.every(qw => tWords.some(tw => tw.startsWith(qw) || tw.includes(qw)))
-  if (allMatch) return 80
-  const matched = qWords.filter(qw => tWords.some(tw => tw.startsWith(qw) || tw.includes(qw)))
-  const ratio = matched.length / qWords.length
-  if (ratio >= 0.5) return Math.round(40 + ratio * 40)
-  return 0
-}
 
 // GET /api/inventory/search?q=flour&limit=10
 // GET /api/inventory/search?barcode=123456&limit=10
@@ -60,7 +46,6 @@ export async function GET(req: NextRequest) {
     return out([{ ...withLastCost(item), purchasePrice: listedPrice(item) }])
   }
 
-  const words = q.split(/\s+/).filter(w => w.length > 1)
 
   const itemsRaw = await prisma.inventoryItem.findMany({
     where: {
@@ -69,12 +54,7 @@ export async function GET(req: NextRequest) {
       // PREP recipe outputs are made in-house, not purchasable — never link an
       // invoice line to one.
       NOT: { recipe: { type: 'PREP' } },
-      OR: q
-        ? [
-            { itemName: { contains: q, mode: 'insensitive' as const } },
-            ...words.map(word => ({ itemName: { contains: word, mode: 'insensitive' as const } })),
-          ]
-        : undefined,
+      OR: q ? nameMatchOr('itemName', q) : undefined,
     },
     select: {
       id: true,
