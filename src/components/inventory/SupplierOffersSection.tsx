@@ -15,7 +15,7 @@ import type { SupplierOfferStats } from '@/lib/supplier-offers'
 import { offerPriceLabel, offerDerivation } from '@/lib/invoice/offer-copy'
 import { removeBoxMessage } from '@/lib/box-copy'
 import { formatPurchaseDisplay } from '@/lib/count-uom'
-import { boxPriceText, packPriceLine, shortDay, sortBoxes } from '@/lib/drawer-copy'
+import { boxPriceText, makeMainQuestion, packPriceLine, shortDay, sortBoxes } from '@/lib/drawer-copy'
 import { PackChainEditor, PricingEditor } from './ItemChainEditor'
 import { Combobox } from './Combobox'
 
@@ -324,7 +324,12 @@ export function SupplierOffersSection({
   useEffect(() => { load() }, [load])
 
   const setPrimary = async (offerId: string) => {
+    const target = offers?.find(o => o.id === offerId)
+    if (!target || target.isPrimary) return
+    // It re-prices the item and every recipe that uses it — ask first (Round 2).
+    if (!confirm(makeMainQuestion(target.supplierName, fmtPpb(target.pricePerBaseUnit, baseUnit)))) return
     setSaving(true)
+    setListError(null)
     setOffers(prev => prev ? prev.map(o => ({ ...o, isPrimary: o.id === offerId })) : prev)
     const res = await fetch(`/api/inventory/${itemId}/suppliers`, {
       method: 'PATCH',
@@ -332,6 +337,7 @@ export function SupplierOffersSection({
       body: JSON.stringify({ offerId }),
     }).then(r => (r.ok ? r.json() : null)).catch(() => null)
     setSaving(false)
+    if (!res) setListError(`Could not make ${target.supplierName} the main supplier. Try again.`)
     load()
     // One item refresh: `onChanged` already re-fetches after any box write, so
     // `onRepriced` is only the fallback for a caller that passes nothing else.
@@ -494,7 +500,7 @@ export function SupplierOffersSection({
         {listError && <p className="text-xs text-red-text">{listError}</p>}
         {cheaperThanPrimary && (
           <div className="text-[11.5px] text-gold-2">
-            A cheaper supplier is available — {fmtPpb(cheapest, baseUnit)} against the main box&rsquo;s {fmtPpb(primaryOffer!.pricePerBaseUnit, baseUnit)}.
+            A cheaper supplier is available — {fmtPpb(cheapest, baseUnit)} against the main supplier&rsquo;s {fmtPpb(primaryOffer!.pricePerBaseUnit, baseUnit)}.
           </div>
         )}
         {canEdit && (open === 'add' ? (
@@ -594,7 +600,7 @@ export function SupplierOffersSection({
       {listError && <p className="text-xs text-red-text">{listError}</p>}
       {cheaperThanPrimary && (
         <div className="font-mono text-[10.5px] text-gold-2">
-          Cheaper supplier available — {fmtPpb(cheapest, baseUnit)} vs main box {fmtPpb(primaryOffer!.pricePerBaseUnit, baseUnit)}.
+          Cheaper supplier available — {fmtPpb(cheapest, baseUnit)} vs main supplier {fmtPpb(primaryOffer!.pricePerBaseUnit, baseUnit)}.
         </div>
       )}
       {canEdit && (open === 'add' ? (
