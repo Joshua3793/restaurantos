@@ -15,7 +15,7 @@ import { asChainItem, eachMeasureOf, PRICING_SELECT, type PackLink } from '@/lib
 import { lineReceivedCountQty, lineReceivedBaseUnits, type LineQtyInput } from '@/lib/invoice/line-qty'
 import { shouldRepriceItem, primaryBoxWrite } from '@/lib/invoice/reprice'
 import { pickOffer, supplierOffers, type OfferFormat } from '@/lib/invoice/line-format'
-import { packIsTheQuantity, nonEmptyOfferChain } from '@/lib/invoice/approve-format'
+import { packIsTheQuantity, nonEmptyOfferChain, offerPackSize } from '@/lib/invoice/approve-format'
 import { canonicalUom } from '@/lib/uom'
 import { createNewName } from '@/lib/invoice/create-new-seed'
 import { decideLinePrice, approveBlocks, createNewRefusal, createNewChain, implausibleMessage, type ApproveLineInput, type ApproveItemInput, type BlockedLine } from '@/lib/invoice/approve-outcome'
@@ -459,7 +459,7 @@ async function doApprove(
                 pricing: { mode: 'PACK' as const, purchasePrice: offerLastPrice },
               }
             : (hasLinePack && !lineQtyIsNotAPack)
-            ? formToChain({
+            ? ((size) => formToChain({
                 purchaseUnit:       itemTopUnit ?? scanItem.rawUnit ?? 'case',
                 purchasePrice:      offerLastPrice,
                 qtyPerPurchaseUnit: Number(scanItem.invoicePackQty),
@@ -472,16 +472,24 @@ async function doApprove(
                 // offer ppb equal the item spine ($/each). Without this, the leaf
                 // would be 1100 g → basePerPurchase 8800 → offer ppb ~1100× too low,
                 // which would corrupt the item spine if this offer becomes primary.
-                packSize:           (itemBridge && !isUomMode) ? 1 : Number(scanItem.invoicePackSize),
-                // UOM mode: pass the RESOLVED rate unit as packUOM so formToChain's
+                // Only a weight/volume size on a count item is that per-each
+                // measure — "1 × 8 each" (Sysco brioche) and a MASS item's
+                // "1 × 10 lb" keep their printed size (offerPackSize).
+                // UOM mode: the RESOLVED rate unit is packUOM so formToChain's
                 // RATE branch denominates by it (matches newPricePerBase exactly).
-                packUOM:            isUomMode
-                  ? resolvedRateUnit
-                  : (itemBridge ? 'each' : (scanItem.invoicePackUOM ?? 'each')),
+                packSize:           size.packSize,
+                packUOM:            size.packUOM,
                 priceType:          isUomMode ? 'UOM' : 'CASE',
                 countUOM:           item.countUnit ?? 'each',
                 baseUnit:           item.baseUnit ?? undefined,
-              })
+              }))(offerPackSize({
+                itemDimension:    item.dimension,
+                hasBridge:        !!itemBridge,
+                isUomMode,
+                packSize:         Number(scanItem.invoicePackSize),
+                packUOM:          scanItem.invoicePackUOM,
+                resolvedRateUnit,
+              }))
             : {
                 // No printed pack (or a printed "pack" that is really the quantity
                 // sold): keep what we already know about THIS supplier's pack.
