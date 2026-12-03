@@ -5,7 +5,7 @@ import { convertCountQtyToBase, countEntriesToBase, countDimsOf, assertCountable
 import { withLastCost } from '@/lib/cost-basis'
 import { requireSession, AuthError } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
-import { seesCountMoney, redactLineMoney } from '@/lib/count-redact'
+import { seesCountMoney, redactLineMoney, seesPreviousCount, redactBlindLine } from '@/lib/count-redact'
 
 // Mutating handlers must never be statically prerendered — a prerendered
 // route serves GET only and returns 405 for everything else.
@@ -24,10 +24,15 @@ export async function PATCH(
     throw e
   }
   const money = seesCountMoney(user.role)
+  const previous = seesPreviousCount(user.role)
+  const shape = <T extends object>(l: T) => {
+    const priced = money ? l : redactLineMoney(l)
+    return previous ? priced : redactBlindLine(priced)
+  }
 
   const line = await prisma.countLine.findUnique({
     where: { id: params.lineId },
-    include: { inventoryItem: true, session: { select: { revenueCenterId: true } } },
+    include: { inventoryItem: true, session: { select: { revenueCenterId: true, status: true } } },
   })
   // The line must belong to the session in the URL — otherwise the scope check
   // below would be run against one session while writing a line of another.
@@ -44,7 +49,13 @@ export async function PATCH(
   }
 
   const body = await req.json()
-  const { countedQty, selectedUom, skipped, notes, expectedUpdatedAt, entries, carriedForward } = body
+  const { countedQty, selectedUom, skipped, notes, expectedUpdatedAt, entries, carriedForward, recount } = body
+
+  // "Same as last" copies the expected number without counting — leads and up only
+  // (Joshua, 2026-12-02). Cooks count every line.
+  if (carriedForward === true && !previous) {
+    return NextResponse.json({ error: 'Only a lead or manager can use Same as last.' }, { status: 403 })
+  }
 
   // Optimistic concurrency check: client sends the line's updatedAt it last saw.
   // If the stored updatedAt differs, another device has edited this line.
@@ -54,7 +65,7 @@ export async function PATCH(
       {
         error: 'Conflict',
         message: 'This line was edited on another device. Refresh to see the latest count.',
-        currentLine: money ? currentLine : redactLineMoney(currentLine),
+        currentLine: shape(currentLine),
       },
       { status: 409 },
     )
@@ -173,6 +184,17 @@ export async function PATCH(
     if (notes !== undefined) data.notes = notes
   }
 
+  // A recount keeps the first number once, then saves the new one as the count.
+  const isRecount = recount === true && line.recount === 'ASKED' && (data.countedQty !== undefined || data.entries !== undefined)
+  if (isRecount) {
+    data = {
+      ...data,
+      recount: 'DONE',
+      firstCountedQtyBase: line.countedQtyBase ?? null,
+      firstCountedUom: line.selectedUom,
+    }
+  }
+
   const updated = await prisma.countLine.update({
     where: { id: params.lineId },
     data,
@@ -182,5 +204,6 @@ export async function PATCH(
   // Re-populate the computed pricePerBaseUnit the count page reads off the line.
   const out = { ...updated, inventoryItem: withLastCost(updated.inventoryItem) }
   // Below MANAGER: no price or $ variance on the line or its item.
-  return NextResponse.json(money ? out : redactLineMoney(out))
+  // STAFF counts blind: an open count's line comes back without expected / last numbers.
+  return NextResponse.json(line.session.status === 'FINALIZED' ? (money ? out : redactLineMoney(out)) : shape(out))
 }

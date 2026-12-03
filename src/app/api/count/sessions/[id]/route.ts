@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { withLastCost } from '@/lib/cost-basis'
 import { requireSession, AuthError } from '@/lib/auth'
 import { isRcInScope, assertRcWritable } from '@/lib/rc-scope'
-import { seesCountMoney, redactSessionMoney } from '@/lib/count-redact'
+import { seesCountMoney, redactSessionMoney, seesPreviousCount, redactBlindSession } from '@/lib/count-redact'
 import { atLeast } from '@/lib/roles'
 
 // Mutating handlers must never be statically prerendered — a prerendered
@@ -74,7 +74,9 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     counts: { total, counted, carried, skipped, uncounted: total - counted - skipped, pctComplete: total > 0 ? counted / total : 0 },
   }
   // Below MANAGER the count is quantities only — no price, value or $ variance.
-  return NextResponse.json(seesCountMoney(user.role) ? body : redactSessionMoney(body))
+  // STAFF counts blind: no expected / last-count numbers while the count is open.
+  const priced = seesCountMoney(user.role) ? body : redactSessionMoney(body)
+  return NextResponse.json(seesPreviousCount(user.role) ? priced : redactBlindSession(priced))
 }
 
 // PATCH /api/count/sessions/:id  — update label / reopen finalized session

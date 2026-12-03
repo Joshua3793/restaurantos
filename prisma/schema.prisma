@@ -410,6 +410,11 @@ model CountLine {
   skipped         Boolean       @default(false)
   noMovement      Boolean       @default(false)
   carriedForward  Boolean       @default(false)
+  // Recount (src/lib/count/recount.ts): null = never asked, 'ASKED' = picked for a
+  // recount, 'DONE' = recounted. The first number is kept in firstCounted*.
+  recount              String?
+  firstCountedQtyBase  Decimal?
+  firstCountedUom      String?
   variancePct     Decimal?
   varianceCost    Decimal?
   priceAtCount    Decimal

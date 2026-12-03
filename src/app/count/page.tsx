@@ -36,6 +36,7 @@ import { ShelfOrderSheet } from '@/components/count/ShelfOrderSheet'
 import { ScanItemFlow, type ScannedItem } from '@/components/scan/ScanItemFlow'
 import { ScanButton } from '@/components/scan/ScanButton'
 import { CountHome, type StartTarget } from '@/components/count/home/CountHome'
+import { CountWalk } from '@/components/count/walk/CountWalk'
 import { prepDayKey } from '@/lib/prep-day'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -74,6 +75,8 @@ interface Line {
   sortOrder: number
   notes: string | null
   updatedAt?: string               // for optimistic concurrency on PATCH
+  /** Recount state: null | 'ASKED' | 'DONE' (src/lib/count/recount.ts). */
+  recount?: string | null
 }
 
 interface CountAreaRow {
@@ -396,6 +399,20 @@ export default function CountPage() {
   const [showCountMenu, setShowCountMenu] = useState(false)
   // The list view opens on the Count home; "All counts" shows the old history list.
   const [showAllCounts, setShowAllCounts] = useState(false)
+  // Walk (one item at a time) or List — the counter's choice, remembered on the
+  // device. First time: phones walk, desktops list.
+  const [viewMode, setViewModeState] = useState<'walk' | 'list'>('list')
+  useEffect(() => {
+    const saved = typeof window !== 'undefined' ? window.localStorage.getItem('count.viewMode') : null
+    setViewModeState(saved === 'walk' || saved === 'list' ? saved : (window.innerWidth < 768 ? 'walk' : 'list'))
+  }, [])
+  const setViewMode = (m: 'walk' | 'list') => {
+    setViewModeState(m)
+    try { window.localStorage.setItem('count.viewMode', m) } catch { /* private mode */ }
+  }
+  // Recount: the far-off lines offered on Finish, and the ones being recounted now.
+  const [recountOffer, setRecountOffer] = useState<string[] | null>(null)
+  const [recountIds,   setRecountIds]   = useState<string[] | null>(null)
   const [sessionFilter, setSessionFilter] = useState<'all' | 'in_progress' | 'finalized' | 'full' | 'spot'>('all')
   const [sessionSearch, setSessionSearch] = useState('')
 
@@ -473,6 +490,9 @@ export default function CountPage() {
   const { user, role } = useUser()
   // Cost and money are manager information (see ROLE_DESCRIPTIONS: staff never see them).
   const seesMoney = role != null && atLeast(role as Parameters<typeof atLeast>[0], 'MANAGER')
+  // Cooks count blind; leads and up see the last count / expected qty and may use
+  // "Same as last" (Joshua, 2026-12-02). $ stays MANAGER+ (seesMoney).
+  const showPrevious = role != null && atLeast(role as Parameters<typeof atLeast>[0], 'LEAD')
   // "Add item" creates a new priced inventory item — POST /api/inventory is MANAGER+.
   const canAddItem = role != null && canEditItems(role as Parameters<typeof canEditItems>[0])
   // Arranging an area's shelf walk is LEAD+ (the API enforces the same).
@@ -814,6 +834,27 @@ export default function CountPage() {
     } finally { setStartingArea(null) }
   }
 
+  // Finish → offer a recount of far-off lines (never forced), else straight to review.
+  const goToReview = async () => {
+    if (!active || isOffline) { setView('review'); return }
+    try {
+      const res = await fetch(`/api/count/sessions/${active.id}/recount`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      const ids: string[] = res.ok ? ((await res.json())?.lineIds ?? []) : []
+      if (ids.length) { setRecountOffer(ids); return }
+    } catch { /* no signal: go on to review */ }
+    setView('review')
+  }
+  const startRecount = async (ids: string[]) => {
+    setRecountOffer(null)
+    try {
+      const res = await fetch(`/api/count/sessions/${active!.id}/recount`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: true, lineIds: ids }) })
+      const marked: string[] = res.ok ? ((await res.json())?.lineIds ?? []) : []
+      if (!marked.length) { setView('review'); return }
+      setActive(prev => prev ? { ...prev, lines: prev.lines!.map(l => marked.includes(l.id) ? { ...l, recount: 'ASKED' } : l) } : prev)
+      setRecountIds(marked)
+    } catch { setToast('No signal — going to review without a recount.'); setView('review') }
+  }
+
   // Start (or resume) a count from the Count home.
   const startPlanned = async (t: StartTarget) => {
     const today = prepDayKey()
@@ -907,7 +948,7 @@ export default function CountPage() {
     }, 120)
   }
 
-  const confirmLine = async (line: Line, qty: number, entries?:{ unit: string; qty: number }[], opts?: { carried?: boolean; silent?: boolean }) => {
+  const confirmLine = async (line: Line, qty: number, entries?:{ unit: string; qty: number }[], opts?: { carried?: boolean; silent?: boolean; recount?: boolean }) => {
     const carried = opts?.carried === true
     // Mixed-unit: when entries provided (>1 row), they're authoritative. We mirror the
     // server's storage choice — countedQty = summed base, selectedUom = baseUnit — so
@@ -926,7 +967,7 @@ export default function CountPage() {
       ? { countedQty: qtyBase, selectedUom: line.inventoryItem.baseUnit, entries }
       : { countedQty: qty, selectedUom: line.selectedUom, entries: null }
     const applyCount = (l: Line): Line =>
-      l.id === line.id ? { ...l, ...optimistic, skipped: false, carriedForward: carried, variancePct: vPct, varianceCost: vCost } : l
+      l.id === line.id ? { ...l, ...optimistic, skipped: false, carriedForward: carried, variancePct: vPct, varianceCost: vCost, ...(opts?.recount ? { recount: 'DONE' } : {}) } : l
     setActive(prev => ({ ...prev!, lines: prev!.lines!.map(applyCount) }))
     setOpenId(null)
     // Auto-advance to next uncounted
@@ -956,11 +997,11 @@ export default function CountPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
           mixed
-            ? { entries, expectedUpdatedAt: line.updatedAt }
+            ? { entries, expectedUpdatedAt: line.updatedAt, ...(opts?.recount ? { recount: true } : {}) }
             // selectedUom is sent with every count, not just on a unit change: it
             // pins the unit qty was entered in even when the earlier UOM PATCH was
             // lost (offline, or a swallowed network error).
-            : { countedQty: qty, selectedUom: line.selectedUom, expectedUpdatedAt: line.updatedAt, ...(carried ? { carriedForward: true } : {}) },
+            : { countedQty: qty, selectedUom: line.selectedUom, expectedUpdatedAt: line.updatedAt, ...(carried ? { carriedForward: true } : {}), ...(opts?.recount ? { recount: true } : {}) },
         ),
       })
       if (res.status === 409) {
@@ -2387,6 +2428,34 @@ export default function CountPage() {
   // ════════════════════════════════════════════════════════════════════════════
   // VIEW B — COUNT MODE
   // ════════════════════════════════════════════════════════════════════════════
+  if (view === 'count' && active && (viewMode === 'walk' || recountIds)) {
+    const ordered = [...(active.lines ?? [])].sort((a, b) => a.sortOrder - b.sortOrder)
+    const recounting = recountIds != null
+    const walkLines = recounting ? ordered.filter(l => recountIds!.includes(l.id)) : ordered
+    return (
+      <div>
+        {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
+        {!recounting && <ViewModeSwitch mode={viewMode} onChange={setViewMode} />}
+        {recountOffer && <RecountOfferSheet count={recountOffer.length} onRecount={() => startRecount(recountOffer)} onSkip={() => { setRecountOffer(null); setView('review') }} />}
+        <CountWalk
+          key={recounting ? 'recount' : 'count'}
+          lines={walkLines}
+          mode={recounting ? 'recount' : 'count'}
+          title={recounting ? `Recount ${walkLines.length} item${walkLines.length === 1 ? '' : 's'}` : active.label}
+          subtitle={recounting ? 'they look far off — count them again, fresh' : `${active.counts?.total ?? walkLines.length} items · ${active.countedBy}`}
+          showPrevious={showPrevious}
+          canSameAsLast={showPrevious}
+          readOnly={isReadOnly}
+          onSave={(line, qty, unit, entries) => confirmLine({ ...line, selectedUom: unit }, qty, entries, { silent: true, recount: recounting })}
+          onSkip={line => skipLine(line)}
+          onSameAsLast={line => confirmSameAsLast(line, true)}
+          onFinish={() => { if (recounting) { setRecountIds(null); setView('review') } else goToReview() }}
+          onExit={() => { if (recounting) setRecountIds(null); else setViewMode('list') }}
+        />
+      </div>
+    )
+  }
+
   if (view === 'count' && active) {
     const renderLine = (line: Line) => {
       const isOpen    = openId === line.id
@@ -2394,7 +2463,7 @@ export default function CountPage() {
       const isSkipped = line.skipped
       const locLabel  = line.inventoryItem.storageArea?.name ?? line.inventoryItem.location
       // Last counted amount (previous session) shown on the card for reference.
-      const lastQty   = line.inventoryItem.lastCountQty != null
+      const lastQty   = showPrevious && line.inventoryItem.lastCountQty != null
         ? convertBaseToCountUom(Number(line.inventoryItem.lastCountQty), line.selectedUom, line.inventoryItem)
         : null
 
@@ -2406,8 +2475,8 @@ export default function CountPage() {
       const inputBase = dHasExtras
         ? countEntriesToBase(dAllEntries, line.inventoryItem)
         : convertCountQtyToBase(Number(inputQty) || 0, line.selectedUom, line.inventoryItem)
-      // Blind count below MANAGER (every screen): no expected, no gap, no variance tint.
-      const liveVar = isOpen && seesMoney && Number(line.expectedQty) > 0
+      // Blind count for cooks (every screen): no expected, no gap, no variance tint.
+      const liveVar = isOpen && showPrevious && Number(line.expectedQty) > 0
         ? ((inputBase - Number(line.expectedQty)) / Number(line.expectedQty)) * 100
         : null
       // A row says only what its section doesn't: the category when the list is
@@ -2415,7 +2484,7 @@ export default function CountPage() {
       // the storage area unless the list is already filtered to one.
       const showCat = searchQuery.trim() !== ''
       const showLoc = !locFilter && !!locLabel
-      const reliable = seesMoney && hasReliableVariance(Number(line.expectedQty), line.selectedUom, line.inventoryItem)
+      const reliable = showPrevious && hasReliableVariance(Number(line.expectedQty), line.selectedUom, line.inventoryItem)
       const expectedInUom = convertBaseToCountUom(Number(line.expectedQty), line.selectedUom, line.inventoryItem)
 
       if (isSkipped) return (
@@ -2618,7 +2687,7 @@ export default function CountPage() {
 
               <div className="max-w-[420px] mx-auto mt-4">
                 <div className="flex gap-2">
-                {line.noMovement && line.countedQty === null && (
+                {showPrevious && line.noMovement && line.countedQty === null && (
                   <button
                     onClick={() => confirmSameAsLast(line)}
                     className="px-3 h-11 border border-gold bg-gold-soft text-gold-2 rounded-[9px] font-medium text-[13px] hover:bg-[#fde68a] transition-colors flex items-center gap-1.5"
@@ -2685,12 +2754,12 @@ export default function CountPage() {
         ? ((effBase - Number(line.expectedQty)) / Number(line.expectedQty)) * 100
         : null
       const expectedDisplay = convertBaseToCountUom(Number(line.expectedQty), line.selectedUom, item)
-      const lastDisplay = item.lastCountQty != null ? convertBaseToCountUom(Number(item.lastCountQty), line.selectedUom, item) : null
+      const lastDisplay = showPrevious && item.lastCountQty != null ? convertBaseToCountUom(Number(item.lastCountQty), line.selectedUom, item) : null
       const reliable = hasReliableVariance(Number(line.expectedQty), line.selectedUom, item)
-      // Blind count below MANAGER: a cook never sees what the system expects — not the
+      // Blind count for cooks: a cook never sees what the system expects — not the
       // number, not the gap to it, not a "big variance" tint — so they count the shelf
-      // instead of matching a target. Managers keep all of it.
-      const showsExpected = seesMoney && reliable
+      // instead of matching a target. Leads and managers keep all of it.
+      const showsExpected = showPrevious && reliable
       const bigVar = showsExpected && isCounted && line.variancePct !== null && Math.abs(Number(line.variancePct)) > LARGE_VARIANCE_PCT
       const rowGap = isCounted && showsExpected ? countGap(Number(line.countedQty), expectedDisplay, line.selectedUom) : null
       const nextLine = isOpen ? nextUncountedAfter(line.id) : null
@@ -2901,7 +2970,7 @@ export default function CountPage() {
                   </div>
                 )}
 
-                {line.noMovement && line.countedQty === null && (
+                {showPrevious && line.noMovement && line.countedQty === null && (
                   <button
                     onClick={() => confirmSameAsLast(line)}
                     className="w-full h-12 border border-gold bg-gold-soft text-gold-2 rounded-[12px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-4"
@@ -2989,6 +3058,8 @@ export default function CountPage() {
       <div>
         {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
         <ScanItemFlow open={scanOpen} onClose={() => setScanOpen(false)} onItem={onScannedItem} title="Scan to count" />
+        <ViewModeSwitch mode={viewMode} onChange={setViewMode} />
+        {recountOffer && <RecountOfferSheet count={recountOffer.length} onRecount={() => startRecount(recountOffer)} onSkip={() => { setRecountOffer(null); setView('review') }} />}
 
         {editingItemId && (
           <InventoryItemDrawer
@@ -3068,7 +3139,7 @@ export default function CountPage() {
             </button>
           )}
           <button
-            onClick={() => setView('review')}
+            onClick={goToReview}
             className="shrink-0 bg-ink text-paper text-[12.5px] font-medium px-3 py-1.5 rounded-[8px] hover:bg-ink-2 whitespace-nowrap transition-colors"
           >
             Review &amp; finish
@@ -3214,7 +3285,7 @@ export default function CountPage() {
         </div>
 
         {/* ── No-movement (zero-velocity) filter ─────────────────────────────── */}
-        {(active.lines?.some(l => l.noMovement && l.countedQty === null && !l.skipped) ?? false) && (
+        {showPrevious && (active.lines?.some(l => l.noMovement && l.countedQty === null && !l.skipped) ?? false) && (
           <div className="-mx-4 sm:-mx-6 md:-mx-8 px-4 sm:px-6 md:px-8 py-2 flex items-center gap-2">
             <button
               onClick={() => {
@@ -3513,13 +3584,13 @@ export default function CountPage() {
                 className="flex-1 h-12 rounded-[14px] bg-paper border border-line shadow-lg flex items-center justify-center gap-2 font-medium text-[13px] text-ink-2 active:bg-bg-2">
                 <span className="w-1.5 h-1.5 rounded-full bg-gold" /> {total - counted} left to count
               </button>
-              <button onClick={() => setView('review')} title="Review &amp; finish"
+              <button onClick={goToReview} title="Review &amp; finish"
                 className="w-12 h-12 rounded-[14px] bg-ink grid place-items-center shadow-lg shrink-0 active:scale-95 transition-transform">
                 <Check size={20} className="text-gold" />
               </button>
             </div>
           ) : (
-            <button onClick={() => setView('review')}
+            <button onClick={goToReview}
               className="w-full h-12 bg-ink text-paper rounded-[14px] shadow-lg flex items-center justify-center gap-2 font-semibold text-[14px] active:scale-[0.99] transition-transform">
               <Check size={16} className="text-gold" /> Finalize count · {total} items
             </button>
@@ -3742,7 +3813,7 @@ export default function CountPage() {
                       <div className="text-sm font-medium text-ink truncate">{l.inventoryItem.itemName}</div>
                       <div className="font-mono text-[10.5px] text-ink-4">{l.inventoryItem.category}</div>
                     </div>
-                    {l.carriedForward && <SameAsLastTag />}
+                    {l.carriedForward && <SameAsLastTag />}{l.recount === 'DONE' && <RecountedTag />}
                   </div>
                   <div className="grid grid-cols-2 divide-x divide-line">
                     <div className="px-3 py-2">
@@ -3805,7 +3876,7 @@ export default function CountPage() {
                       <div className="min-w-0 flex items-center gap-1.5">
                         {large && <AlertCircle size={12} className="text-gold shrink-0" />}
                         <span className="text-[13px] text-ink truncate">{l.inventoryItem.itemName}</span>
-                        {l.carriedForward && <SameAsLastTag />}
+                        {l.carriedForward && <SameAsLastTag />}{l.recount === 'DONE' && <RecountedTag />}
                       </div>
                       <span className="font-mono text-[11px] text-ink-3 truncate">{l.inventoryItem.category}</span>
                       <span className="text-right text-[13px] font-medium text-ink">{counted.toFixed(1)} {l.selectedUom}</span>
@@ -3877,6 +3948,39 @@ export default function CountPage() {
 }
 
 // ── Small reusable components ─────────────────────────────────────────────────
+
+function RecountedTag() {
+  return <span className="ml-1.5 inline-flex font-mono text-[9px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-blue-soft text-blue align-middle">Recounted</span>
+}
+
+function ViewModeSwitch({ mode, onChange }: { mode: 'walk' | 'list'; onChange: (m: 'walk' | 'list') => void }) {
+  return (
+    <div className="flex justify-end mb-3">
+      <div role="radiogroup" aria-label="How to count" className="inline-flex bg-bg-2 border border-line rounded-full p-0.5">
+        {(['walk', 'list'] as const).map(m => (
+          <button key={m} role="radio" aria-checked={mode === m} onClick={() => onChange(m)}
+            className={`font-mono text-[11px] font-medium px-3 h-8 rounded-full ${mode === m ? 'bg-paper text-ink shadow-sm' : 'text-ink-3'}`}>
+            {m === 'walk' ? 'One at a time' : 'List'}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function RecountOfferSheet({ count, onRecount, onSkip }: { count: number; onRecount: () => void; onSkip: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+      <div className="fixed inset-0 z-40 bg-ink/40" onClick={onSkip} />
+      <div className="relative z-50 bg-paper w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 flex flex-col gap-3 pb-[max(20px,env(safe-area-inset-bottom))]">
+        <span className="text-[18px] font-semibold">{count} item{count === 1 ? '' : 's'} look far off</span>
+        <span className="text-[14px] text-ink-3 leading-snug">A quick second count catches a missed box or a wrong unit before it hits food cost. It&rsquo;s optional.</span>
+        <button onClick={onRecount} className="h-12 rounded-xl bg-ink text-paper text-[15px] font-medium flex items-center justify-center gap-2">Recount them <span className="text-gold">→</span></button>
+        <button onClick={onSkip} className="h-12 rounded-xl border border-line-2 text-[14px] text-ink-2">Skip, go to review</button>
+      </div>
+    </div>
+  )
+}
 
 function Pill({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
