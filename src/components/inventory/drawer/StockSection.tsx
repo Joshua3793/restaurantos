@@ -5,6 +5,7 @@ import { resolveCountUom } from '@/lib/count-uom'
 import { countedLine } from '@/lib/drawer-copy'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { CollapsibleSection } from './CollapsibleSection'
+import { ParField } from './ParField'
 import {
   baseToDisplay, displayStock, formatDay, itemChainDims, unbridgedAdvice,
   type InventoryItem, type MovementType, type StockMovementsResponse,
@@ -68,6 +69,16 @@ export function StockSection({
           </div>
           <div className="text-[11px] text-ink-4 mt-0.5">Last count, plus deliveries, minus what was used</div>
         </div>
+      </div>
+
+      {/* Phones set par in At a glance, at the top. */}
+      <div className="hidden sm:block">
+        <ParField
+          itemId={item.id}
+          unit={resolveCountUom(itemChainDims(item)) || item.baseUnit}
+          activeRc={activeRc}
+          canEdit={canEdit}
+        />
       </div>
 
       <button
