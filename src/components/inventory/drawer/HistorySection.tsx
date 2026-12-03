@@ -1,6 +1,7 @@
 'use client'
 import { useState } from 'react'
-import { pricePaidText, shortDay } from '@/lib/drawer-copy'
+import Link from 'next/link'
+import { pricePerText, shortDay } from '@/lib/drawer-copy'
 import { MergedItemsRow } from '../MergeItemSheet'
 import { RemeasuredRow } from '../RemeasureSheet'
 import { CollapsibleSection } from './CollapsibleSection'
@@ -52,14 +53,23 @@ export function HistorySection({
           </div>
         ) : (
           <div className="space-y-1">
-            <div className="text-[11.5px] font-medium text-ink-3">Price paid</div>
+            <div className="text-[11.5px] font-medium text-ink-3">Price history</div>
             <div className="bg-paper border border-line rounded-[10px] divide-y divide-line">
               {shown.map((h, i) => (
                 <div key={i} className="flex items-center justify-between gap-3 px-3 py-1.5 text-[12px]">
                   <span className="min-w-0 truncate text-ink-2">
                     <span className="font-mono text-ink-4 tabular-nums">{dayOf(h)}</span> · {h.supplierName}
                   </span>
-                  <span className="font-mono font-semibold text-ink tabular-nums shrink-0">{pricePaidText(h)}</span>
+                  <span className="flex items-baseline gap-2 shrink-0">
+                    <span className="font-mono font-semibold text-ink tabular-nums">{pricePerText(h)}</span>
+                    {h.invoiceNumber && (h.sessionId ? (
+                      <Link href={`/invoices?session=${h.sessionId}`} className="text-[11px] text-ink-3 underline underline-offset-2 hover:text-ink">
+                        invoice {h.invoiceNumber}
+                      </Link>
+                    ) : (
+                      <span className="text-[11px] text-ink-4">invoice {h.invoiceNumber}</span>
+                    ))}
+                  </span>
                 </div>
               ))}
             </div>

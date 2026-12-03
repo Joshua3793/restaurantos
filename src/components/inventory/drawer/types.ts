@@ -46,6 +46,10 @@ export interface StockMovementsResponse {
 export interface PriceHistoryRow {
   invoiceDate: string | null; dayKey: string | null; invoiceNumber: string; supplierName: string;
   qtyPurchased: number | null; unitPrice: number; lineTotal: number | null
+  /** The invoice it was on — opens /invoices?session=<id>. */
+  sessionId?: string
+  /** The invoice's unit for the price (cs, kg, DZ…). */
+  rawUnit?: string | null
 }
 
 export interface InventoryItem {
@@ -199,4 +203,9 @@ export function unbridgedAdvice(unit: string, baseUnit: string): string {
   }
   const ownUnits = base === 'Weight' ? 'g or kg' : base === 'Volume' ? 'ml or l' : 'each'
   return `they were logged in ${unit}, which this item cannot convert — log them in ${ownUnits}`
+}
+
+/** Has the edit form moved from where it opened? Drives "Discard your changes?". */
+export function formIsDirty(opened: EditForm, now: EditForm): boolean {
+  return JSON.stringify(opened) !== JSON.stringify(now)
 }
