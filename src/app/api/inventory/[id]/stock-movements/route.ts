@@ -54,7 +54,8 @@ export interface StockReconciliation {
 }
 
 export interface StockMovementsResponse {
-  lastCount: { qty: number; unit: string; date: string | null; dayKey: string | null }
+  /** dayKey = the OLDEST kitchen count in the total; latestDayKey = the newest. */
+  lastCount: { qty: number; unit: string; date: string | null; dayKey: string | null; latestDayKey: string | null }
   theoretical: { qty: number; unit: string }
   movements: StockMovement[]
   reconciliation: StockReconciliation
@@ -116,6 +117,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       unit:   displayUnit,
       date:   ledger.openingDate?.toISOString() ?? null,
       dayKey: ledger.openingDate ? displayDayKey(ledger.openingDate) : null,
+      latestDayKey: ledger.openingLatestDate ? displayDayKey(ledger.openingLatestDate) : null,
     },
     theoretical: { qty: toDisplay(ledger.theoreticalBase), unit: displayUnit },
     movements,

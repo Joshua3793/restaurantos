@@ -124,7 +124,7 @@ export default function PriceAlertsPage() {
                           <AlertTriangle size={15} />
                         </div>
                         <div className="min-w-0">
-                          <Link href={`/inventory?highlight=${a.inventoryItem.id}`}
+                          <Link href={`/inventory?item=${a.inventoryItem.id}`}
                             className="text-[14px] font-medium text-ink tracking-[-0.01em] hover:text-gold-2 inline-flex items-center gap-1">
                             {a.inventoryItem.itemName} <ExternalLink size={11} className="text-ink-4" />
                           </Link>

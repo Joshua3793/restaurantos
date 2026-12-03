@@ -134,7 +134,7 @@ export default function VariancePage() {
             return (
               <div key={r.inventoryItemId} className="border-b border-line last:border-0">
               {/* Phone: item | Δ$, with theoretical vs counted on the line under the name. */}
-              <Link href={`/inventory?highlight=${r.inventoryItemId}`}
+              <Link href={`/inventory?item=${r.inventoryItemId}`}
                 className="md:hidden grid grid-cols-[1fr_auto] gap-3 px-4 py-3 min-h-[56px] items-center active:bg-bg-2/60">
                 <div className="min-w-0">
                   <div className="text-[14px] text-ink font-medium tracking-[-0.005em] truncate">{r.itemName}</div>
@@ -144,7 +144,7 @@ export default function VariancePage() {
                 </div>
                 <div className={`font-mono text-[14px] font-semibold text-right tabular-nums ${toneCls}`}>{dollars}</div>
               </Link>
-              <Link href={`/inventory?highlight=${r.inventoryItemId}`}
+              <Link href={`/inventory?item=${r.inventoryItemId}`}
                 className="hidden md:grid grid-cols-[1.6fr_1fr_1fr_auto_auto] gap-3 px-[18px] py-3 items-center hover:bg-bg-2/40 transition-colors">
                 <div className="min-w-0">
                   <div className="text-[13px] text-ink font-medium tracking-[-0.005em] truncate">{r.itemName}</div>

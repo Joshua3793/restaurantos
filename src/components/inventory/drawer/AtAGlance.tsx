@@ -1,6 +1,6 @@
 'use client'
 import { ClipboardCheck } from 'lucide-react'
-import { boxPriceText, priceEach, shortDay } from '@/lib/drawer-copy'
+import { boxPriceText, priceEach, countedLine } from '@/lib/drawer-copy'
 import { resolveCountUom } from '@/lib/count-uom'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { displayStock, itemChainDims, type InventoryItem, type StockMovementsResponse } from './types'
@@ -27,8 +27,9 @@ export function AtAGlance({
   // Same unit displayStock converts into (StockSection's label), not the raw countUnit.
   const unit = resolveCountUom(itemChainDims(item)) || item.baseUnit || baseUnit
   const last = stockMovements?.lastCount
-  const lastDay = last?.date ? (last.dayKey ?? last.date.slice(0, 10)) : (item.lastCountDate ?? null)
-  const counted = lastDay ? `Counted ${shortDay(lastDay)}` : stockLoading ? 'Loading…' : 'Never counted'
+  const lastDay = last?.date ? (last.latestDayKey ?? last.dayKey ?? last.date.slice(0, 10)) : (item.lastCountDate ?? null)
+  const oldestDay = last?.date ? (last.dayKey ?? last.date.slice(0, 10)) : null
+  const counted = lastDay ? countedLine(lastDay, oldestDay) : stockLoading ? 'Loading…' : 'Never counted'
   const hasPrice = seesMoney && ppb > 0
 
   const rows: [string, string, string?][] = [

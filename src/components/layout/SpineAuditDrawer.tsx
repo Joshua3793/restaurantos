@@ -118,7 +118,7 @@ export function SpineAuditDrawer({ open, onClose }: SpineAuditDrawerProps) {
                 {data.topItems.map(it => (
                   <Link
                     key={it.id}
-                    href={`/inventory?highlight=${it.id}`}
+                    href={`/inventory?item=${it.id}`}
                     onClick={onClose}
                     className="grid grid-cols-[1fr_auto_auto] gap-3 items-center px-4 py-2.5 border-b border-line last:border-0 hover:bg-bg-2/60 transition-colors"
                   >

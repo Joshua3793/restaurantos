@@ -7,6 +7,8 @@ import { lastCost } from '@/lib/cost-basis'
 
 export type QuickCountResult =
   | { ok: true; sessionId: string; expectedBase: number; summary: FinalizeSummary }
+  /** Saved and sent for a manager's sign-off — stock is untouched until approved. */
+  | { ok: true; pending: true; sessionId: string; expectedBase: number }
   /** `message`/`itemName` are present only for an invalid count unit, so the
    *  quick-count route can return the same body it always did. */
   | { ok: false; status: number; error: string; message?: string; itemName?: string }
@@ -26,6 +28,10 @@ export async function recordQuickCount(a: {
   selectedUom: string
   rcId: string
   countedBy: string
+  /** false = the counter cannot approve counts (below MANAGER): the 1-line count
+   *  is saved and sent for sign-off (PENDING_REVIEW) instead of finalized, so it
+   *  waits on the manager's Count home like any other count (Joshua, 2026-12-02). */
+  approve?: boolean
 }): Promise<QuickCountResult> {
   const item = await prisma.inventoryItem.findUnique({ where: { id: a.itemId } })
   if (!item) return { ok: false, status: 404, error: 'Not found' }
@@ -52,6 +58,7 @@ export async function recordQuickCount(a: {
       type:            'QUICK',
       revenueCenterId: a.rcId,
       countedBy:       a.countedBy,
+      ...(a.approve === false ? { status: 'PENDING_REVIEW' } : {}),
       lines: {
         create: [{
           inventoryItemId: item.id,
@@ -65,6 +72,10 @@ export async function recordQuickCount(a: {
       },
     },
   })
+
+  if (a.approve === false) {
+    return { ok: true, pending: true, sessionId: session.id, expectedBase: expected.expectedBase }
+  }
 
   const result = await finalizeCountSession(session.id)
   if (!result.ok) return { ok: false, status: result.status, error: result.error }

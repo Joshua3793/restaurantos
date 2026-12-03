@@ -1682,7 +1682,7 @@ export function RecipePanel({ recipeId, categories, onClose, onUpdated, revenueC
             </span>
           )}
           {recipe.inventoryItemId && (
-            <a href={`/inventory?highlight=${recipe.inventoryItemId}`}
+            <a href={`/inventory?item=${recipe.inventoryItemId}`}
               className="font-mono text-[10px] uppercase tracking-[0.06em] bg-bg-2 text-ink-3 px-2 py-0.5 rounded-full flex items-center gap-1 hover:text-ink-2 transition-colors"
               onClick={e => e.stopPropagation()}
               title="View in Inventory">

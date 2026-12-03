@@ -174,7 +174,7 @@ export default function ReportsPage() {
           ) : (
             <div className="divide-y divide-line">
               {dashboard.topExpensiveItems.map(it => (
-                <Link key={it.id} href={`/inventory?highlight=${it.id}`}
+                <Link key={it.id} href={`/inventory?item=${it.id}`}
                   className="grid grid-cols-[1fr_auto] gap-3 px-[18px] py-2.5 items-center hover:bg-bg-2/40 transition-colors">
                   <div className="min-w-0">
                     <div className="text-[13px] text-ink font-medium tracking-[-0.005em] truncate">{it.itemName}</div>

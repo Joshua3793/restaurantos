@@ -38,7 +38,7 @@ function buildResults(raw: RawResults): { group: string; items: SearchResult[] }
       group: 'Inventory',
       items: raw.inventory.map(i => ({
         id: i.id,
-        href: `/inventory?search=${encodeURIComponent(i.itemName)}`,
+        href: `/inventory?item=${encodeURIComponent(i.id)}`,
         icon: <Package size={14} className="text-blue shrink-0" />,
         title: i.itemName,
         subtitle: `${i.category} · ${parseFloat(String(i.stockOnHand)).toFixed(1)} ${i.baseUnit} on hand${i.pricePerBaseUnit != null ? ` · ${formatCurrency(parseFloat(String(i.pricePerBaseUnit)))}/${i.baseUnit}` : ''}`,
