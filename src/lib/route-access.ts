@@ -24,6 +24,8 @@ export const ROUTE_CLEARANCE: ReadonlyArray<readonly [string, Role]> = [
   ['/reports', 'MANAGER'],
   ['/cost', 'MANAGER'],
   ['/variance', 'MANAGER'],
+  // Count insights are all $ (stage 4 of the Count rework); /count itself stays STAFF.
+  ['/count/insights', 'MANAGER'],
   ['/signals', 'MANAGER'],
   ['/tips', 'MANAGER'],
   // A staff member's OWN payouts. Narrower prefix, so longest-wins overrides

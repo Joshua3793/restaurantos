@@ -249,7 +249,10 @@ function SideCards({ home, rcName, onOpenSession, onAllCounts }: {
         </section>
       )}
       <Card className="overflow-hidden">
-        <div className="px-4 py-3"><span className="text-[13.5px] font-semibold">Count health</span></div>
+        <div className="px-4 py-3 flex items-center justify-between">
+          <span className="text-[13.5px] font-semibold">Count health</span>
+          {home.stockOnHand != null && <a href="/count/insights" className="font-mono text-[11px] text-gold-2 hover:underline">Insights →</a>}
+        </div>
         <div className="border-t border-line px-4 py-3 flex justify-between gap-2">
           <div><div className="text-[13.5px]">Lines close to expected</div><div className="font-mono text-[10.5px] text-ink-3">{h.totalLines ? `${h.closeLines} of ${h.totalLines} within 25%${lastFull ? ` on ${fmtDay(lastFull.day)}` : ''}` : 'no full count yet'}</div></div>
           <span className="font-mono text-[15px] font-semibold">{h.closePct != null ? `${h.closePct}%` : '—'}</span>
