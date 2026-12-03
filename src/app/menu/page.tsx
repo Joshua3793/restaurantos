@@ -87,8 +87,9 @@ function MenuPageInner() {
     if (seq !== loadSeq.current) return
     setRecipes(Array.isArray(data) ? data : [])
     setLoaded(true)
-    // Deep-link: ?item=id selects that recipe
-    const itemId = searchParams.get('item')
+    // Deep-link: ?item=id selects that recipe. ?highlight= is the old spelling
+    // Signals saved before Dec 2026 still carry — it used to open the plain menu.
+    const itemId = searchParams.get('item') ?? searchParams.get('highlight')
     if (itemId) setSelectedRecipeId(itemId)
   }, [scopeReady, showInactive, search, searchParams, activeRcId, activeKind, activeLocationId])
 

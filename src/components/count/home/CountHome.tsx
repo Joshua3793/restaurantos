@@ -75,12 +75,18 @@ function Card({ children, className = '' }: { children: React.ReactNode; classNa
 
 // ── Do next ──────────────────────────────────────────────────────────────────
 
-function DoNextAction({ row, home, busy, readOnly, onStart, onOpenSession }: {
+function DoNextAction({ row, home, busy, readOnly, canSortAreas, onStart, onOpenSession }: {
   row: DoNextRow; home: CountHomeDto; busy: boolean; readOnly: boolean
+  /** Giving an item a storage area is an item edit — MANAGER+. */
+  canSortAreas: boolean
   onStart: Props['onStart']; onOpenSession: Props['onOpenSession']
 }) {
   const btn = 'font-mono text-[11px] font-medium px-3 py-1.5 rounded-full border border-line-2 bg-paper text-ink-2 hover:bg-bg-2 disabled:opacity-50 whitespace-nowrap'
-  if (row.kind === 'NO_AREA') return <a href="/inventory" className={btn}>Sort them</a>
+  // Opens just those items (not the whole list); a cook can't set an area, so
+  // they're told who can instead of being sent to a list they can't change.
+  if (row.kind === 'NO_AREA') return canSortAreas
+    ? <a href="/inventory?area=none" className={btn}>Sort them</a>
+    : <span className="font-mono text-[11px] text-ink-3 whitespace-nowrap">Ask a manager</span>
   if (row.kind === 'SIGNOFF' && row.sessionId) return <button className={btn} onClick={() => onOpenSession(row.sessionId!)}>Review</button>
   if (row.slot) {
     const s = row.slot
@@ -96,8 +102,8 @@ function DoNextAction({ row, home, busy, readOnly, onStart, onOpenSession }: {
 
 const KIND_TAG: Record<DoNextRow['kind'], string> = { SIGNOFF: 'Sign off', SLOT: 'Today', MISSED: 'Missed', STALE: 'Overdue', NO_AREA: 'Set up', NEVER: 'Decide' }
 
-function DoNext({ home, busy, readOnly, onStart, onOpenSession }: {
-  home: CountHomeDto; busy: boolean; readOnly: boolean; onStart: Props['onStart']; onOpenSession: Props['onOpenSession']
+function DoNext({ home, busy, readOnly, canSortAreas, onStart, onOpenSession }: {
+  home: CountHomeDto; busy: boolean; readOnly: boolean; canSortAreas: boolean; onStart: Props['onStart']; onOpenSession: Props['onOpenSession']
 }) {
   if (!home.doNext.length) {
     return <Card className="p-5 text-sm text-ink-3">Nothing to count right now. Next full count {fmtDay(home.nextFull)}.</Card>
@@ -118,7 +124,7 @@ function DoNext({ home, busy, readOnly, onStart, onOpenSession }: {
             <div className="text-[14px] font-medium text-ink">{row.title}</div>
             <div className="font-mono text-[10.5px] text-ink-3 leading-snug">{row.detail}</div>
           </div>
-          <DoNextAction row={row} home={home} busy={busy} readOnly={readOnly} onStart={onStart} onOpenSession={onOpenSession} />
+          <DoNextAction row={row} home={home} busy={busy} readOnly={readOnly} canSortAreas={canSortAreas} onStart={onStart} onOpenSession={onOpenSession} />
         </div>
       ))}
     </Card>
@@ -356,7 +362,7 @@ export function CountHome(props: Props) {
 
       <div className="flex flex-col md:flex-row gap-5 items-start">
         <div className="flex-1 min-w-0 w-full flex flex-col gap-4">
-          <DoNext home={home} busy={busy} readOnly={readOnly} onStart={start} onOpenSession={onOpenSession} />
+          <DoNext home={home} busy={busy} readOnly={readOnly} canSortAreas={canEditPlan} onStart={start} onOpenSession={onOpenSession} />
           <HotListCard picks={home.hotList} seesMoney={seesMoney} hotSetSize={home.hotSetSize} />
           <WeekStrip home={home} />
           <PlanCard home={home} canEdit={canEditPlan} onEdit={() => setEditing(true)} />

@@ -25,7 +25,7 @@ interface RecipeAlert {
   newFoodCostPct: string | number | null
   createdAt: string
   acknowledged: boolean
-  recipe: { id: string; name: string; menuPrice: number | null }
+  recipe: { id: string; name: string; menuPrice: number | null; type?: string }
   session: { id: string; supplierName: string | null }
 }
 
@@ -168,7 +168,7 @@ export default function PriceAlertsPage() {
                           <AlertTriangle size={15} />
                         </div>
                         <div className="min-w-0">
-                          <Link href={`/menu?highlight=${a.recipe.id}`}
+                          <Link href={a.recipe.type === 'PREP' ? `/recipes?item=${a.recipe.id}` : `/menu?item=${a.recipe.id}`}
                             className="text-[14px] font-medium text-ink tracking-[-0.01em] hover:text-gold-2 inline-flex items-center gap-1">
                             {a.recipe.name} <ExternalLink size={11} className="text-ink-4" />
                           </Link>

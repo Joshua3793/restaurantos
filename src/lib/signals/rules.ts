@@ -91,7 +91,7 @@ async function ruleRecipeDrift(): Promise<SignalCandidate[]> {
       title: `${r.name} drifted to ${fcPct.toFixed(1)}% food cost`,
       body: `Target is ${targetPct.toFixed(1)}%. Bump menu price or trim costly ingredients.`,
       verbLabel: 'Open recipe',
-      verbHref: `/menu?highlight=${r.id}`,
+      verbHref: `/menu?item=${r.id}`,
       impactValue: (fcPct - targetPct) * Number(r.menuPrice) / 100,
       recipeId: r.id,
     })
@@ -187,7 +187,7 @@ async function ruleMenuPuzzle(): Promise<SignalCandidate[]> {
     title: `Promote ${r.name}? Margin ${r.pct.toFixed(0)}%`,
     body: `Highest-margin dish on your menu — $${r.margin.toFixed(2)}/cover. Featuring it lifts blended food cost.`,
     verbLabel: 'Open dish',
-    verbHref: `/menu?highlight=${r.id}`,
+    verbHref: `/menu?item=${r.id}`,
     impactValue: r.margin * 10,
     recipeId: r.id,
   }))

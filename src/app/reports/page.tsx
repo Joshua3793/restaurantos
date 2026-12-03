@@ -187,9 +187,6 @@ export default function ReportsPage() {
               ))}
             </div>
           )}
-          <div className="px-[18px] py-2.5 font-mono text-[10.5px] text-ink-3 border-t border-line bg-bg-2/40 flex justify-end">
-            <Link href="/inventory" className="text-gold-2 inline-flex items-center gap-1">Open repricing <ArrowRight size={11} /></Link>
-          </div>
         </section>
 
         <section className="bg-paper border border-line rounded-[12px] overflow-hidden">
@@ -210,7 +207,7 @@ export default function ReportsPage() {
                 const tone = r.gapPp > 6 ? 'bad' : r.gapPp > 3 ? 'warn' : 'ok'
                 const toneCls = tone === 'bad' ? 'text-red-text' : tone === 'warn' ? 'text-gold-2' : 'text-green-text'
                 return (
-                  <Link key={r.id} href={`/menu?highlight=${r.id}`}
+                  <Link key={r.id} href={`/menu?item=${r.id}`}
                     className="grid grid-cols-[1fr_auto_auto] gap-3 px-[18px] py-2.5 items-center hover:bg-bg-2/40 transition-colors">
                     <div className="min-w-0">
                       <div className="text-[13px] text-ink font-medium truncate">{r.name}</div>

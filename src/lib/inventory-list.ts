@@ -199,7 +199,8 @@ export async function fetchInventoryList(
       category ? { category } : {},
       // "items this supplier sells" — a box from that supplier, primary or not
       supplierId ? { supplierPrices: { some: { supplierId } } } : {},
-      storageAreaId ? { storageAreaId } : {},
+      // 'none' = items with no storage area (the count screen's "Sort them" link).
+      storageAreaId === 'none' ? { storageAreaId: null } : storageAreaId ? { storageAreaId } : {},
       isActive !== null && isActive !== '' ? { isActive: isActive === 'true' } : {},
       // Merge tombstones are never listed — not even by "show inactive", which is
       // the one filter that would otherwise surface them (a merge leaves the row
