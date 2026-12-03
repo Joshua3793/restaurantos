@@ -231,3 +231,33 @@ export function freezeFormat(speaks: ChainItem, newPricing: Pricing): ChainItem 
   return { ...speaks, pricing: newPricing }
 }
 
+
+/**
+ * The pack SIZE an offer chain is built from on approve.
+ *
+ * An item with a weight-per-each bridge (Brioche 1100 g/each) is bought two
+ * ways. Snow Cap prints "8 × 1100 G": the 1100 g is the size of ONE each, not
+ * a divisor, so the size collapses to "1 each" and the case is 8 eaches. Sysco
+ * prints "1 × 8 each": the size is already a count and must multiply in. The
+ * first cut collapsed EVERY bridged line, which saved Sysco's brioche case as
+ * 1 each ($88.33/loaf) and — because a MASS item can carry a count bridge too —
+ * Sysco's 10 lb zucchini case as 1 g ($59.05/g). Rebuilt on every approve, so a
+ * hand repair was overwritten by the next invoice (fixed 2026-12-02).
+ *
+ * Collapse only when the item counts in eaches AND the printed size is a weight
+ * or volume (the per-each measure). Everything else keeps the printed size.
+ */
+export function offerPackSize(a: {
+  itemDimension: string
+  hasBridge: boolean
+  isUomMode: boolean
+  packSize: number
+  packUOM: string | null | undefined
+  resolvedRateUnit: string
+}): { packSize: number; packUOM: string } {
+  if (a.isUomMode) return { packSize: a.packSize, packUOM: a.resolvedRateUnit }
+  const uom = (a.packUOM ?? 'each').trim() || 'each'
+  const sizeIsPerEachMeasure =
+    a.hasBridge && a.itemDimension === 'COUNT' && dimensionOf(uom) !== 'COUNT'
+  return sizeIsPerEachMeasure ? { packSize: 1, packUOM: 'each' } : { packSize: a.packSize, packUOM: uom }
+}
