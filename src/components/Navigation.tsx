@@ -110,8 +110,11 @@ function NavigationInner() {
   const { activeRcId, ready } = useRc()
   const { role } = useUser()
 
-  // Poll inbox badge counts
+  // Poll inbox badge counts. The invoice numbers carry spend, so only a Lead
+  // and up asks for them (the endpoint refuses STAFF).
+  const canSeeInvoices = role != null && atLeast(role, 'LEAD')
   useEffect(() => {
+    if (!canSeeInvoices) return
     const fetchCounts = async () => {
       try {
         const data = await fetch('/api/invoices/kpis').then(r => r.ok ? r.json() : null)
@@ -127,7 +130,7 @@ function NavigationInner() {
     fetchCounts()
     const interval = setInterval(fetchCounts, 60_000)
     return () => clearInterval(interval)
-  }, [])
+  }, [canSeeInvoices])
 
   // The Inbox badge (LEAD+): open NOW + TODAY in the active kitchen. It shares
   // one visible-only poll with the bell, and waits for the kitchen to be known.

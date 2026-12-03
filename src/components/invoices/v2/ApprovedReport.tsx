@@ -508,11 +508,16 @@ export function ApprovedView({
   const handleReviewAgain = async () => {
     setReverting(true)
     try {
-      await fetch(`/api/invoices/sessions/${session.id}`, {
+      const res = await fetch(`/api/invoices/sessions/${session.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'REVIEW' }),
-      })
+      }).catch(() => null)
+      if (!res?.ok) {
+        const msg = res ? (await res.json().catch(() => null))?.error : null
+        alert(msg ?? 'Could not reopen the invoice — check your connection and try again.')
+        return
+      }
       onReviewAgain()
     } finally {
       setReverting(false)

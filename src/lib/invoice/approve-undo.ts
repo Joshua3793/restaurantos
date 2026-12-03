@@ -119,7 +119,12 @@ export function canonEqual(a: Canon | null, b: Canon | null): boolean {
 // entry's original give-up-on-first-miss behaviour; a row that truly
 // disappeared between capture and flush was never a case this collector
 // recovered from).
-type Entry = { kind: UndoKind; targetId: string; prev: Canon | null; flushed: boolean; lastNext?: Canon }
+// `seeded` entries come from an EARLIER run of this same approval (Review again,
+// or a run that was cut off). They keep that run's `prev` — the row as it was
+// before this invoice ever touched it — and are only refreshed once this run
+// touches the row again (`touched`); an untouched one is left exactly as stored,
+// so another invoice's later write to that row is never adopted as our `next`.
+type Entry = { kind: UndoKind; targetId: string; prev: Canon | null; flushed: boolean; lastNext?: Canon; seeded?: boolean; touched?: boolean }
 
 export class UndoCollector {
   private entries = new Map<string, Entry>()
@@ -129,16 +134,40 @@ export class UndoCollector {
     private db: Db = prisma
   ) {}
 
+  /**
+   * Load the records an earlier run of this approval already wrote. Their `prev`
+   * is the ORIGINAL state and must survive a re-approve: wiping them (the old
+   * behaviour) made run 2 record run 1's prices as "before", so deleting the
+   * invoice afterwards left Goats Cheese at the price this invoice set.
+   */
+  seed(records: Array<{ kind: string; targetId: string; prev: unknown; next: unknown }>): void {
+    for (const r of records) {
+      const kind = r.kind as UndoKind
+      const k = `${kind}|${r.targetId}`
+      if (this.entries.has(k)) continue
+      this.entries.set(k, {
+        kind, targetId: r.targetId,
+        prev: (r.prev ?? null) as Canon | null,
+        flushed: true, lastNext: r.next as Canon,
+        seeded: true, touched: false,
+      })
+    }
+  }
+
   /** Call BEFORE the first write to a target. Later calls for the same target are ignored. */
   before(kind: UndoKind, targetId: string, prev: Canon): void {
     const k = `${kind}|${targetId}`
-    if (!this.entries.has(k)) this.entries.set(k, { kind, targetId, prev, flushed: false })
+    const e = this.entries.get(k)
+    if (!e) this.entries.set(k, { kind, targetId, prev, flushed: false })
+    else if (e.seeded) e.touched = true
   }
 
   /** A row this approval created (its id is known only after the create). */
   created(kind: UndoKind, targetId: string): void {
     const k = `${kind}|${targetId}`
-    if (!this.entries.has(k)) this.entries.set(k, { kind, targetId, prev: null, flushed: false })
+    const e = this.entries.get(k)
+    if (!e) this.entries.set(k, { kind, targetId, prev: null, flushed: false })
+    else if (e.seeded) e.touched = true
   }
 
   /**
@@ -152,7 +181,7 @@ export class UndoCollector {
    * matches, so DELETE would skip a row this approval DID fully unwind.
    */
   async flush(): Promise<number> {
-    const all = [...this.entries.values()]
+    const all = [...this.entries.values()].filter(e => !e.seeded || e.touched)
     if (all.length === 0) return 0
 
     const idsFor = (kinds: UndoKind[]) => all.filter(e => kinds.includes(e.kind)).map(e => e.targetId)

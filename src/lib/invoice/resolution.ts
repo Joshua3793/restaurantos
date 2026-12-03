@@ -93,6 +93,7 @@ export const BLOCK_TITLE: Record<BlockReason, string> = {
   PACK_DISAGREES:        'Case size changed',
   RATE_UNCOSTABLE:       'Priced by weight, counted by each',
   NO_PRICE:              'No price',
+  CREDIT_LINE:           'Credit or return',
   PRICE_IMPLAUSIBLE:     'Price looks off',
   NOT_LINKED:            'Not linked',
   CREATE_NEW_NOT_SET_UP: 'New product not set up',

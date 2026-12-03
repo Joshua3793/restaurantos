@@ -18,7 +18,7 @@ export const dynamic = 'force-dynamic'
  *    duplicate sessionIds.
  */
 export async function GET(_req: NextRequest) {
-  try { await requireSession() }
+  try { await requireSession('LEAD') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e

@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { scopeWhereFromParams, assertRcWritable } from '@/lib/rc-scope'
 import { deleteSession, RollbackRefused, type DeleteSessionResult } from '@/lib/invoice/rollback-load'
-import { UPLOAD_NEVER_FINISHED } from '@/lib/invoices/inbox-items'
+import { UPLOAD_NEVER_FINISHED, APPROVE_NEVER_FINISHED } from '@/lib/invoices/inbox-items'
 import { Prisma } from '@prisma/client'
 
 /** A client-minted session id: a canonical UUID (crypto.randomUUID shape). */
@@ -17,7 +17,7 @@ export const maxDuration = 300
 // GET /api/invoices/sessions — list all sessions
 export async function GET(req: NextRequest) {
   let user
-  try { user = await requireSession() }
+  try { user = await requireSession('LEAD') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
@@ -46,6 +46,19 @@ export async function GET(req: NextRequest) {
   await prisma.invoiceSession.updateMany({
     where: { AND: [scopeWhere, { status: 'UPLOADING', updatedAt: { lt: staleUploadThreshold } }] },
     data: { status: 'ERROR', errorMessage: UPLOAD_NEVER_FINISHED },
+  })
+
+  // And for an approve that was killed mid-run (function time limit, deploy).
+  // The approve route's own catch never runs on a hard kill, so the invoice
+  // would sit in APPROVING forever, locked against edits and delete. Back to
+  // REVIEW: re-approving is safe — lines already written are skipped or
+  // re-applied, and the undo records keep each item's ORIGINAL price.
+  // 6 min = longer than the approve route's 300 s limit, so a slow but healthy
+  // run is never cut off.
+  const staleApproveThreshold = new Date(Date.now() - 6 * 60 * 1000)
+  await prisma.invoiceSession.updateMany({
+    where: { AND: [scopeWhere, { status: 'APPROVING', updatedAt: { lt: staleApproveThreshold } }] },
+    data: { status: 'REVIEW', errorMessage: APPROVE_NEVER_FINISHED },
   })
 
   const sessions = await prisma.invoiceSession.findMany({

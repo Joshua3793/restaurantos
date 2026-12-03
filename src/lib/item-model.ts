@@ -222,15 +222,17 @@ export function invoicePackBaseTotal(
  *
  * `ratio` is item ÷ invoice: > 1 means the item's case is the larger claim.
  *
- * The 25% default is measured, not arbitrary: across 864 historical lines with a
+ * The 15% default is measured, not arbitrary: across 864 historical lines with a
  * comparable pack the disagreements are bimodal — 74 are off by more than half (a
  * real pack change) and the rest cluster under 15% (OCR rounding, a 15.14 L case
- * read as 16 L). A tighter bound would block rounding noise for no cost benefit.
+ * read as 16 L). It used to be 25%, which let a real shrink through unseen:
+ * Goats Cheese going from 4 × 2.5 kg to 4 × 2 kg at the same $72.40 is exactly
+ * 25% and priced 20% low. 15% still clears the rounding cluster.
  */
 export function packFormatsDisagree(
   invoiceBaseTotal: number,
   itemBaseTotal: number,
-  tolerance = 0.25,
+  tolerance = 0.15,
 ): { disagree: boolean; ratio: number } {
   if (!(invoiceBaseTotal > 0) || !(itemBaseTotal > 0)) return { disagree: false, ratio: 1 }
   const ratio = itemBaseTotal / invoiceBaseTotal

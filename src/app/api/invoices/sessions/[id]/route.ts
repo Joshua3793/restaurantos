@@ -9,6 +9,8 @@ import { offerPricePerBase } from '@/lib/supplier-offers'
 import { parseInvoiceDate } from '@/lib/purchase-date'
 import { redateSession } from '@/lib/invoice-redate'
 import { deleteSession, RollbackRefused } from '@/lib/invoice/rollback-load'
+import { checkInvoicePatch } from '@/lib/invoice/patch-rules'
+import { assertRcWritable } from '@/lib/rc-scope'
 
 // `deleteSession`'s rollback transaction is given 30s of headroom
 // (`TX_OPTIONS` in rollback-load.ts) for a large invoice's serial restores —
@@ -18,7 +20,7 @@ export const maxDuration = 300
 
 // GET /api/invoices/sessions/[id] — get session with full details
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
-  try { await requireSession() }
+  try { await requireSession('LEAD') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
@@ -65,7 +67,10 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
 
 // PATCH /api/invoices/sessions/[id] — update session header fields or scan item actions
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
-  try { await requireSession() }
+  // Reviewing an invoice is a Lead's job and up (the page itself is LEAD+);
+  // what each role may change, and when, is decided by checkInvoicePatch.
+  let user
+  try { user = await requireSession('LEAD') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
@@ -73,19 +78,43 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   const body = await req.json()
 
+  const current = await prisma.invoiceSession.findUnique({
+    where: { id: params.id },
+    select: { id: true, status: true },
+  })
+  if (!current) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+
   // Persist a file's display rotation (user straightening a sideways scan).
+  // Display only — allowed in any state, but only on this invoice's own pages.
   if (body.fileId && body.displayRotation !== undefined) {
     const deg = ((((Number(body.displayRotation) || 0) % 360) + 360) % 360)
-    const f = await prisma.invoiceFile.update({
-      where: { id: body.fileId },
+    const { count } = await prisma.invoiceFile.updateMany({
+      where: { id: body.fileId, sessionId: params.id },
       data: { displayRotation: deg },
-      select: { id: true, displayRotation: true },
     })
-    return NextResponse.json(f)
+    if (count === 0) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+    return NextResponse.json({ id: body.fileId, displayRotation: deg })
+  }
+
+  const refusal = checkInvoicePatch(current.status, user.role, body)
+  if (refusal) return NextResponse.json({ error: refusal.error }, { status: refusal.status })
+
+  if (body.revenueCenterId) {
+    try { await assertRcWritable(user, body.revenueCenterId) }
+    catch (e) {
+      if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
+      throw e
+    }
   }
 
   // Update scan item action/match
   if (body.scanItemId) {
+    // The line must belong to THIS invoice — the id alone is not enough.
+    const owned = await prisma.invoiceScanItem.findFirst({
+      where: { id: body.scanItemId, sessionId: params.id },
+      select: { id: true },
+    })
+    if (!owned) return NextResponse.json({ error: 'Line not found on this invoice' }, { status: 404 })
     const item = await prisma.invoiceScanItem.update({
       where: { id: body.scanItemId },
       data: {

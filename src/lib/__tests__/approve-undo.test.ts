@@ -350,3 +350,44 @@ describe('capture hooks', () => {
     expect(touched).toEqual([])
   })
 })
+
+describe('UndoCollector.seed — a re-approve keeps the original before-state', () => {
+  const mkDb = (offerNow: Record<string, unknown>) => {
+    const created: any[] = []
+    const updated: any[] = []
+    return {
+      created, updated,
+      db: {
+        inventorySupplierPrice: { findMany: async () => [{ id: 'o1', ...offerNow }] },
+        inventoryItem: { findMany: async () => [] },
+        itemSupplierAlias: { findMany: async () => [] },
+        invoiceApproveUndo: {
+          createMany: async ({ data }: any) => { created.push(...data); return { count: data.length } },
+          updateMany: async (args: any) => { updated.push(args); return { count: 1 } },
+        },
+      } as any,
+    }
+  }
+  const run1 = { kind: 'OFFER', targetId: 'o1', prev: { packQty: 4 }, next: { packQty: 5 } }
+
+  it('a row touched again keeps run 1 prev and only refreshes next', async () => {
+    const { created, updated, db } = mkDb({ packQty: '6' })
+    const c = new UndoCollector('s1', db)
+    c.seed([run1])
+    c.before('OFFER', 'o1', { packQty: 5 } as any) // run 2 sees run 1's value — must NOT become prev
+    await c.flush()
+    expect(created).toEqual([])
+    expect(updated).toHaveLength(1)
+    expect(updated[0].data.next.packQty).toBe(6)
+    expect(updated[0].data.prev).toBeUndefined()
+  })
+
+  it('a row run 2 never touches is left exactly as stored', async () => {
+    const { created, updated, db } = mkDb({ packQty: '99' }) // another invoice moved it since
+    const c = new UndoCollector('s1', db)
+    c.seed([run1])
+    await c.flush()
+    expect(created).toEqual([])
+    expect(updated).toEqual([])
+  })
+})
