@@ -1,7 +1,7 @@
 'use client'
 import { useState } from 'react'
 import { ClipboardCheck, Loader2 } from 'lucide-react'
-import { boxPriceText, priceEach, countedLine } from '@/lib/drawer-copy'
+import { boxPriceText, priceEach, countedLine, sayUnit } from '@/lib/drawer-copy'
 import { resolveCountUom } from '@/lib/count-uom'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { ParField } from './ParField'
@@ -47,8 +47,15 @@ export function AtAGlance({
   const counted = lastDay ? countedLine(lastDay, oldestDay) : stockLoading ? 'Loading…' : 'Never counted'
   const hasPrice = seesMoney && ppb > 0
 
+  // On hand = what we should have NOW (last count + deliveries − use), the same
+  // number the list and its "Out" pill use — not the last count, which made a
+  // brioche that ran out read "2.25 cs" on the phone (Round 3).
+  const now = stockMovements?.theoretical
+  const onHandText = now
+    ? `${(+now.qty.toFixed(2)).toLocaleString('en-CA')} ${sayUnit(now.unit)}`
+    : stockLoading ? '…' : `${onHand.toLocaleString('en-CA')} ${sayUnit(unit)}`
   const rows: [string, string, string?][] = [
-    ['On hand', `${onHand.toLocaleString('en-CA')} ${unit}`, counted],
+    ['On hand', onHandText, last?.date && now ? `${(+last.qty.toFixed(2)).toLocaleString('en-CA')} ${sayUnit(last.unit)} at the count · ${counted}` : counted],
     ...(seesMoney ? [[
       'Price',
       hasPrice ? boxPriceText(item.pricing, item.packChain) : 'No price yet',

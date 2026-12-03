@@ -105,15 +105,15 @@ export function InventoryItemDrawer({ itemId, onClose, onUpdated, zClassName = '
     setLoading(true)
     setStockLoading(true)
     Promise.all([
-      fetch(`/api/inventory/${itemId}`).then(r => r.json()),
+      // A dead link (?item=<deleted id>) must land on "Item not found", not crash the page.
+      fetch(`/api/inventory/${itemId}`).then(r => (r.ok ? r.json() : null)).catch(() => null),
       fetch('/api/categories').then(r => r.json()),
       fetch('/api/storage-areas').then(r => r.json()),
       // LEAD+ only server-side — a STAFF 403 must land as an empty list, not an error body.
       fetch(`/api/inventory/${itemId}/price-history`).then(r => (r.ok ? r.json() : [])).catch(() => []),
     ]).then(([fetchedItem, cats, areas, ph]) => {
       if (!live) return
-      const normalized = normalizeItem(fetchedItem)
-      setItem(normalized)
+      setItem(fetchedItem ? normalizeItem(fetchedItem) : null)
       setCategories(cats)
       setStorageAreas(areas)
       setPriceHistory(ph)
