@@ -164,7 +164,7 @@ export function CountWalk<L extends WalkLine>(p: WalkProps<L>) {
 
             <UnitButtons units={units} value={rows[0]?.unit ?? line.selectedUom}
               onPick={u => setRows(rs => [{ ...rs[0], unit: u }, ...rs.slice(1)])} />
-            <NumberEntry row={rows[0]} autoFocus onChange={q => setRows(rs => [{ ...rs[0], qty: q }, ...rs.slice(1)])} />
+            <NumberEntry row={rows[0]} onChange={q => setRows(rs => [{ ...rs[0], qty: q }, ...rs.slice(1)])} />
 
             {rows.slice(1).map((r, i) => (
               <div key={i} className="flex items-center gap-2">
