@@ -268,7 +268,10 @@ export default function TempChartsPage() {
         refreshQueued()
         return
       }
-      if (await send(`/api/temps/readings/${id}`, { method: 'DELETE' })) await load()
+      if (await send(`/api/temps/readings/${id}`, { method: 'DELETE' })) {
+        markAlarmDone({ kind: 'CLEAR' })
+        await load()
+      }
     },
     addUnit: async (u) => {
       const ok = await send('/api/temps/units', {

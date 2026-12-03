@@ -20,7 +20,7 @@ const MIN = 60_000
 export type AlarmKind = 'TEMP' | 'CHECK'
 
 export interface Alarm {
-  /** Stable per job per day: 'temp:<unitId>:<date>:<HH:MM>' / 'check:<lineId>'. */
+  /** Stable per job per day: 'temp:<unitId>:<date>:<HH:MM>' / 'check:<linkId | itemId>'. */
   key: string
   kind: AlarmKind
   title: string
@@ -65,12 +65,12 @@ export function shiftMs(businessDate: string, hhmm: string): number {
   return base + shiftMinutes(hhmm) * MIN
 }
 
-const toMin = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m }
-
 /**
  * One alarm per check time of a unit on calendar date `date`. A slot runs from
- * its reminder to the next slot's reminder (or midnight) and is done when a
- * reading is timed from 30 min before the check up to the slot's end.
+ * its reminder to the next slot's reminder (or midnight). A reading counts for
+ * ONE slot: the earliest not-yet-done slot whose window — 30 min before its
+ * check to its end — holds it. So a late reading answers the late check, not
+ * the next one too.
  */
 export function tempSlots(
   unit: { id: string; name: string; checkTimes: string[] },
@@ -79,13 +79,10 @@ export function tempSlots(
 ): Alarm[] {
   const times = [...unit.checkTimes].sort()
   const dayEnd = pacificMs(date, '00:00') + 24 * 60 * MIN
-  return times.map((t, i) => {
+  const slots: Alarm[] = times.map((t, i) => {
     const dueMs = pacificMs(date, t)
     const next = times[i + 1]
     const endMs = next ? pacificMs(date, next) - REMIND_BEFORE_MIN * MIN : dayEnd
-    const from = toMin(t) - EARLY_WINDOW_MIN
-    const until = next ? toMin(next) - REMIND_BEFORE_MIN : 24 * 60
-    const done = readings.some(r => { const m = toMin(r.time); return m >= from && m < until })
     return {
       key: `temp:${unit.id}:${date}:${t}`,
       kind: 'TEMP' as const,
@@ -94,10 +91,22 @@ export function tempSlots(
       remindMs: dueMs - REMIND_BEFORE_MIN * MIN,
       dueMs,
       endMs: Math.max(endMs, dueMs + MIN),
-      done,
+      done: false,
       href: '/temps',
     }
   })
+  for (const r of [...readings].sort((a, b) => a.time.localeCompare(b.time))) {
+    const slot = slotForReading(slots, pacificMs(date, r.time))
+    if (slot) slot.done = true
+  }
+  return slots
+}
+
+/** The earliest not-done slot whose window holds a reading taken at `atMs`, or null. */
+export function slotForReading<T extends Pick<Alarm, 'dueMs' | 'endMs' | 'done'>>(slots: T[], atMs: number): T | null {
+  return [...slots]
+    .sort((a, b) => a.dueMs - b.dueMs)
+    .find(s => !s.done && atMs >= s.dueMs - EARLY_WINDOW_MIN * MIN && atMs < s.endMs) ?? null
 }
 
 /** The alarm for one checklist line, or null when it has no due time. */

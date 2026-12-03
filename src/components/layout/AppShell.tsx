@@ -24,7 +24,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <>
       <NativeBridge />
       {chrome && <PullToRefresh />}
-      {chrome && <AlarmTray />}
+      {/* Mounted on every route so signing out takes lock-screen alarms back. */}
+      <AlarmTray />
       <main
         className={`${chrome ? 'lg:ml-[240px] md:pt-11 pb-20 md:pb-0 mobile-content-top' : ''} min-h-screen bg-bg flex flex-col`}
       >

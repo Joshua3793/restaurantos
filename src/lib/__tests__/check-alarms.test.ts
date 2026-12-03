@@ -46,6 +46,17 @@ describe('tempSlots', () => {
     expect(b.done).toBe(true)
     expect(a.done).toBe(false)
   })
+  it('one late reading answers the late check only, not the next one too', () => {
+    const hourly = { ...walkIn, checkTimes: ['10:00', '11:00'] }
+    const [a, b] = tempSlots(hourly, [{ time: '10:35' }], '2026-12-03')
+    expect(a.done).toBe(true)
+    expect(b.done).toBe(false)
+  })
+  it('checks 30 min apart: each on-time reading answers its own check', () => {
+    const tight = { ...walkIn, checkTimes: ['10:00', '10:30'] }
+    expect(tempSlots(tight, [{ time: '10:02' }], '2026-12-03').map(s => s.done)).toEqual([true, false])
+    expect(tempSlots(tight, [{ time: '10:02' }, { time: '10:31' }], '2026-12-03').map(s => s.done)).toEqual([true, true])
+  })
   it('a reading before the early window does not count', () => {
     const [, b] = tempSlots(walkIn, [{ time: '14:20' }], '2026-12-03')
     expect(b.done).toBe(false)

@@ -8,7 +8,7 @@
 // A job done on this phone stops the ring at once (src/lib/alarms/events.ts),
 // even when the answer is still waiting for signal. Mute is per phone.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { alarmState, pacificMs, soundFor, EARLY_WINDOW_MIN, REPEAT_MIN, type Alarm } from '@/lib/alarms/rules'
+import { alarmState, pacificMs, slotForReading, soundFor, REPEAT_MIN, type Alarm } from '@/lib/alarms/rules'
 import { ALARM_DONE_EVENT, type AlarmDone } from '@/lib/alarms/events'
 import { buzz, chime, unlockAudio } from '@/lib/alarm-sound'
 import { isNative } from '@/lib/capacitor'
@@ -112,26 +112,40 @@ export function useCheckAlarms(rcId: string | null, enabled: boolean): CheckAlar
   // A job done on this phone.
   const alarmsRef = useRef(alarms)
   alarmsRef.current = alarms
+  const doneHereRef = useRef(doneHere)
+  doneHereRef.current = doneHere
   useEffect(() => {
     const onDone = (e: Event) => {
       const d = (e as CustomEvent<AlarmDone>).detail
       if (!d) return
       if (d.kind === 'REFRESH') { void load(); return }
-      const hit = alarmsRef.current.filter(a => {
-        if (d.kind === 'CHECK') return a.key === `check:${d.lineId}`
-        if (!a.key.startsWith(`temp:${d.unitId}:`)) return false
-        const date = a.key.split(':')[2]
-        const at = pacificMs(date, d.time)
-        return at >= a.dueMs - EARLY_WINDOW_MIN * MIN && at < a.endMs
-      })
-      if (hit.length) setDoneHere(prev => new Set([...prev, ...hit.map(a => a.key)]))
+      if (d.kind === 'CLEAR') { setDoneHere(new Set()); void load(); return }
+      let hit: Alarm | null = null
+      if (d.kind === 'CHECK') hit = alarmsRef.current.find(a => a.key === `check:${d.jobId}`) ?? null
+      else {
+        const mine = alarmsRef.current
+          .filter(a => a.key.startsWith(`temp:${d.unitId}:`))
+          .map(a => ({ ...a, done: a.done || doneHereRef.current.has(a.key) }))
+        const date = mine[0]?.key.split(':')[2]
+        if (date) hit = slotForReading(mine, pacificMs(date, d.time))
+      }
+      if (hit) { const k = hit.key; setDoneHere(prev => new Set([...prev, k])) }
       void load()
     }
     window.addEventListener(ALARM_DONE_EVENT, onDone)
     return () => window.removeEventListener(ALARM_DONE_EVENT, onDone)
   }, [load])
 
-  // The server's word wins once it agrees the job is done; drop local marks it no longer lists.
+  // Once the server agrees a job is done (or no longer lists it), this phone's mark is not needed.
+  useEffect(() => {
+    setDoneHere(prev => {
+      if (prev.size === 0) return prev
+      const open = new Set(alarms.filter(a => !a.done).map(a => a.key))
+      const keep = [...prev].filter(k => open.has(k))
+      return keep.length === prev.size ? prev : new Set(keep)
+    })
+  }, [alarms])
+
   const merged = useMemo(
     () => alarms.map(a => (doneHere.has(a.key) ? { ...a, done: true } : a)),
     [alarms, doneHere],
@@ -194,6 +208,17 @@ export function useCheckAlarms(rcId: string | null, enabled: boolean): CheckAlar
     // planKey stands in for `planned`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planKey, muted, muteRead, loaded])
+
+  // Signed out (or on a screen without the app chrome): take every lock-screen alarm back.
+  useEffect(() => {
+    if (enabled || !isNative()) return
+    chain.current = chain.current.then(async () => {
+      try {
+        await cancelNotifications(await pendingNotificationIds(NOTIFY_KIND))
+        scheduled.current = null
+      } catch { /* nothing pending */ }
+    })
+  }, [enabled])
 
   const toggleMuted = useCallback(() => {
     setMuted(m => {
