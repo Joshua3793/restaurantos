@@ -4,6 +4,7 @@ import { portionsPerBatch } from '@/lib/recipe-portions'
 import { PRICING_SELECT } from '@/lib/item-model'
 import { lastCost } from '@/lib/cost-basis'
 import { netCost } from '@/lib/recipe-byproducts'
+import { FOOD_COST_ALERT_FRACTION } from '@/lib/invoice/alert-format'
 
 /**
  * Recalculates totalCost, costPerPortion, and foodCostPct for any recipe
@@ -113,7 +114,8 @@ export async function recalculateRecipeCosts(
       : 0
 
     if (sessionId && newFoodCostPct !== null) {
-      const exceededThreshold = newFoodCostPct > 0.30
+      // A FRACTION (0.32 = 32 %), compared with the one shared threshold.
+      const exceededThreshold = newFoodCostPct > FOOD_COST_ALERT_FRACTION
       if (exceededThreshold) {
         const existing = await prisma.recipeAlert.findFirst({
           where: { sessionId, recipeId: recipe.id },
