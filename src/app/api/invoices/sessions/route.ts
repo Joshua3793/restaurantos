@@ -29,8 +29,10 @@ export async function GET(req: NextRequest) {
   // conditions alongside the scope fragment.
   const scopeWhere = await scopeWhereFromParams(user, searchParams, { nullable: true })
 
-  // Auto-recover sessions stuck in PROCESSING for >5 min (Vercel hard-kill leaves no ERROR)
-  const staleThreshold = new Date(Date.now() - 5 * 60 * 1000)
+  // Auto-recover sessions stuck in PROCESSING (Vercel hard-kill leaves no ERROR).
+  // 7 min = longer than the process route's 300 s limit (plus the claim and the
+  // peek), so a slow but healthy scan is never flipped to Retry mid-read.
+  const staleThreshold = new Date(Date.now() - 7 * 60 * 1000)
   await prisma.invoiceSession.updateMany({
     where: { AND: [scopeWhere, { status: 'PROCESSING', updatedAt: { lt: staleThreshold } }] },
     data: { status: 'ERROR', errorMessage: 'Processing timed out. Tap retry to try again.' },
