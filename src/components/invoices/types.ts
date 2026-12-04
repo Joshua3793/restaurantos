@@ -201,8 +201,16 @@ export interface ApproveResult {
 }
 
 export interface KpiData {
+  /** Invoices waiting on a person — the ONE rule, src/lib/invoice/needs-you.ts. */
+  needsYouCount: number
   weekSpend: number
-  weekSpendChangePct: number
+  /** Spend on the same days last week (Monday → same weekday). */
+  prevWeekSpend: number
+  /** Whole-percent change vs the same days last week; null when last week had none. */
+  weekSpendChangePct: number | null
+  /** The days compared, e.g. "Mon–Thu". */
+  comparedDays: string
+  exceptionsCount: number
   monthSpend: number
   monthInvoiceCount: number
   priceAlertCount: number
