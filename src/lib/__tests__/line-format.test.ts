@@ -184,3 +184,25 @@ describe('supplierOffers — keyed on the supplier id only', () => {
     expect(supplierOffers(rows, { supplierName: 'Sysco', canonicalName: 'Sysco' })).toEqual([])
   })
 })
+
+describe('SKU codes compare the matcher way (skuKey: leading zeros ignored)', () => {
+  const offers = [
+    { id: 'a', supplierId: 'sysco', supplierItemCode: '123456' },
+    { id: 'b', supplierId: 'sysco', supplierItemCode: '777' },
+  ]
+  it('pickOffer finds the stored "123456" offer for an invoice code "0123456"', () => {
+    expect(pickOffer(offers, { supplierId: 'sysco', itemCode: '0123456' })?.id).toBe('a')
+    expect(pickOffer(offers, { supplierId: 'sysco', itemCode: ' 123456 ' })?.id).toBe('a')
+    expect(pickOffer(offers, { supplierId: 'sysco', itemCode: '999' })).toBeNull()
+  })
+  it('approve never overwrites a stored code equal under skuKey', async () => {
+    const { shouldWriteItemCode, skuKey } = await import('@/lib/invoice/line-format')
+    expect(skuKey('0123456')).toBe('123456')
+    expect(shouldWriteItemCode('123456', '0123456')).toBe(false)
+    expect(shouldWriteItemCode('123456', '123456')).toBe(false)
+    expect(shouldWriteItemCode('123456', '654321')).toBe(true)
+    expect(shouldWriteItemCode(null, '654321')).toBe(true)
+    expect(shouldWriteItemCode('123456', null)).toBe(false)
+    expect(shouldWriteItemCode('123456', '  ')).toBe(false)
+  })
+})

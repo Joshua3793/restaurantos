@@ -94,7 +94,7 @@ export async function GET(req: NextRequest) {
     prisma.salesEntry.findMany({ where: { date: cardsWin, ...rcFilter } }),
     prisma.invoiceScanItem.aggregate({
       // B4 fix: scope the PURCHASES card by RC/location (was unscoped — global).
-      where: { approved: true, splitToSessionId: null, session: { purchaseDate: cardsWin, ...sessionRcScope } },
+      where: { approved: true, action: { not: 'CHARGE' }, splitToSessionId: null, session: { purchaseDate: cardsWin, ...sessionRcScope } },
       _sum: { rawLineTotal: true },
     }),
     prisma.salesEntry.findMany({
@@ -108,7 +108,7 @@ export async function GET(req: NextRequest) {
     }),
     prisma.invoiceScanItem.aggregate({
       where: {
-        approved: true,
+        approved: true, action: { not: 'CHARGE' },
         splitToSessionId: null,
         session: { purchaseDate: fcWin, ...sessionRcScope },
       },

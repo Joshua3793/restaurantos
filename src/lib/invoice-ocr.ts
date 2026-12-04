@@ -2,6 +2,8 @@ import Anthropic from '@anthropic-ai/sdk'
 import fs from 'fs'
 import path from 'path'
 import { canonicalUom } from '@/lib/utils'
+import { cleanIsoDay } from '@/lib/invoice-date-check'
+import { splitPdf, mergeChunkResults, mapLimited } from '@/lib/invoice-pdf-pages'
 import {
   readOcrSettings, MODEL_INFO, IMAGE_TIERS, nativeImageSize,
   type OcrModel, type Familiarity,
@@ -217,6 +219,7 @@ OUTPUT SCHEMA
   "supplierName":    string | null,
   "invoiceNumber":   string | null,
   "invoiceDate":     "YYYY-MM-DD" | null,
+  "documentType":    "invoice" | "credit_memo",
   "poNumber":        string | null,
   "subtotal":        number | null,
   "discount":        number | null,
@@ -416,6 +419,34 @@ Invoice tables are row-structured. For each line:
     brand only — skip row 2 entirely, do not create a new line item.
 
 If a field is genuinely absent, use null. Never invent values.
+
+═══════════════════════════════════════════════════════
+CREDITS, RETURNS AND CREDIT MEMOS
+═══════════════════════════════════════════════════════
+  • A returned / credited row (shown with a minus sign, in brackets "(12.50)",
+    with a trailing "CR" or "-", or under a "RETURNS" / "CREDITS" heading) is
+    still a line item. Keep its quantity and lineTotal NEGATIVE exactly as the
+    supplier shows them — never drop the sign, never turn it positive. Put
+    "credit/return" in confidenceNotes for that row.
+  • If the WHOLE document is a credit memo / credit note / return
+    authorization (titled "CREDIT MEMO", "CREDIT NOTE", "CREDIT", "RETURN"
+    instead of "INVOICE"), set documentType = "credit_memo" and keep every
+    line total, subtotal, tax and total NEGATIVE. Otherwise documentType =
+    "invoice".
+  • A negative discount or deposit refund in the summary block stays negative.
+
+═══════════════════════════════════════════════════════
+INVOICE DATE
+═══════════════════════════════════════════════════════
+  • Use the invoice / billing date (not the due date, ship date or order
+    date, unless it is the only date printed).
+  • Read it in the supplier's OWN printed format. Canadian suppliers often
+    print DD/MM/YY; others MM/DD/YY. Use a printed month name, the column
+    label ("DD/MM/YY"), or a day over 12 to decide which is the day. If you
+    truly cannot tell which number is the day, prefer the reading closest to
+    the other dates printed on the page.
+  • Output YYYY-MM-DD only, as a real calendar date. If you cannot read it,
+    use null — never guess a year or a day.
 
 ═══════════════════════════════════════════════════════
 HEADER FIELDS
@@ -897,6 +928,8 @@ export interface OcrResult {
   invoiceNumber: string | null
   invoiceDate: string | null
   poNumber: string | null
+  /** 'credit_memo' when the whole document is a credit note / return. */
+  documentType?: 'invoice' | 'credit_memo' | null
 
   // Financial header
   subtotal: number | null
@@ -920,6 +953,9 @@ export interface OcrResult {
   // image CLOCKWISE so its text reads upright. This IS the orientation the bbox
   // coordinates are expressed in, so the viewer rotates the display to match.
   pageRotations: number[]
+
+  /** 1-based pages that could not be read (long-PDF page-by-page fallback only). */
+  unreadPages?: number[]
 }
 
 // ── JSON parsing & normalization ──────────────────────────────────────────────
@@ -1019,7 +1055,10 @@ export function parseOcrResponse(rawText: string): OcrResult {
   return {
     supplierName:    asStr(parsed.supplierName),
     invoiceNumber:   asStr(parsed.invoiceNumber),
-    invoiceDate:     asStr(parsed.invoiceDate),
+    // A date that is not a real YYYY-MM-DD day ("19/11/2025", "2026-02-31") is
+    // dropped rather than stored — the person fills it in on the review screen.
+    invoiceDate:     cleanIsoDay(parsed.invoiceDate),
+    documentType:    parsed.documentType === 'credit_memo' ? 'credit_memo' : 'invoice',
     poNumber:        asStr(parsed.poNumber),
     subtotal:        asNum(parsed.subtotal),
     discount:        asNum(parsed.discount),
@@ -1183,8 +1222,56 @@ export async function extractInvoiceFromImage(
   return extractInvoiceFromImages([{ base64: base64Data, mediaType }])
 }
 
+/** True when a scan failed because the answer was cut off (out of room). */
+export function isTruncatedScanError(err: unknown): boolean {
+  return /truncated/i.test(err instanceof Error ? err.message : String(err))
+}
+
+/** Pages read at once by the long-PDF fallback (in flight together). */
+const PDF_PAGE_CONCURRENCY = 4
+
 // ── PDF — send as document to Claude (handles multi-page natively) ──
+// A long PDF can run out of answer room in one read (truncated JSON). Then the
+// PDF is split into single pages, each read on its own, and the lines stitched
+// back in page order (mergeChunkResults). Pages that still fail are listed in
+// `unreadPages` so the scan can tell the person which page to check.
 export async function extractInvoiceFromPdf(
+  pdfBuffer: Buffer,
+  supplierName?: string | null,
+  learning = false,
+  savedFormatNotes?: string | null
+): Promise<OcrResult> {
+  try {
+    return await extractPdfOnce(pdfBuffer, supplierName, learning, savedFormatNotes)
+  } catch (err) {
+    if (!isTruncatedScanError(err)) throw err
+    let pages: Awaited<ReturnType<typeof splitPdf>>
+    try {
+      pages = await splitPdf(pdfBuffer, 1)
+    } catch (splitErr) {
+      console.error('[ocr] PDF truncated and could not be split into pages:', splitErr)
+      throw err
+    }
+    if (pages.length <= 1) throw err
+    console.warn(`[ocr] PDF read truncated — reading its ${pages.length} pages one by one`)
+    const settled = await mapLimited(pages, PDF_PAGE_CONCURRENCY, p =>
+      extractPdfOnce(p.bytes, supplierName, learning, savedFormatNotes))
+    settled.forEach((r, i) => {
+      if (r.status === 'rejected') console.error(`[ocr] PDF page ${pages[i].start + 1} failed:`, r.reason)
+    })
+    const merged = mergeChunkResults(settled.map((r, i) => ({
+      range: { start: pages[i].start, end: pages[i].end },
+      result: r.status === 'fulfilled' ? r.value : null,
+    })))
+    if (!merged) {
+      const first = settled.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined
+      throw new Error(`Page-by-page PDF read failed for every page: ${first?.reason instanceof Error ? first.reason.message : String(first?.reason ?? err)}`)
+    }
+    return merged
+  }
+}
+
+async function extractPdfOnce(
   pdfBuffer: Buffer,
   supplierName?: string | null,
   learning = false,
@@ -1316,7 +1403,8 @@ export async function quickExtractMeta(
     '- invoiceNumber: transcribe EXACTLY and ONLY the characters you can clearly read. If ANY character is uncertain ' +
     '(blur, dot-matrix print, glare, small size), give your best reading but set numberConfidence to "low". Never invent digits.\n' +
     '- supplierConfidence "low" if the name is cut off, partially visible, or inferred rather than read.\n' +
-    '- invoiceDate: only if clearly legible, else null.'
+    '- invoiceDate: only if clearly legible, else null. Read it in the supplier\'s own printed format (DD/MM vs MM/DD — ' +
+    'use a month name, a column label or a day over 12 to tell), then output YYYY-MM-DD only.'
 
   const ft = fileType.toLowerCase()
   let content: Anthropic.MessageParam['content']
@@ -1363,7 +1451,7 @@ export async function quickExtractMeta(
     const j = JSON.parse(text) as Record<string, unknown>
     return {
       supplierName:  typeof j.supplierName  === 'string' ? j.supplierName  : null,
-      invoiceDate:   typeof j.invoiceDate   === 'string' ? j.invoiceDate   : null,
+      invoiceDate:   cleanIsoDay(j.invoiceDate),
       invoiceNumber: typeof j.invoiceNumber === 'string' ? j.invoiceNumber : null,
       pageType: j.pageType === 'first_page' || j.pageType === 'continuation' ? j.pageType : 'unknown',
       // Conservative: only an explicit "high" earns trust — anything else

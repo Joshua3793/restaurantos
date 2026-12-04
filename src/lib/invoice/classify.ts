@@ -107,3 +107,15 @@ export function isBridgeable(item: ScanItem): boolean {
   const v = classifyDimensionRelationship(item).verdict
   return v === 'DENSITY_BRIDGE' || v === 'PACK_BRIDGE'
 }
+
+// ── Charge lines (deposits, fuel, delivery) ──────────────────────────────────
+// Wording a supplier prints on a line that is a fee, not a product. Used only to
+// SUGGEST "Charge" on an unlinked line — the reviewer still taps it.
+const CHARGE_WORDS = /\b(deposits?|dep\b|fuel|surcharge|delivery|freight|shipping|crate|pallet|bottle|keg|container|empties|environment(al)?|eco[- ]?fee|recycl\w*|handling|service charge|min(imum)?\.? order)\b/i
+
+/** True when an unlinked line reads like a charge (e.g. "BOTTLE DEPOSIT", "FUEL SURCHARGE"). */
+export function looksLikeCharge(item: Pick<ScanItem, 'rawDescription' | 'matchedItemId' | 'action'>): boolean {
+  if (item.action === 'CHARGE' || item.action === 'SKIP') return false
+  if (item.matchedItemId && item.action !== 'PENDING') return false
+  return CHARGE_WORDS.test(item.rawDescription ?? '')
+}

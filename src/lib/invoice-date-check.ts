@@ -14,21 +14,45 @@
 //   • the date is after today (an invoice can't be billed in the future).
 // When only the YEAR looks wrong — the same month and day in a neighbouring year is
 // within FAR_DAYS of upload and not in the future — we offer that date as a fix.
+//
+// A third: day and month read the wrong way round (11/03 read as March 11 when the
+// supplier prints DD/MM). When the read date is more than SWAP_MIN_DAYS from upload
+// but swapping day and month lands within SWAP_NEAR_DAYS of it (and not in the
+// future), we flag it with the swapped date in `swapSuggestion` — even when the
+// read date is inside FAR_DAYS (kind 'swap').
 
 import { prepDayKey } from './prep-day'
 
 export const FAR_DAYS = 45
+/** A day/month swap is only suspected when the read date is this far from upload… */
+export const SWAP_MIN_DAYS = 20
+/** …and the swapped date lands this close to it. */
+export const SWAP_NEAR_DAYS = 10
 const DAY_MS = 86_400_000
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/
 
 export interface InvoiceDateIssue {
-  kind: 'future' | 'far'
+  kind: 'future' | 'far' | 'swap'
   /** Whole days from the upload day to the invoice date (negative = before upload). */
   daysFromUpload: number
   /** 'YYYY-MM-DD' the upload happened on (restaurant day). */
   uploadDay: string
   /** Same month/day in a better year, when only the year looks wrong. */
   suggestion: string | null
+  /** Day and month swapped, when that lands right by the upload day. */
+  swapSuggestion: string | null
+}
+
+/** True for a real calendar day written exactly 'YYYY-MM-DD' (no 2026-02-31). */
+export function isIsoDay(v: unknown): v is string {
+  return typeof v === 'string' && dayNum(v) !== null
+}
+
+/** The OCR's date if it is a real 'YYYY-MM-DD' day, else null. */
+export function cleanIsoDay(v: unknown): string | null {
+  if (typeof v !== 'string') return null
+  const t = v.trim()
+  return isIsoDay(t) ? t : null
 }
 
 function dayNum(key: string): number | null {
@@ -59,14 +83,28 @@ export function checkInvoiceDate(
   const daysFromUpload = inv - up
   const future = inv > today
   const far = Math.abs(daysFromUpload) > FAR_DAYS
-  if (!future && !far) return null
+  const swapSuggestion = Math.abs(daysFromUpload) > SWAP_MIN_DAYS
+    ? suggestSwap(invoiceDate, up, today)
+    : null
+  if (!future && !far && !swapSuggestion) return null
 
   return {
-    kind: future ? 'future' : 'far',
+    kind: future ? 'future' : far ? 'far' : 'swap',
     daysFromUpload,
     uploadDay,
-    suggestion: suggestYear(invoiceDate, up, today),
+    suggestion: future || far ? suggestYear(invoiceDate, up, today) : null,
+    swapSuggestion,
   }
+}
+
+/** Day and month swapped, if that is a real day near the upload and not in the future. */
+function suggestSwap(invoiceDate: string, up: number, today: number): string | null {
+  const m = DATE_ONLY.exec(invoiceDate)!
+  if (m[2] === m[3]) return null
+  const key = `${m[1]}-${m[3]}-${m[2]}`
+  const n = dayNum(key)
+  if (n === null || n > today) return null
+  return Math.abs(n - up) <= SWAP_NEAR_DAYS ? key : null
 }
 
 /** Same month/day in the upload year or either side of it, if that fixes it. */
@@ -88,10 +126,13 @@ function suggestYear(invoiceDate: string, up: number, today: number): string | n
 
 /** One plain sentence for the warning. */
 export function describeInvoiceDateIssue(invoiceDate: string, issue: InvoiceDateIssue): string {
+  const swap = issue.swapSuggestion
+    ? ` Day and month may be the wrong way round — ${issue.swapSuggestion} is right by the upload day.`
+    : ''
   if (issue.kind === 'future') {
-    return `This invoice is dated ${invoiceDate}, which is in the future. Its spend will land in the wrong food-cost period.`
+    return `This invoice is dated ${invoiceDate}, which is in the future. Its spend will land in the wrong food-cost period.${swap}`
   }
   const n = Math.abs(issue.daysFromUpload)
   const side = issue.daysFromUpload < 0 ? 'before' : 'after'
-  return `This invoice is dated ${invoiceDate}, ${n} days ${side} it was uploaded (${issue.uploadDay}). Its spend will land in that period.`
+  return `This invoice is dated ${invoiceDate}, ${n} days ${side} it was uploaded (${issue.uploadDay}). Its spend will land in that period.${swap}`
 }

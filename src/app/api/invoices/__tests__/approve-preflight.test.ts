@@ -35,6 +35,8 @@ const cilLine = () => line({
   id: 'cil-line', rawDescription: 'CILANTRO CLEAN WASH FRES', matchedItemId: 'cil', matchedItem: cilantro,
   rawQty: '1', rawUnit: 'CS', rawUnitPrice: '9.5', rawLineTotal: '9.5', pricingMode: 'per_case',
   invoicePackQty: '1', invoicePackSize: '1', invoicePackUOM: 'LB',
+  // a confirmed link (tier 1 / hand-linked) — only those teach an alias
+  matchConfidence: 'HIGH', matchScore: 100,
 })
 
 // Cleveland Meats' bison: "15.775 @ $25", no unit anywhere on the line.
@@ -121,7 +123,10 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/rc-scope', () => ({ assertRcWritable: async () => {} }))
 vi.mock('@/lib/supplier-matcher', () => ({ learnAlias: async () => {} }))
 const saveAliasCalls: Row[] = []
-vi.mock('@/lib/invoice-matcher', () => ({ saveAlias: async (a: Row) => { saveAliasCalls.push(a) } }))
+vi.mock('@/lib/invoice-matcher', async (importActual) => ({
+  ...(await importActual<typeof import('@/lib/invoice-matcher')>()),
+  saveAlias: async (a: Row) => { saveAliasCalls.push(a) },
+}))
 vi.mock('@/lib/recipeCosts', () => ({ propagatePrepCostChanges: async () => [] }))
 vi.mock('@/lib/recipe-costs', () => ({ recalculateRecipeCosts: async () => [] }))
 vi.mock('@/lib/primary-offer', () => ({ ensurePrimary: async () => {} }))
@@ -217,7 +222,7 @@ describe('approve preflight — blocked lines answer 409 and the session stays i
     expect(scanUpdateFor('bison-line')!.data.receivedQtyBase).toBeCloseTo(15775, 6)
     const offerWrite = fns.offerUpdate.mock.calls.map(c => c[0] as Row).find(a => a.where.id === 'box-bison')!
     expect(offerWrite.data.pricing).toEqual({ mode: 'RATE', rate: 25, rateUnit: 'kg' })
-    expect(finalSessionWrite()!.data.errorMessage).toBeUndefined()
+    expect(finalSessionWrite()!.data.errorMessage).toBeNull()   // no approve note → scan notes cleared
   })
 
   it('4. bison under a PACK box on an item counted in g at $0.025/g → PRICE_IMPLAUSIBLE; confirmed → written', async () => {

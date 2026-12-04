@@ -27,7 +27,9 @@ interface SupplierOpt { id: string; name: string }
 interface Props {
   sessionId: string
   onClose: () => void       // keep the batch (session stays GROUPING, draft saved)
-  onDone: () => void        // split committed + process fired for every invoice
+  /** Split committed. The PAGE starts reading these invoices (its queue, two
+   *  at a time) so closing this sheet never strands one. */
+  onDone: (sessionIds: string[]) => void
   onDiscarded: () => void   // the whole batch was deleted
 }
 
@@ -404,13 +406,16 @@ export function InvoiceGroupingModal({ sessionId, onClose, onDone, onDiscarded }
         }),
       })
       const j = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(j.error ?? `Split failed (${res.status})`)
-      for (const id of j.sessionIds as string[]) {
-        fetch(`/api/invoices/sessions/${id}/process`, { method: 'POST' }).catch(() => {})
+      if (!res.ok) {
+        throw new Error(j.error
+          ? `Couldn't save the invoices (${String(j.error).replace(/[.\s]+$/, '')}) — tap Confirm again.`
+          : "Couldn't save the invoices — check the wifi and tap Confirm again.")
       }
-      onDone()
+      onDone(Array.isArray(j.sessionIds) ? (j.sessionIds as string[]) : [])
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(e instanceof TypeError
+        ? "Couldn't save the invoices — check the wifi and tap Confirm again."
+        : e instanceof Error ? e.message : String(e))
       setConfirming(false)
     }
   }

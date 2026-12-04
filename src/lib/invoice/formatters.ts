@@ -3,7 +3,7 @@
 
 import type { ScanItem } from '@/components/invoices/types'
 import { formatCurrency as baseFmt } from '@/lib/utils'
-import { derivePricingMode, isWeightVolUOM } from './predicates'
+import { derivePricingMode, isCatchweight, isWeightVolUOM, shippedMeasure, shippedCases } from './predicates'
 
 // Re-export the existing currency formatter so callers import from one place.
 export { formatCurrency } from '@/lib/utils'
@@ -20,19 +20,21 @@ export function formatQuantity(value: number, uom: string): string {
 //   per_weight: "4 cs · 10 lb nominal"  |  "1 cs · 3 lb nominal · 3.20 lb received"
 export function formatPackSummary(item: ScanItem): string {
   const mode  = derivePricingMode(item)
-  const qty   = item.rawQty           ? Number(item.rawQty)           : null
   const pq    = item.invoicePackQty   ? Number(item.invoicePackQty)   : null
   const ps    = item.invoicePackSize  ? Number(item.invoicePackSize)  : null
   const pUOM  = item.invoicePackUOM   ?? null
 
   if (mode === 'per_weight') {
-    const rateUOM    = item.rateUOM ?? item.qtyOrderedUOM ?? 'lb'
+    const rateUOM    = item.rateUOM ?? item.totalQtyUOM ?? 'lb'
     const nominal    = item.nominalWeight ? Number(item.nominalWeight) : (pq && ps ? pq * ps : null)
-    const measured   = item.qtyOrdered   ? Number(item.qtyOrdered)   : (item.totalQty ? Number(item.totalQty) : null)
+    // Cases are cases and weight is weight: qtyOrdered holds CASES, the weight
+    // shipped lives in totalQty ("2 cs · 21.40 lb received", never "2.00 lb").
+    const cases      = shippedCases(item)
+    const measured   = shippedMeasure(item)
     const parts: string[] = []
-    if (qty)     parts.push(`${qty} cs`)
+    if (cases)   parts.push(`${cases.qty} ${cases.uom}`)
     if (nominal) parts.push(`${nominal} ${rateUOM} nominal`)
-    if (measured && item.isCatchweight) parts.push(`${measured.toFixed(2)} ${rateUOM} received`)
+    if (measured && isCatchweight(item)) parts.push(`${measured.qty.toFixed(2)} ${measured.uom ?? rateUOM} received`)
     return parts.join(' · ') || '—'
   }
 
@@ -55,10 +57,10 @@ export function formatRateLabel(item: ScanItem): string | null {
 
   if (mode === 'per_weight') {
     if (!item.rate || !item.rateUOM) return null
-    const qty    = item.qtyOrdered ?? item.totalQty
-    const qtyUOM = item.qtyOrderedUOM ?? item.rateUOM
-    const rate   = `${baseFmt(Number(item.rate))}/${item.rateUOM}`
-    return qty ? `${rate} · ${Number(qty).toFixed(2)} ${qtyUOM}` : rate
+    // The rate is charged on the weight shipped — never on the case count.
+    const shipped = shippedMeasure(item)
+    const rate    = `${baseFmt(Number(item.rate))}/${item.rateUOM}`
+    return shipped ? `${rate} · ${shipped.qty.toFixed(2)} ${shipped.uom ?? item.rateUOM}` : rate
   }
 
   // per_case: suppress when qty === 1 (rate = total, redundant)
@@ -72,9 +74,10 @@ export function formatRateLabel(item: ScanItem): string | null {
 export function formatCheckFormula(item: ScanItem): string | null {
   const mode = derivePricingMode(item)
   if (mode === 'per_weight') {
-    if (!item.rate || !item.qtyOrdered) return null
-    const total = Number(item.rate) * Number(item.qtyOrdered)
-    return `${Number(item.qtyOrdered).toFixed(2)} × ${baseFmt(Number(item.rate))} = ${baseFmt(total)}`
+    const shipped = shippedMeasure(item)
+    if (!item.rate || !shipped) return null
+    const total = Number(item.rate) * shipped.qty
+    return `${shipped.qty.toFixed(2)} × ${baseFmt(Number(item.rate))} = ${baseFmt(total)}`
   }
   if (!item.rawQty || !item.rawUnitPrice) return null
   const qty   = Number(item.rawQty)

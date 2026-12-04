@@ -9,11 +9,11 @@ import {
 } from 'lucide-react'
 import type { ScanItem, LineItemAction } from '@/components/invoices/types'
 import { Pill, VariancePill, ModeToggle } from './atoms'
-import { computeLineMath, computeNormalisedPrices } from '@/lib/invoice/calculations'
+import { computeLineMath, computeNormalisedPrices, TIE_OUT_TOLERANCE, type InvoiceTieOut } from '@/lib/invoice/calculations'
 import { formatCurrency } from '@/lib/invoice/formatters'
 import { derivePricingMode } from '@/lib/invoice/predicates'
 import { FILTER_LABELS, type FilterKey, type SortMode } from '@/lib/invoice/filters'
-import { PACK_UOMS } from '@/lib/utils'
+import { PACK_UOMS, formatPricePerBase } from '@/lib/utils'
 import { canonicalUom } from '@/lib/uom'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -72,15 +72,6 @@ export function matchPatchFromResult(result: InventorySearchResult, action: Line
     matchConfidence: 'HIGH',
     matchScore: 100,
   }
-}
-
-export type ReconcileResult = {
-  sumOfLines: number
-  invoiceSubtotal: number | null
-  delta: number
-  status: 'match' | 'mismatch' | 'unknown'
-  suggestedFixItemId: string | null
-  suggestedFixValue: number | null
 }
 
 // ─── LineAmounts ──────────────────────────────────────────────────────────────
@@ -237,7 +228,7 @@ export function LinkPicker({
               <div className="flex-1 min-w-0">
                 <div className="text-[13px] font-medium text-ink">{r.itemName}</div>
                 <div className="text-[11px] text-ink-3 mt-0.5 tabular-nums">
-                  {formatCurrency(r.pricePerBaseUnit)}/{r.baseUnit}
+                  {formatPricePerBase(Number(r.pricePerBaseUnit), r.baseUnit)}
                   {r.category ? ` · ${r.category}` : ''}
                 </div>
               </div>
@@ -340,8 +331,9 @@ export function CaseStructureEditor({
           {costPerUnit !== null && (
             <>
               <span className="text-line-2">·</span>
-              <span className="text-ink-4">cost per {pUOM}:</span>
-              <strong className="text-ink">{formatCurrency(costPerUnit)}</strong>
+              <span className="text-ink-4">cost:</span>
+              {/* $/kg or $/L, never "$0.01/g" for every weight item. */}
+              <strong className="text-ink">{formatPricePerBase(costPerUnit, canonicalUom(pUOM) || pUOM)}</strong>
             </>
           )}
         </div>
@@ -361,6 +353,8 @@ export function InvoiceMathFields({
   onMode,
   onChange,
   assumedUnit,
+  mathAccepted,
+  onKeepAsIs,
 }: {
   item: ScanItem
   mode: 'per_case' | 'per_weight'
@@ -373,6 +367,10 @@ export function InvoiceMathFields({
    *  answer approve uses) and its plain-English note, shown while the line has no
    *  unit of its own. */
   assumedUnit?: { unit: string; note: string | null }
+  /** The reviewer kept the printed line total although qty × price disagrees. */
+  mathAccepted?: boolean
+  /** "Keep the printed total" — accepts the line as printed (clears its math issue). */
+  onKeepAsIs?: () => void
 }) {
   // Per-case fields
   const [qty,       setQty]       = useState(item.rawQty          ? String(Number(item.rawQty))          : '')
@@ -424,7 +422,7 @@ export function InvoiceMathFields({
   // after the user edits a field. An OCR mismatch the user hasn't touched is
   // exactly the case that needs the loud fix panel (it's what the attention
   // strip's "fix ↓" jumps to); gating it behind edits kept it hidden on load.
-  const showPanel = !panelDismissed && math !== null && !math.matches
+  const showPanel = !panelDismissed && !mathAccepted && math !== null && !math.matches
 
   // Reset dismiss when item changes
   useEffect(() => { setPanelDismissed(false); setEdited(new Set()) }, [item.id])
@@ -589,6 +587,10 @@ export function InvoiceMathFields({
             <span className="flex items-center gap-1 text-green-text font-medium">
               <Check size={12} /> matches invoice
             </span>
+          ) : mathAccepted ? (
+            <span className="flex items-center gap-1 text-green-text font-medium">
+              <Check size={12} /> kept as printed
+            </span>
           ) : (
             <span className="flex items-center gap-1 text-gold-2">
               <AlertTriangle size={12} /> {formatCurrency(Math.abs(math.delta))} off
@@ -630,7 +632,7 @@ export function InvoiceMathFields({
             }
             setPanelDismissed(true)
           }}
-          onKeepAsIs={() => setPanelDismissed(true)}
+          onKeepAsIs={() => { onKeepAsIs?.(); setPanelDismissed(true) }}
         />
       )}
     </div>
@@ -650,7 +652,7 @@ export function MismatchPanel({
 }: {
   computed: number
   entered: number
-  suggestedValue?: number | null   // from reconcileInvoiceTotals (invoice-level suggestion)
+  suggestedValue?: number | null   // optional invoice-level suggestion
   onAcceptComputed: () => void
   onRevertPrice: () => void
   onKeepAsIs: () => void
@@ -712,79 +714,149 @@ export function MismatchPanel({
           onClick={onKeepAsIs}
           className="underline underline-offset-2 hover:text-gold-2 transition-colors"
         >
-          keep as-is and flag for review
+          keep the printed total
         </button>{' '}
-        — discrepancy stays on invoice-level math check.
+        — the paper is right; the line is approved at {formatCurrency(entered)}.
       </div>
     </div>
   )
 }
 
-// ─── ReconcileBanner ──────────────────────────────────────────────────────────
-// Subtle amber collapsible banner in the invoice header when sum-of-lines
-// doesn't match the OCR'd subtotal.
+// ─── TieOutStrip ──────────────────────────────────────────────────────────────
+// "Does it add up?" — the strip at the top of the drawer. Every line (skipped
+// ones included) + charges + tax − discount against the printed total, green
+// within $1.00, red with the gap otherwise. Every printed figure is editable in
+// place (a misread tax or total is fixed here, then saved to the invoice).
 
-export function ReconcileBanner({
-  reconciliation,
-  onRecheck,
-}: {
-  reconciliation: ReconcileResult
-  onRecheck?: () => void
+export type HeaderMoneyKey =
+  | 'subtotal' | 'tax' | 'gst' | 'pst' | 'hst'
+  | 'fuelSurcharge' | 'freight' | 'minimumOrderFee' | 'discount' | 'total'
+
+export type HeaderMoneyPatch = Partial<Record<HeaderMoneyKey, number | null>> & {
+  otherCharges?: Array<{ label: string; amount: number }> | null
+}
+
+export type HeaderMoneyValues = Partial<Record<HeaderMoneyKey, string | number | null>> & {
+  otherCharges?: Array<{ label: string; amount: number }> | null
+}
+
+const toNum = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+function MoneyField({ label, value, onCommit }: {
+  label: string
+  value: number | null
+  onCommit: (v: number | null) => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState(value !== null ? value.toFixed(2) : '')
+  useEffect(() => { setDraft(value !== null ? value.toFixed(2) : '') }, [value])
+  const commit = () => {
+    const next = draft.trim() === '' ? null : Number(draft)
+    if (next !== null && !Number.isFinite(next)) { setDraft(value !== null ? value.toFixed(2) : ''); return }
+    const rounded = next === null ? null : Math.round(next * 100) / 100
+    if (rounded !== value) onCommit(rounded)
+  }
+  return (
+    <label className="flex flex-col gap-1 min-w-0">
+      <span className="font-mono text-[10px] uppercase tracking-[0.04em] text-ink-4">{label}</span>
+      <div className="flex items-center gap-1 h-8 px-2 border border-line rounded bg-paper focus-within:border-blue focus-within:ring-[3px] focus-within:ring-blue/10">
+        <span className="text-ink-4 text-[12px]">$</span>
+        <input
+          type="number" step="any" inputMode="decimal"
+          value={draft}
+          placeholder="—"
+          onChange={e => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+          aria-label={label}
+          className="flex-1 min-w-0 bg-transparent border-none outline-none text-[13px] font-medium tabular-nums"
+        />
+      </div>
+    </label>
+  )
+}
 
-  if (reconciliation.status !== 'mismatch') return null
+export function TieOutStrip({
+  tie,
+  values,
+  onSave,
+}: {
+  tie: InvoiceTieOut
+  values: HeaderMoneyValues
+  onSave: (patch: HeaderMoneyPatch) => void
+}) {
+  const [open, setOpen] = useState(tie.status === 'short' || tie.status === 'over')
+  const ok      = tie.status === 'ok'
+  const off     = tie.status === 'short' || tie.status === 'over'
+  const hasSplitTax = ['gst', 'pst', 'hst'].some(k => toNum(values[k as HeaderMoneyKey]) !== null)
+  const others  = Array.isArray(values.otherCharges) ? values.otherCharges : []
 
-  const { delta, sumOfLines, invoiceSubtotal } = reconciliation
+  const tone = ok ? 'bg-green-soft text-green-text' : off ? 'bg-red-soft text-red-text' : 'bg-bg text-ink-3'
+
+  const field = (key: HeaderMoneyKey, label: string) => (
+    <MoneyField key={key} label={label} value={toNum(values[key])} onCommit={v => onSave({ [key]: v })} />
+  )
 
   return (
-    <div className="mt-[13px] bg-gold-soft/80 border-l-2 border-gold-2 rounded-r-lg overflow-hidden">
-      {/* Summary row */}
-      <button
-        type="button"
-        onClick={() => setOpen(o => !o)}
-        className="w-full flex items-center gap-2.5 px-3 py-2 text-[12px] text-gold-2 hover:bg-gold-soft/50 transition-colors text-left"
-      >
-        <AlertTriangle size={14} className="text-gold-2 shrink-0" />
-        <span className="flex-1">
-          <strong>{formatCurrency(Math.abs(delta))} mismatch</strong>
-          {' '}— sum of lines doesn&apos;t tie to invoice subtotal.
-          {reconciliation.suggestedFixItemId && ' 1 line flagged.'}
+    <div className={`px-[22px] py-2.5 border-b border-line ${tone}`} role="status">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] tabular-nums">
+        {ok ? <Check size={14} className="shrink-0" /> : off ? <AlertTriangle size={14} className="shrink-0" /> : <Info size={14} className="shrink-0" />}
+        <span className="font-mono">
+          Lines {formatCurrency(tie.lines)} · Charges {formatCurrency(tie.charges)} · Tax {formatCurrency(tie.tax)}
+          {tie.discount > 0 && <> · Discount −{formatCurrency(tie.discount)}</>}
+          {' '}= <b className="font-semibold">{formatCurrency(tie.sum)}</b>
+          {' '}vs Invoice total <b className="font-semibold">{tie.printedTotal !== null ? formatCurrency(tie.printedTotal) : '—'}</b>
         </span>
-        <ChevronDown
-          size={14}
-          className={`text-gold-2 shrink-0 transition-transform duration-[180ms] ${open ? 'rotate-180' : ''}`}
-        />
-      </button>
-
-      {/* Expanded breakdown */}
+        <span className="font-semibold">
+          {ok ? '· adds up'
+            : off ? `· ${tie.message}`
+            : '· no printed total to check against'}
+        </span>
+        <span className="flex-1" />
+        <button
+          type="button"
+          onClick={() => setOpen(v => !v)}
+          className="font-mono text-[10.5px] font-semibold px-2.5 py-1 rounded-full bg-paper/70 text-ink-2 border border-line hover:border-ink-4 shrink-0 inline-flex items-center gap-1"
+        >
+          {open ? 'Hide figures' : 'Edit figures'}
+          <ChevronDown size={11} className={open ? 'rotate-180' : ''} />
+        </button>
+      </div>
+      {tie.subtotalNote && (
+        <div className="mt-1 text-[11.5px] text-ink-3">{tie.subtotalNote}.</div>
+      )}
       {open && (
-        <div className="px-3 pb-3 pt-0 text-[12px] text-gold-2 border-t border-[#fcd34d]/60/50 tabular-nums">
-          <div className="space-y-0 leading-[1.9] mt-2">
-            <div className="flex justify-between">
-              <span>Sum of line items</span>
-              <span className="font-medium">{formatCurrency(sumOfLines)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Invoice subtotal</span>
-              <span className="font-medium">{invoiceSubtotal !== null ? formatCurrency(invoiceSubtotal) : '—'}</span>
-            </div>
-            <div className="flex justify-between border-t border-[#fcd34d]/60/60 pt-1 mt-1 font-medium">
-              <span>Δ {delta > 0 ? 'missing' : 'extra'}</span>
-              <span>{formatCurrency(Math.abs(delta))}</span>
-            </div>
-          </div>
-          {onRecheck && (
-            <div className="flex justify-end mt-2">
-              <button
-                type="button"
-                onClick={onRecheck}
-                className="text-[11px] px-2.5 py-1 border border-gold rounded text-gold-2 hover:bg-gold-soft transition-colors"
-              >
-                Recheck OCR
-              </button>
-            </div>
-          )}
+        <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-5 gap-2 text-ink">
+          {field('subtotal', 'Subtotal')}
+          {field('gst', 'GST')}
+          {field('pst', 'PST')}
+          {field('hst', 'HST')}
+          {!hasSplitTax && field('tax', 'Tax')}
+          {field('fuelSurcharge', 'Fuel surcharge')}
+          {field('freight', 'Freight / delivery')}
+          {field('minimumOrderFee', 'Min. order fee')}
+          {field('discount', 'Discount')}
+          {field('total', 'Invoice total')}
+          {others.map((c, idx) => (
+            <MoneyField
+              key={`other-${idx}`}
+              label={c.label || 'Other charge'}
+              value={toNum(c.amount)}
+              onCommit={v => onSave({
+                otherCharges: v === null
+                  ? others.filter((_, i) => i !== idx)
+                  : others.map((o, i) => (i === idx ? { ...o, amount: v } : o)),
+              })}
+            />
+          ))}
+        </div>
+      )}
+      {open && (
+        <div className="mt-2 text-[11px] text-ink-4">
+          Within {formatCurrency(TIE_OUT_TOLERANCE)} counts as adding up. Skipped lines are counted — they are on the paper.
         </div>
       )}
     </div>

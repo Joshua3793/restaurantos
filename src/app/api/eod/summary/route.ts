@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
     // Food cost $ today = purchases dated today (by invoice date, the basis used elsewhere).
     prisma.invoiceScanItem.aggregate({
       where: {
-        approved: true, splitToSessionId: null,
+        approved: true, action: { not: 'CHARGE' }, splitToSessionId: null,
         session: {
           purchaseDate: win,
           // InvoiceSession.revenueCenterId is NULLABLE → location lens also surfaces null rows.

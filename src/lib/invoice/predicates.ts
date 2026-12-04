@@ -36,16 +36,47 @@ export function derivePricingMode(item: ScanItem): 'per_case' | 'per_weight' {
   return 'per_case'
 }
 
+// ── Cases vs weight on a weight-priced line ──────────────────────────────────
+// The scanner puts CASES in qtyOrdered ("2 cs") and the weight actually shipped
+// in totalQty ("21.4 lb"). qtyOrdered is a weight only when its own unit says so.
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+/** The weight (or volume) shipped on the line — what the rate is charged on. */
+export function shippedMeasure(item: ScanItem): { qty: number; uom: string | null } | null {
+  const t = num(item.totalQty)
+  if (t !== null && t > 0) return { qty: t, uom: item.totalQtyUOM ?? item.rateUOM ?? null }
+  const q = num(item.qtyOrdered)
+  if (q !== null && q > 0 && isWeightVolUOM(item.qtyOrderedUOM)) return { qty: q, uom: item.qtyOrderedUOM ?? null }
+  return null
+}
+
+/** The cases (or other containers) on the line — never a weight. */
+export function shippedCases(item: ScanItem): { qty: number; uom: string } | null {
+  const q = num(item.qtyOrdered)
+  if (q !== null && q > 0 && !isWeightVolUOM(item.qtyOrderedUOM)) return { qty: q, uom: item.qtyOrderedUOM || 'cs' }
+  const r = num(item.rawQty)
+  if (r !== null && r > 0 && !isWeightVolUOM(item.rawUnit)) return { qty: r, uom: item.rawUnit || 'cs' }
+  return null
+}
+
 // ── Catchweight ───────────────────────────────────────────────────────────────
-// True when the item was priced by weight AND the actual received weight
-// differs from the nominal pack weight (i.e. qtyOrdered ≠ nominalWeight).
+// True when the item was priced by weight AND the weight shipped differs from
+// the nominal pack weight (nominal × cases) by more than 2% — the scanner's own
+// rule. Compares weight with weight: the old check compared CASES (qtyOrdered)
+// with the nominal weight, so almost every weight-priced line read as catchweight.
 export function isCatchweight(item: ScanItem): boolean {
   if (item.isCatchweight) return true
   if (derivePricingMode(item) !== 'per_weight') return false
-  const actual  = item.qtyOrdered   ? Number(item.qtyOrdered)   : null
-  const nominal = item.nominalWeight ? Number(item.nominalWeight) : null
-  if (actual === null || nominal === null) return false
-  return Math.abs(actual - nominal) > 0.01
+  const shipped = shippedMeasure(item)
+  const nominal = num(item.nominalWeight)
+  if (!shipped || nominal === null || nominal <= 0) return false
+  const cases = shippedCases(item)?.qty ?? 1
+  const expected = nominal * cases
+  return Math.abs(shipped.qty - expected) > expected * 0.02
 }
 
 // ── Dimension conflict ────────────────────────────────────────────────────────
@@ -65,8 +96,13 @@ export function hasPriceChange(item: ScanItem, thresholdPct = 3): boolean {
 }
 
 // ── Unlinked ──────────────────────────────────────────────────────────────────
+/** A line that never reaches stock: skipped (detergent, gloves) or a charge (deposit, fuel). */
+export function isNonStockLine(item: Pick<ScanItem, 'action'>): boolean {
+  return item.action === 'SKIP' || item.action === 'CHARGE'
+}
+
 export function isUnlinked(item: ScanItem): boolean {
-  if (item.action === 'SKIP') return false
+  if (isNonStockLine(item)) return false
   // CREATE_NEW only counts as a decision when the user actually configured
   // the new item (newItemData from the AddNewItemModal). Legacy scan items
   // auto-set to CREATE_NEW by the matcher carry no data and still need one.
@@ -80,30 +116,38 @@ export function isUnlinked(item: ScanItem): boolean {
 }
 
 // ── Math check ────────────────────────────────────────────────────────────────
+/** How far qty × price may sit from the printed line total and still match:
+ *  half a cent of rounding per unit, plus a cent — never under $0.02. 36 × $1.29
+ *  printed as $46.50 (the supplier rounds a per-unit price) is not a misread. */
+export function lineMathTolerance(qty: number): number {
+  const q = Number.isFinite(qty) ? Math.abs(qty) : 0
+  return Math.max(0.02, q * 0.005 + 0.01)
+}
+
 // True when the computed qty × price does not match the scanned line total
-// within a $0.02 tolerance.
+// within lineMathTolerance.
 export function hasMathCheck(item: ScanItem): boolean {
-  if (item.action === 'SKIP') return false
+  if (isNonStockLine(item)) return false
   const mode = derivePricingMode(item)
 
   let computed: number
+  let qty: number
   if (mode === 'per_weight') {
     // Use totalQty (actual delivered weight), not qtyOrdered (cases ordered).
     // These differ for catchweight items: rate × totalQty = lineTotal, not rate × qtyOrdered.
     if (!item.rate || !item.totalQty) return false
-    computed = Number(item.rate) * Number(item.totalQty)
+    qty = Number(item.totalQty)
+    computed = Number(item.rate) * qty
   } else {
     if (!item.rawUnitPrice || !item.rawQty) return false
     // per_case: the printed unit price is the CASE price, so the line total is
-    // simply cases × case-price (qty × price). The old per-PKG/per-UOM split was
-    // a rawPriceType concept, abolished with the mode-first OCR model.
-    const price = Number(item.rawUnitPrice)
-    const qty   = Number(item.rawQty)
-    computed = qty * price
+    // simply cases × case-price (qty × price).
+    qty = Number(item.rawQty)
+    computed = qty * Number(item.rawUnitPrice)
   }
 
   if (!item.rawLineTotal) return false
-  return Math.abs(computed - Number(item.rawLineTotal)) > 0.02
+  return Math.abs(computed - Number(item.rawLineTotal)) > lineMathTolerance(qty)
 }
 
 // ── Trust check ───────────────────────────────────────────────────────────────
@@ -111,7 +155,7 @@ export function hasMathCheck(item: ScanItem): boolean {
 // can write a price: Claude flagged the OCR as low-confidence, or the link is
 // only a fuzzy MEDIUM match that would auto-update the price.
 export function needsTrustCheck(item: ScanItem): boolean {
-  if (item.action === 'SKIP') return false
+  if (isNonStockLine(item)) return false
   if (item.ocrConfidence === 'low') return true
   return (
     item.matchConfidence === 'MEDIUM' &&
@@ -124,7 +168,7 @@ export function needsTrustCheck(item: ScanItem): boolean {
 export type Accent = 'danger' | 'warn' | 'info' | 'success' | null
 
 export function pickAccent(item: ScanItem): Accent {
-  if (item.action === 'SKIP') return null
+  if (isNonStockLine(item)) return null
   if (isUnlinked(item))         return 'danger'
   if (hasDimensionConflict(item)) return 'danger' // hard, unresolvable blocker
   if (isBridgeable(item))         return 'info'   // recoverable bridge — blue, not red

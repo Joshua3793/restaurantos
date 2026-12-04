@@ -8,7 +8,7 @@ import { ArrowRight, Check, AlertTriangle } from 'lucide-react'
 import { IssueBadge, ActButton, VariancePill, type IssueKind } from './atoms'
 import { useDrawerContext } from './context'
 import { computeNormalisedPrices } from '@/lib/invoice/calculations'
-import { classifyDimensionRelationship, bridgeUnitOptions, isValidBridgeUnit } from '@/lib/invoice/classify'
+import { classifyDimensionRelationship, bridgeUnitOptions, isValidBridgeUnit, looksLikeCharge } from '@/lib/invoice/classify'
 import { costDriftWithinBand } from '@/lib/invoice/cost-sanity'
 import { buildOffer, scanItemToOfferInput } from '@/lib/invoice/offer'
 import { dimensionOf } from '@/lib/item-model'
@@ -19,6 +19,7 @@ import {
   type SupplierRef, type ApproveBlock, type UnitCheck,
 } from '@/lib/invoice/resolution'
 import { isNewSupplierForItem } from '@/lib/invoice/new-supplier'
+import { isCreditScanLine, creditLineNotice } from '@/lib/invoice/credit-line'
 import type { ScanItem } from '@/components/invoices/types'
 
 // ─── AttentionSummary ──────────────────────────────────────────────────────────
@@ -362,27 +363,105 @@ export function DimensionConflictIssue({
 }
 
 // ─── NewSkuIssue ───────────────────────────────────────────────────────────────
-// The line didn't match any inventory item. Create it, search to link, or skip.
+// The line didn't match any inventory item. Create it, search to link, mark it a
+// charge (deposit / fuel / delivery), or skip.
+
+/** Marking a line a charge drops any suggested link: a charge never touches an
+ *  item's stock, price, cost history or learned wordings. */
+export const CHARGE_PATCH: Partial<ScanItem> = {
+  action: 'CHARGE', matchedItemId: null, matchedItem: null, rcSplit: null,
+}
+
+/** A person confirmed the scanner's suggested item: it becomes a real link, the
+ *  same as picking it from the search (HIGH/100 — what the picker writes), so the
+ *  supplier's wording is learned at approve. */
+export const CONFIRM_SUGGESTION_PATCH: Partial<ScanItem> = {
+  action: 'UPDATE_PRICE', matchConfidence: 'HIGH', matchScore: 100,
+}
+
 
 export function NewSkuIssue({ item, lineId }: { item: ScanItem; lineId: string }) {
   const ctx = useDrawerContext()
+  const chargeLike = looksLikeCharge(item)
+  const chargeBtn = (
+    <ActButton variant={chargeLike ? 'primary' : 'default'} onClick={() => ctx.updateLine(lineId, CHARGE_PATCH)}>
+      It&rsquo;s a charge
+    </ActButton>
+  )
+  // A credit / return is never a new product and never sets a price (approve
+  // refuses it — CREDIT_LINE). Name the item it credits, say plainly that the
+  // stock isn't taken off, and make Skip the main choice (Charge for a credit
+  // on a fee — a deposit returned).
+  if (isCreditScanLine(item)) {
+    const notice = creditLineNotice(item.matchedItemId ? item.matchedItem?.itemName : null)
+    return (
+      <IssueShell
+        kind="sku"
+        label={notice.label}
+        actions={
+          <>
+            <ActButton variant="primary" onClick={() => ctx.updateLine(lineId, { action: 'SKIP' })}>
+              Skip
+            </ActButton>
+            {chargeLike && (
+              <ActButton onClick={() => ctx.updateLine(lineId, CHARGE_PATCH)}>It&rsquo;s a charge</ActButton>
+            )}
+          </>
+        }
+      >
+        {notice.body}
+      </IssueShell>
+    )
+  }
+  // The matcher found a likely item but wasn't sure enough to link it (MEDIUM/LOW
+  // arrive PENDING). One tap confirms it; otherwise search, create, charge or skip.
+  const suggested = item.action === 'PENDING' && item.matchedItemId && item.matchedItem
+    ? item.matchedItem.itemName
+    : null
+  if (suggested) {
+    return (
+      <IssueShell
+        kind="sku"
+        label="Is this the right item?"
+        actions={
+          <>
+            <ActButton variant="primary" onClick={() => ctx.updateLine(lineId, CONFIRM_SUGGESTION_PATCH)}>
+              Yes, it&rsquo;s {suggested}
+            </ActButton>
+            <ActButton onClick={() => ctx.startLinkPicker(lineId)}>Pick another item</ActButton>
+            <ActButton onClick={() => ctx.openCreateNew(item)}>Create new</ActButton>
+            {chargeBtn}
+            <ActButton variant="danger" onClick={() => ctx.updateLine(lineId, { action: 'SKIP' })}>
+              Skip
+            </ActButton>
+          </>
+        }
+      >
+        The scanner thinks &ldquo;{item.rawDescription}&rdquo; is <b className="font-semibold text-ink">{suggested}</b>, but isn&rsquo;t sure. Confirm it before its price goes to inventory.
+      </IssueShell>
+    )
+  }
   return (
     <IssueShell
       kind="sku"
-      label="New ingredient"
+      label={chargeLike ? 'Looks like a charge' : 'New ingredient'}
       actions={
         <>
-          <ActButton variant="primary" onClick={() => ctx.openCreateNew(item)}>
+          {chargeLike && chargeBtn}
+          <ActButton variant={chargeLike ? 'default' : 'primary'} onClick={() => ctx.openCreateNew(item)}>
             Create &ldquo;{item.rawDescription}&rdquo;
           </ActButton>
           <ActButton onClick={() => ctx.startLinkPicker(lineId)}>Search inventory</ActButton>
+          {!chargeLike && chargeBtn}
           <ActButton variant="danger" onClick={() => ctx.updateLine(lineId, { action: 'SKIP' })}>
             Skip (no inventory write)
           </ActButton>
         </>
       }
     >
-      This SKU isn&rsquo;t in your inventory yet. Create it now, or link to an existing item.
+      {chargeLike
+        ? <>This reads like a deposit, fuel or delivery charge. Mark it a charge: it counts in what the invoice cost, and never touches stock or prices.</>
+        : <>This SKU isn&rsquo;t in your inventory yet. Create it now, link to an existing item, or mark it a charge (deposit, fuel, delivery).</>}
     </IssueShell>
   )
 }

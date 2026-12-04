@@ -12,6 +12,14 @@ import { loadBuffer } from '@/lib/invoice-files'
 import { UPLOAD_NEVER_FINISHED } from '@/lib/invoices/inbox-items'
 import { peekPatch, approvedFromSupplierWhere, LEARNING_MIN_APPROVED } from '@/lib/invoice/scan-supplier'
 import type { OcrResult } from '@/lib/invoice-ocr'
+import type { PeekMeta } from '@/lib/invoice-grouping'
+import { cleanIsoDay } from '@/lib/invoice-date-check'
+import { findDuplicate, duplicateNote, DUPLICATE_STATUSES } from '@/lib/invoice/duplicate-check'
+import {
+  scanStart, unreadPagesNote, joinScanNotes,
+  SCAN_FAILED, SCAN_ALREADY_RUNNING, SCAN_ALREADY_READING_CODE, CREDIT_MEMO_NOTE,
+} from '@/lib/invoice/scan-notes'
+import { parseStoredRead, planRetryRead, type RetryPlan } from '@/lib/invoice/scan-retry'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,34 +70,92 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     return NextResponse.json({ error: UPLOAD_NEVER_FINISHED }, { status: 400 })
   }
 
-  // Allow retrying ERROR sessions — reset their files to PENDING
-  if (session.status === 'ERROR') {
-    await prisma.invoiceSession.update({
-      where: { id: params.id },
-      data: { status: 'PROCESSING', errorMessage: null },
-    })
-    await prisma.invoiceFile.updateMany({
-      // Include PROCESSING: a serverless kill can strand files there with no
-      // other reclaim path — the stale-session sweeper in the sessions list
-      // route flips the session to ERROR after 5 min, then this reset runs.
-      where: { sessionId: params.id, ocrStatus: { in: ['ERROR', 'PENDING', 'PROCESSING'] } },
-      data: { ocrStatus: 'PENDING' },
-    })
+  // Refuse a second start while a read is underway (double tap, Retry pressed
+  // during a slow scan) — two reads would each write a full set of lines.
+  const startable = scanStart(session.status, session.files.map(f => f.ocrStatus))
+  if (startable === 'running') {
+    return NextResponse.json({ error: SCAN_ALREADY_RUNNING, code: SCAN_ALREADY_READING_CODE }, { status: 409 })
+  }
+  if (startable === 'not-startable') {
+    return NextResponse.json({ error: `This invoice is ${session.status} — there is nothing to read` }, { status: 409 })
   }
 
-  // Re-fetch files after potential retry reset
+  // Which files this run would read. First time: the pending ones. On Retry of
+  // an ERROR session the run covers EVERY file — the save below replaces all of
+  // the invoice's lines, so a retry that read only the failed pages would wipe
+  // the good ones. A file whose read is stored is reused (src/lib/invoice/scan-retry.ts);
+  // pending, failed, stranded-mid-read or unreadable ones are read again.
+  const retrying = session.status === 'ERROR'
+  const storedReads = new Map(session.files.map(f => [f.id, parseStoredRead(f.ocrRawJson)]))
+  const retryPlan: RetryPlan | null = retrying
+    ? planRetryRead(session.files.map(f => ({ id: f.id, ocrStatus: f.ocrStatus, hasStoredRead: storedReads.get(f.id) != null })))
+    : null
+  const wouldRead = retryPlan
+    ? session.files.filter(f => retryPlan.read.includes(f.id))
+    : session.files.filter(f => f.ocrStatus === 'PENDING')
+  if (wouldRead.some(f => !f.ocrRawJson) && !hasAnthropicKey()) {
+    await prisma.invoiceSession.update({
+      where: { id: params.id },
+      data: { status: 'ERROR', errorMessage: 'ANTHROPIC_API_KEY is not configured.' },
+    })
+    return NextResponse.json({ error: 'ANTHROPIC_API_KEY is not configured.' }, { status: 503 })
+  }
+
+  // ── Claim the session — ONE conditional write, before the slow peek ──────
+  // The write only lands if the row is exactly as read above (same status, same
+  // updatedAt). Two racing requests: Postgres serialises the two updates on the
+  // row, the second re-checks updatedAt (just bumped by the first) and matches
+  // nothing → 409. A request arriving after the claim committed sees its files
+  // mid-read (scanStart → 'running') → 409. The claim marks the files mid-read
+  // in the same transaction, so "claimed" is never half-written.
+  let claimedIds: string[]
+  try {
+    claimedIds = await prisma.$transaction(async tx => {
+      const won = await tx.invoiceSession.updateMany({
+        where: { id: params.id, status: session.status, updatedAt: session.updatedAt },
+        data: { status: 'PROCESSING', ...(retrying ? { errorMessage: null } : {}) },
+      })
+      if (won.count === 0) throw new ClaimLost()
+      if (retryPlan) {
+        // Retry claims EVERY file of the invoice (read above) — COMPLETE ones
+        // included, so a run that failed after its pages were read (matching,
+        // saving, a timeout) is recoverable. Covers PROCESSING too: a serverless
+        // kill can strand files there with no other reclaim path — the
+        // stale-session sweeper flips the session to ERROR after 7 min, then
+        // this runs. Files are marked mid-read in the same transaction as the
+        // session claim, so a second start still sees 'running' → 409.
+        const ids = session.files.map(f => f.id)
+        await tx.invoiceFile.updateMany({
+          where: { sessionId: params.id, id: { in: ids } },
+          data: { ocrStatus: 'PROCESSING' },
+        })
+        return ids
+      }
+      const pending = await tx.invoiceFile.findMany({
+        where: { sessionId: params.id, ocrStatus: 'PENDING' },
+        select: { id: true },
+      })
+      if (pending.length === 0) throw new NothingPending()
+      await tx.invoiceFile.updateMany({
+        where: { id: { in: pending.map(f => f.id) }, ocrStatus: 'PENDING' },
+        data: { ocrStatus: 'PROCESSING' },
+      })
+      return pending.map(f => f.id)
+    })
+  } catch (e) {
+    if (e instanceof ClaimLost) return NextResponse.json({ error: SCAN_ALREADY_RUNNING, code: SCAN_ALREADY_READING_CODE }, { status: 409 })
+    if (e instanceof NothingPending) return NextResponse.json({ error: 'No pending files to process' }, { status: 400 })
+    throw e
+  }
+
   // File order defines OCR page order — bbox.page indexes into this array, and the viewer
   // indexes session.files the same way. Keep all file queries ordered by createdAt asc
   // (inserts are sequential).
   const filesToProcess = await prisma.invoiceFile.findMany({
-    where: { sessionId: params.id, ocrStatus: 'PENDING' },
-    select: { id: true, fileName: true, fileType: true, fileUrl: true, ocrStatus: true, ocrRawJson: true },
+    where: { id: { in: claimedIds } },
+    select: { id: true, fileName: true, fileType: true, fileUrl: true, ocrStatus: true, ocrRawJson: true, peekMeta: true },
     orderBy: { createdAt: 'asc' },
   })
-
-  if (!filesToProcess.length) {
-    return NextResponse.json({ error: 'No pending files to process' }, { status: 400 })
-  }
 
   // The supplier this scan works with. `session` was read before the peek, so
   // it never sees the supplier the peek finds — everything below (learning
@@ -100,9 +166,20 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
   // ── Quick peek: supplier / date / invoice # from the first file (OCR_QUICK_MODEL, Sonnet 4.6) ──
   // This runs before the full OCR so the session list shows identifiable info
   // (e.g. "Metro Foods · 08/05/2026") while Claude is still scanning line items.
-  if (hasAnthropicKey()) {
+  // The sorter already peeked every photo of a batch (InvoiceFile.peekMeta) —
+  // reuse that read instead of paying for (and waiting on) a second one.
+  const firstFile = filesToProcess[0]
+  const storedPeek = firstFile?.peekMeta as unknown as PeekMeta | null
+  const reusablePeek = storedPeek && !storedPeek.error &&
+    (storedPeek.supplierName || storedPeek.invoiceDate || storedPeek.invoiceNumber)
+  if (firstFile && reusablePeek) {
+    const patch = peekPatch(session, { ...storedPeek, invoiceDate: cleanIsoDay(storedPeek.invoiceDate) })
+    if (Object.keys(patch).length) {
+      await prisma.invoiceSession.update({ where: { id: params.id }, data: patch })
+      if (patch.supplierName) scanSupplierName = patch.supplierName
+    }
+  } else if (firstFile && hasAnthropicKey()) {
     try {
-      const firstFile = filesToProcess[0]
       const buf = await loadBuffer(firstFile)
       const quick = await quickExtractMeta(buf, firstFile.fileType, firstFile.fileName)
       const patch = peekPatch(session, quick)
@@ -142,30 +219,31 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     savedFormatNotes = sup?.ocrFormatNotes ?? null
   }
 
-  const needsFreshOcr = filesToProcess.some(f => !f.ocrRawJson)
-  if (needsFreshOcr && !hasAnthropicKey()) {
-    await prisma.invoiceSession.update({
-      where: { id: params.id },
-      data: { status: 'ERROR', errorMessage: 'ANTHROPIC_API_KEY is not configured.' },
-    })
-    return NextResponse.json({ error: 'ANTHROPIC_API_KEY is not configured.' }, { status: 503 })
-  }
+  // Pages that could not be read (1-based, position in the whole invoice) —
+  // surfaced as a plain note so a dropped page never passes silently.
+  const unreadPages: number[] = []
+  const pageNumberById = new Map(session.files.map((f, idx) => [f.id, idx + 1]))
+  // Plain notes for the review screen (unread PDF pages, credit memo, duplicate).
+  const scanNotes: string[] = []
 
   try {
-    // Mark all as PROCESSING up front
-    await prisma.invoiceFile.updateMany({
-      where: { id: { in: filesToProcess.map(f => f.id) } },
-      data: { ocrStatus: 'PROCESSING' },
-    })
-
+    // (Files were marked PROCESSING by the claim above.)
     const sessionMeta: Partial<OcrResult> = {}
     let allOcrItems: OcrResult['lineItems'] = []
 
     // loadBuffer imported from src/lib/invoice-files
 
-    const imageFiles  = filesToProcess.filter(f => !f.ocrRawJson && isImage(f.fileType, f.fileName))
-    const nonImgFiles = filesToProcess.filter(f => !f.ocrRawJson && !isImage(f.fileType, f.fileName))
-    const cachedFiles = filesToProcess.filter(f =>  f.ocrRawJson)
+    // First time: a claimed file with a stored read reuses it, the rest are
+    // read. Retry: the plan decides (reuse / covered by a sibling's read / read).
+    const toRead = (f: { id: string; ocrRawJson: string | null }) =>
+      retryPlan ? retryPlan.read.includes(f.id) : !f.ocrRawJson
+    const imageFiles  = filesToProcess.filter(f => toRead(f) && isImage(f.fileType, f.fileName))
+    const nonImgFiles = filesToProcess.filter(f => toRead(f) && !isImage(f.fileType, f.fileName))
+    const cachedFiles = filesToProcess.filter(f => retryPlan ? retryPlan.reuse.includes(f.id) : !!f.ocrRawJson)
+
+    if (retryPlan && retryPlan.covered.length > 0) {
+      await prisma.invoiceFile.updateMany({ where: { id: { in: retryPlan.covered } }, data: { ocrStatus: 'COMPLETE' } })
+    }
 
     for (const file of cachedFiles) {
       try {
@@ -173,6 +251,11 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
         if (!Array.isArray(result.lineItems)) result.lineItems = []
         mergeResult(result, sessionMeta)
         allOcrItems = [...allOcrItems, ...result.lineItems]
+        // A reused PDF read still names the pages it lost.
+        if (retryPlan) {
+          const lost = unreadPagesNote(result.unreadPages ?? [], session.files.length > 1 ? file.fileName : 'the PDF')
+          if (lost) scanNotes.push(lost)
+        }
         await prisma.invoiceFile.update({ where: { id: file.id }, data: { ocrStatus: 'COMPLETE' } })
       } catch (err) {
         console.error(`[process] Cached OCR JSON corrupt for ${file.fileName}:`, err)
@@ -194,6 +277,15 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       try {
         console.log(`[process] Sending ${imageFiles.length} image(s) in one Claude call`)
         const result = await extractInvoiceFromImages(imagePayloads, scanSupplierName, isLearning, savedFormatNotes)
+        if (retryPlan) {
+          // A retry may read only some of the photos: bbox.page indexes this
+          // call's photos, the viewer indexes the whole invoice — re-index.
+          const pageIndexById = new Map(session.files.map((f, idx) => [f.id, idx]))
+          for (const li of result.lineItems) {
+            const f = li.bbox ? imageFiles[li.bbox.page] : undefined
+            if (li.bbox && f) li.bbox.page = pageIndexById.get(f.id) ?? li.bbox.page
+          }
+        }
         mergeResult(result, sessionMeta)
         allOcrItems = [...allOcrItems, ...result.lineItems]
         // Persist each page's upright rotation (index = position in imageFiles,
@@ -247,6 +339,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
               })
             } else {
               console.error(`[process] Per-page OCR failed for ${imageFiles[i].fileName}:`, r.reason)
+              unreadPages.push(pageNumberById.get(imageFiles[i].id) ?? i + 1)
               await prisma.invoiceFile.update({
                 where: { id: imageFiles[i].id },
                 data: { ocrStatus: 'ERROR' },
@@ -274,6 +367,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
             invoiceNumber: identityMeta.invoiceNumber ?? null,
             invoiceDate:   identityMeta.invoiceDate   ?? null,
             poNumber:      identityMeta.poNumber      ?? null,
+            documentType:  identityMeta.documentType  ?? null,
             lineItems: [],
           } as OcrResult, sessionMeta)
         } else {
@@ -298,6 +392,9 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
             result = await extractInvoiceFromCsv(buf.toString('utf-8'))
           } else {
             result = await extractInvoiceFromPdf(buf, scanSupplierName, isLearning, savedFormatNotes)
+            // Long-PDF fallback read page by page; name any page it lost.
+            const lost = unreadPagesNote(result.unreadPages ?? [], nonImgFiles.length > 1 ? file.fileName : 'the PDF')
+            if (lost) scanNotes.push(lost)
           }
           await prisma.invoiceFile.update({
             where: { id: file.id },
@@ -310,6 +407,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       for (const [i, r] of results.entries()) {
         if (r.status === 'rejected') {
           console.error(`[process] OCR failed for ${nonImgFiles[i].fileName}:`, r.reason)
+          unreadPages.push(pageNumberById.get(nonImgFiles[i].id) ?? i + 1)
           await prisma.invoiceFile.update({ where: { id: nonImgFiles[i].id }, data: { ocrStatus: 'ERROR' } })
         }
       }
@@ -341,12 +439,21 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     // Prefer the OCR-extracted name; fall back to the session's own or the
     // peek's (falling back to the stale `session` would wipe the peek's name).
     const finalSupplierName = sessionMeta.supplierName ?? scanSupplierName
+
+    // A supplier a PERSON chose is kept: a session already linked to a supplier
+    // (picked at upload or fixed on the review screen), or a sorted batch whose
+    // supplier name was confirmed on the sorter card. The scan only fills blanks.
+    const fromSorter = session.files.some(f => f.peekMeta != null)
+    const keepSupplierName = !!session.supplierName && (!!session.supplierId || fromSorter)
+    const savedSupplierName = keepSupplierName ? session.supplierName : finalSupplierName
+
     let autoSupplierId: string | null = null
-    if (finalSupplierName) {
+    if (!session.supplierId && savedSupplierName) {
       // A fuzzy hit links the session as a suggestion only; the spelling is
       // learned when the invoice is approved with it (W6).
-      autoSupplierId = (await matchSupplierByName(finalSupplierName))?.supplierId ?? null
+      autoSupplierId = (await matchSupplierByName(savedSupplierName))?.supplierId ?? null
     }
+    const savedSupplierId = session.supplierId ?? autoSupplierId
 
     let matched: Awaited<ReturnType<typeof matchLineItems>> = []
     try {
@@ -355,53 +462,13 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       // canonical name from the best-known supplier id (session's own, else the
       // name-matched one) so rules/offers keyed by canonical name are visible.
       const canonicalName = finalSupplierName
-        ? await canonicalSupplierName(session.supplierId ?? autoSupplierId, finalSupplierName)
+        ? await canonicalSupplierName(savedSupplierId, finalSupplierName)
         : null
-      matched = await matchLineItems(allOcrItems, finalSupplierName, canonicalName, session.supplierId ?? autoSupplierId ?? null)
-      await prisma.invoiceScanItem.deleteMany({ where: { sessionId: params.id } })
-      if (matched.length > 0) {
-        await prisma.invoiceScanItem.createMany({
-          data: matched.map((item, i) => ({
-            sessionId:          params.id,
-            rawDescription:     item.description,
-            rawQty:             item.qtyShipped ?? item.qtyOrdered ?? null,
-            rawUnit:            item.qtyShippedUOM ?? item.qtyOrderedUOM ?? null,
-            rawUnitPrice:       item.unitPrice ?? null,
-            rawLineTotal:       item.lineTotal ?? null,
-            matchedItemId:      item.matchedItemId,
-            matchConfidence:    item.matchConfidence,
-            matchScore:         item.matchScore,
-            action:             item.action,
-            previousPrice:      item.previousPrice ?? null,
-            newPrice:           item.newPrice ?? null,
-            priceDiffPct:       item.priceDiffPct ?? null,
-            invoicePackQty:     item.invoicePackQty ?? null,
-            invoicePackSize:    item.invoicePackSize ?? null,
-            invoicePackUOM:     item.invoicePackUOM ?? null,
-            totalQty:           item.totalQty    ?? null,
-            totalQtyUOM:        item.totalQtyUOM ?? null,
-            ocrConfidence:      item.confidence       ?? null,
-            ocrNotes:           item.confidenceNotes  ?? null,
-            // Mode-aware fields from the mode-first OCR schema
-            pricingMode:        item.pricingMode       ?? null,
-            pricingModeSignal:  item.pricingModeSignal ?? null,
-            qtyOrdered:         item.qtyOrdered        ?? null,
-            qtyOrderedUOM:      item.qtyOrderedUOM     ?? null,
-            rate:               item.rate              ?? null,
-            rateUOM:            item.rateUOM           ?? null,
-            isCatchweight:      item.isCatchweight     ?? false,
-            nominalWeight:      item.nominalWeight     ?? null,
-            lineCategory:       item.lineCategory      ?? null,
-            supplierItemCode:   item.supplierItemCode  ?? null,
-            taxFlag:            item.taxFlag           ?? null,
-            lineTaxAmount:      item.lineTaxAmount     ?? null,
-            bbox:               item.bbox              ?? Prisma.DbNull,
-            sortOrder:          i,
-          })),
-        })
-      }
+      matched = await matchLineItems(allOcrItems, finalSupplierName, canonicalName, savedSupplierId)
     } catch (err) {
+      // Never land in review with lines missing: a failed match is a failed read.
       console.error('[process] Matching failed:', err)
+      throw new ScanFailure(SCAN_FAILED)
     }
 
     // Sum the split Canadian taxes back into the single InvoiceSession.tax column
@@ -411,48 +478,114 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
         ? taxSum
         : null
 
-    await prisma.invoiceSession.update({
-      where: { id: params.id },
-      data: {
-        status:          'REVIEW',
-        supplierName:    finalSupplierName,
-        invoiceDate:     sessionMeta.invoiceDate   ?? session.invoiceDate,
-        // Sessions from the confirm-grouping flow (their files carry peekMeta;
-        // single-invoice uploads never do) arrive with a HUMAN-CONFIRMED — and
-        // possibly hand-corrected — invoice number on the session row. That
-        // outranks the full OCR's own read of the same header; OCR only fills
-        // the gap when the card had no number.
-        invoiceNumber:   session.files.some(f => f.peekMeta != null)
-          ? session.invoiceNumber ?? sessionMeta.invoiceNumber ?? null
-          : sessionMeta.invoiceNumber ?? session.invoiceNumber,
-        poNumber:        sessionMeta.poNumber        ?? null,
-        subtotal:        sessionMeta.subtotal        ?? null,
-        tax:             taxValue,
-        discount:        sessionMeta.discount        ?? null,
-        fuelSurcharge:   sessionMeta.fuelSurcharge   ?? null,
-        freight:         sessionMeta.freight         ?? null,
-        minimumOrderFee: sessionMeta.minimumOrderFee ?? null,
-        gst:             sessionMeta.gst             ?? null,
-        hst:             sessionMeta.hst             ?? null,
-        pst:             sessionMeta.pst             ?? null,
-        ...(sessionMeta.otherCharges && sessionMeta.otherCharges.length > 0
-          ? { otherCharges: sessionMeta.otherCharges }
-          : {}),
-        total:           sessionMeta.total ?? null,
-        errorMessage:    null,
-        ...(autoSupplierId ? { supplierId: autoSupplierId } : {}),
-      },
-    })
+    // Sessions from the confirm-grouping flow (their files carry peekMeta;
+    // single-invoice uploads never do) arrive with a HUMAN-CONFIRMED — and
+    // possibly hand-corrected — invoice number on the session row. That
+    // outranks the full OCR's own read of the same header; OCR only fills
+    // the gap when the card had no number.
+    const savedInvoiceNumber = fromSorter
+      ? session.invoiceNumber ?? sessionMeta.invoiceNumber ?? null
+      : sessionMeta.invoiceNumber ?? session.invoiceNumber
 
-    // Persist learning-mode layout discovery for next time. autoSupplierId is
-    // resolved just above; prefer it over the session's original supplierId.
-    const formatNotesSupplierId = autoSupplierId ?? session.supplierId
-    if (isLearning && sessionMeta.formatNotes && formatNotesSupplierId) {
-      await prisma.supplier.update({
-        where: { id: formatNotesSupplierId },
-        data:  { ocrFormatNotes: sessionMeta.formatNotes.slice(0, 1000) },
-      }).catch(() => {}) // non-critical
+    // ── Plain notes for the review screen ───────────────────────────────────
+    const lostPhotos = unreadPagesNote(unreadPages)
+    if (lostPhotos) scanNotes.unshift(lostPhotos)
+    if (sessionMeta.documentType === 'credit_memo') scanNotes.push(CREDIT_MEMO_NOTE)
+    // Same supplier + same invoice number already scanned or approved? Say so
+    // (never block — a person decides). Best-effort: a failed lookup is no note.
+    try {
+      const dupNote = await duplicateNoteFor({
+        id: params.id,
+        parentSessionId: session.parentSessionId,
+        supplierId: savedSupplierId,
+        supplierName: savedSupplierName,
+        invoiceNumber: savedInvoiceNumber,
+      })
+      if (dupNote) scanNotes.push(dupNote)
+    } catch (err) {
+      console.warn('[process] Duplicate check failed (non-fatal):', err instanceof Error ? err.message : err)
     }
+
+    // ONE transaction: the old lines out, the new lines in, the session to
+    // REVIEW. A failure anywhere leaves the previous state and lands in ERROR
+    // below — never a review screen with lines lost or doubled.
+    try {
+      await prisma.$transaction([
+        prisma.invoiceScanItem.deleteMany({ where: { sessionId: params.id } }),
+        ...(matched.length > 0 ? [prisma.invoiceScanItem.createMany({
+            data: matched.map((item, i) => ({
+              sessionId:          params.id,
+              rawDescription:     item.description,
+              rawQty:             item.qtyShipped ?? item.qtyOrdered ?? null,
+              rawUnit:            item.qtyShippedUOM ?? item.qtyOrderedUOM ?? null,
+              rawUnitPrice:       item.unitPrice ?? null,
+              rawLineTotal:       item.lineTotal ?? null,
+              matchedItemId:      item.matchedItemId,
+              matchConfidence:    item.matchConfidence,
+              matchScore:         item.matchScore,
+              action:             item.action,
+              previousPrice:      item.previousPrice ?? null,
+              newPrice:           item.newPrice ?? null,
+              priceDiffPct:       item.priceDiffPct ?? null,
+              invoicePackQty:     item.invoicePackQty ?? null,
+              invoicePackSize:    item.invoicePackSize ?? null,
+              invoicePackUOM:     item.invoicePackUOM ?? null,
+              totalQty:           item.totalQty    ?? null,
+              totalQtyUOM:        item.totalQtyUOM ?? null,
+              ocrConfidence:      item.confidence       ?? null,
+              ocrNotes:           item.confidenceNotes  ?? null,
+              // Mode-aware fields from the mode-first OCR schema
+              pricingMode:        item.pricingMode       ?? null,
+              pricingModeSignal:  item.pricingModeSignal ?? null,
+              qtyOrdered:         item.qtyOrdered        ?? null,
+              qtyOrderedUOM:      item.qtyOrderedUOM     ?? null,
+              rate:               item.rate              ?? null,
+              rateUOM:            item.rateUOM           ?? null,
+              isCatchweight:      item.isCatchweight     ?? false,
+              nominalWeight:      item.nominalWeight     ?? null,
+              lineCategory:       item.lineCategory      ?? null,
+              supplierItemCode:   item.supplierItemCode  ?? null,
+              taxFlag:            item.taxFlag           ?? null,
+              lineTaxAmount:      item.lineTaxAmount     ?? null,
+              bbox:               item.bbox              ?? Prisma.DbNull,
+              sortOrder:          i,
+            })),
+          })] : []),
+        prisma.invoiceSession.update({
+          where: { id: params.id },
+          data: {
+            status:          'REVIEW',
+            supplierName:    savedSupplierName,
+            invoiceDate:     sessionMeta.invoiceDate   ?? session.invoiceDate,
+            invoiceNumber:   savedInvoiceNumber,
+            poNumber:        sessionMeta.poNumber        ?? null,
+            subtotal:        sessionMeta.subtotal        ?? null,
+            tax:             taxValue,
+            discount:        sessionMeta.discount        ?? null,
+            fuelSurcharge:   sessionMeta.fuelSurcharge   ?? null,
+            freight:         sessionMeta.freight         ?? null,
+            minimumOrderFee: sessionMeta.minimumOrderFee ?? null,
+            gst:             sessionMeta.gst             ?? null,
+            hst:             sessionMeta.hst             ?? null,
+            pst:             sessionMeta.pst             ?? null,
+            ...(sessionMeta.otherCharges && sessionMeta.otherCharges.length > 0
+              ? { otherCharges: sessionMeta.otherCharges }
+              : {}),
+            total:           sessionMeta.total ?? null,
+            // Unread pages, credit memo, likely duplicate — null when all clear.
+            errorMessage:    joinScanNotes(scanNotes),
+            ...(autoSupplierId ? { supplierId: autoSupplierId } : {}),
+          },
+        }),
+      ])
+    } catch (err) {
+      console.error('[process] Saving scan lines failed:', err)
+      throw new ScanFailure(SCAN_FAILED)
+    }
+
+    // Learning-mode layout notes stay in the files' stored OCR results
+    // (ocrRawJson); approve saves them for the supplier once a person has
+    // reviewed the invoice and it needed few corrections.
 
     const updatedFiles = await prisma.invoiceFile.findMany({
       where: { sessionId: params.id },
@@ -469,7 +602,19 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
 
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    console.error('[process] Unhandled error:', msg)
+    if (!(err instanceof ScanFailure)) console.error('[process] Unhandled error:', msg)
+    // A retry's reused and covered files keep their stored read: put them back
+    // to COMPLETE so the next Retry reuses them again instead of re-reading a
+    // covered photo on its own (which would double its lines).
+    if (retryPlan) {
+      const keep = [...retryPlan.reuse, ...retryPlan.covered]
+      if (keep.length > 0) {
+        await prisma.invoiceFile.updateMany({
+          where: { id: { in: keep }, ocrStatus: 'PROCESSING' },
+          data: { ocrStatus: 'COMPLETE' },
+        }).catch(() => {})
+      }
+    }
     await prisma.invoiceFile.updateMany({
       where: { sessionId: params.id, ocrStatus: 'PROCESSING' },
       data: { ocrStatus: 'ERROR' },
@@ -508,6 +653,46 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+/** Another request claimed this session first (see the claim above). */
+class ClaimLost extends Error {}
+/** Nothing left to read after the claim — rolled back, answered 400. */
+class NothingPending extends Error {}
+/** A read/save failure whose message is already plain words for the person. */
+class ScanFailure extends Error {}
+
+/**
+ * "Looks like a duplicate of invoice 72662036 from Snow Cap (approved Nov 23)."
+ * when another invoice — same supplier (id, else name ignoring case), same
+ * normalised number, already in review / being approved / approved, not this
+ * one or a split copy of it — exists. Null otherwise.
+ */
+async function duplicateNoteFor(self: {
+  id: string
+  parentSessionId: string | null
+  supplierId: string | null
+  supplierName: string | null
+  invoiceNumber: string | null
+}): Promise<string | null> {
+  if (!self.invoiceNumber?.trim()) return null
+  const name = self.supplierName?.trim() || null
+  const who: Prisma.InvoiceSessionWhereInput[] = [
+    ...(self.supplierId ? [{ supplierId: self.supplierId }] : []),
+    ...(name ? [{ supplierName: { equals: name, mode: 'insensitive' as const } }] : []),
+  ]
+  if (who.length === 0) return null
+  const candidates = await prisma.invoiceSession.findMany({
+    where: { id: { not: self.id }, status: { in: [...DUPLICATE_STATUSES] }, OR: who },
+    select: {
+      id: true, status: true, invoiceNumber: true, supplierName: true, supplierId: true,
+      parentSessionId: true, approvedAt: true, createdAt: true,
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 500,
+  })
+  const dup = findDuplicate(self, candidates)
+  return dup ? duplicateNote(dup, dup.supplierName ?? name) : null
+}
+
 function isImage(fileType: string, fileName: string): boolean {
   const ft = fileType.toLowerCase()
   return ft.startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(fileName)
@@ -528,4 +713,6 @@ function mergeResult(result: OcrResult, meta: Partial<OcrResult>) {
   if (meta.pst             == null && result.pst             != null) meta.pst             = result.pst
   if (meta.total           == null && result.total           != null) meta.total           = result.total
   if (meta.formatNotes     == null && result.formatNotes     != null) meta.formatNotes     = result.formatNotes
+  // Any part read as a credit memo makes the whole document one.
+  if (result.documentType === 'credit_memo') meta.documentType = 'credit_memo'
 }

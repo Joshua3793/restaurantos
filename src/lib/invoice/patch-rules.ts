@@ -24,7 +24,12 @@ import { atLeast } from '@/lib/roles'
 
 export type PatchRefusal = { status: 400 | 403 | 409; error: string }
 
-const LINE_OR_LINK_KEYS = ['scanItemId', 'supplierId', 'revenueCenterId', 'subtotal', 'tax', 'total'] as const
+/** The printed header money — every figure the "does it add up" strip edits. */
+export const HEADER_MONEY_KEYS = [
+  'subtotal', 'tax', 'gst', 'pst', 'hst', 'fuelSurcharge', 'freight', 'discount', 'minimumOrderFee', 'otherCharges', 'total',
+] as const
+
+const LINE_OR_LINK_KEYS = ['scanItemId', 'supplierId', 'revenueCenterId', ...HEADER_MONEY_KEYS] as const
 const IDENTITY_KEYS = ['invoiceNumber', 'invoiceDate', 'supplierName'] as const
 
 export function checkInvoicePatch(

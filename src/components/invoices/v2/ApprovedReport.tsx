@@ -17,8 +17,8 @@ import {
 import type { Session, ScanItem } from '@/components/invoices/types'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { formatCurrency } from '@/lib/invoice/formatters'
-import { derivePricingMode, isCatchweight } from '@/lib/invoice/predicates'
-import { computeCostPerUOM, reconcileInvoiceTotals } from '@/lib/invoice/calculations'
+import { derivePricingMode, isCatchweight, isNonStockLine, shippedMeasure } from '@/lib/invoice/predicates'
+import { computeCostPerUOM, tieOutInvoice } from '@/lib/invoice/calculations'
 import { lineReceivedCountQty } from '@/lib/invoice/line-qty'
 import { matchedLikeOf } from '@/lib/invoice/matched-like'
 import { offerForSupplier, type SupplierRef } from '@/lib/invoice/resolution'
@@ -74,15 +74,16 @@ function pricedRateUnit(item: ScanItem): string | null {
 /** The unit a weight-billed line is denominated in. Mirrors the resolution order
  *  in lineReceivedBaseUnits so the row's quantity and its receipt always agree. */
 function weightUnit(item: ScanItem): string {
-  return item.qtyOrderedUOM ?? item.totalQtyUOM ?? item.rateUOM ?? pricedRateUnit(item) ?? 'lb'
+  return item.totalQtyUOM ?? item.rateUOM ?? pricedRateUnit(item) ?? 'lb'
 }
 
 /** What was actually billed by weight on a per-weight line. */
 function billedWeight(item: ScanItem): { qty: number; uom: string } | null {
   if (derivePricingMode(item) !== 'per_weight') return null
-  const q = num(item.qtyOrdered) ?? num(item.totalQty)
-  if (q === null) return null
-  return { qty: q, uom: weightUnit(item) }
+  // The weight shipped (totalQty) — qtyOrdered holds the CASES on a weight line.
+  const m = shippedMeasure(item)
+  if (!m) return null
+  return { qty: m.qty, uom: m.uom ?? weightUnit(item) }
 }
 
 /** "$18.79/lb" or "$55.13/cs" — the per-unit price as the invoice charged it. */
@@ -100,7 +101,7 @@ function unitPriceLabel(item: ScanItem): string | null {
  *  can say so out loud: a line with no billed quantity is invisible to theoretical
  *  stock, and that gap is exactly what an approved-invoice report should surface. */
 function stockEffect(item: ScanItem, supplier: SupplierRef): ReturnType<typeof lineReceivedCountQty> | null {
-  if (!item.matchedItem || item.action === 'SKIP') return null
+  if (!item.matchedItem || isNonStockLine(item)) return null
   try {
     return lineReceivedCountQty(item, matchedLikeOf(item.matchedItem), offerForSupplier(item, supplier))
   } catch {
@@ -185,7 +186,7 @@ function LineRow({
 }) {
   const [open, setOpen] = useState(false)
 
-  const isSkip   = item.action === 'SKIP'
+  const isSkip   = isNonStockLine(item)
   const isNew    = item.isNewItem && item.approved
   const isUpdate = item.action === 'UPDATE_PRICE' && item.approved
   const mode     = derivePricingMode(item)
@@ -231,7 +232,7 @@ function LineRow({
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-[13px] font-medium text-ink-2 leading-tight">{name}</span>
             {isNew && <span className="text-[9.5px] font-semibold px-1.5 py-[1px] rounded bg-green-soft text-green-text">NEW ITEM</span>}
-            {isSkip && <span className="text-[9.5px] font-semibold px-1.5 py-[1px] rounded bg-bg-2 text-ink-4">NOT APPLIED</span>}
+            {isSkip && <span className="text-[9.5px] font-semibold px-1.5 py-[1px] rounded bg-bg-2 text-ink-4">{item.action === 'CHARGE' ? 'CHARGE' : 'NOT APPLIED'}</span>}
             {catch_ && <span className="text-[9.5px] font-semibold px-1.5 py-[1px] rounded bg-blue-soft text-blue-text">CATCHWEIGHT</span>}
           </div>
 
@@ -463,7 +464,7 @@ export function ApprovedView({
   const subtotal = num(session.subtotal)
   const tax      = num(session.tax)
 
-  const activeItems  = session.scanItems.filter(i => i.action !== 'SKIP')
+  const activeItems  = session.scanItems.filter(i => !isNonStockLine(i))
   const updatedItems = session.scanItems.filter(i => i.action === 'UPDATE_PRICE' && i.approved)
   const newItems     = session.scanItems.filter(i => i.isNewItem && i.approved)
 
@@ -471,7 +472,7 @@ export function ApprovedView({
   // invoice total. Deliberately NOT a unit count: lines are billed in cases,
   // pounds and litres on the same invoice, so a summed quantity would be a lie.
   const goodsTotal = activeItems.reduce((s, i) => s + (num(i.rawLineTotal) ?? 0), 0)
-  const reconcile  = reconcileInvoiceTotals(session.scanItems, subtotal)
+  const tie        = tieOutInvoice(session, session.scanItems)
 
   const rcNameFor = (id: string) => revenueCenters.find(r => r.id === id)?.name ?? 'Unknown RC'
   const sessionRcName = session.revenueCenterId ? rcNameFor(session.revenueCenterId) : null
@@ -494,6 +495,9 @@ export function ApprovedView({
   push('Freight', num(session.freight))
   push('Fuel surcharge', num(session.fuelSurcharge))
   push('Minimum order fee', num(session.minimumOrderFee))
+  for (const l of session.scanItems) {
+    if (l.action === 'CHARGE') push(l.rawDescription || 'Charge', num(l.rawLineTotal))
+  }
   for (const c of session.otherCharges ?? []) {
     if (c && Number.isFinite(Number(c.amount))) charges.push({ label: c.label || 'Other charge', value: Number(c.amount) })
   }
@@ -640,8 +644,8 @@ export function ApprovedView({
             <div className="border-t border-bg-2 bg-bg px-3 py-2 flex items-center justify-between">
               <span className="text-[11px] text-ink-4">
                 {activeItems.length} line{activeItems.length !== 1 ? 's' : ''} applied
-                {reconcile.status === 'mismatch' && (
-                  <span className="text-gold"> · {formatCurrency(Math.abs(reconcile.delta))} off the invoice subtotal</span>
+                {(tie.status === 'short' || tie.status === 'over') && (
+                  <span className="text-gold"> · {tie.message}</span>
                 )}
               </span>
               <span className="font-mono text-[12.5px] font-semibold text-ink tabular-nums">
