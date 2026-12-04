@@ -31,6 +31,7 @@ interface LocalNotificationsPlugin {
   schedule(o: { notifications: { id: number; title: string; body: string; schedule: { at: Date; allowWhileIdle?: boolean }; extra?: unknown }[] }): Promise<unknown>
   cancel(o: { notifications: { id: number }[] }): Promise<void>
   getPending(): Promise<{ notifications: { id: number; extra?: Record<string, unknown> | null }[] }>
+  addListener(event: 'localNotificationActionPerformed', cb: (a: { notification?: { extra?: Record<string, unknown> | null } }) => void): Promise<ListenerHandle> & ListenerHandle
 }
 
 interface FilesystemPlugin {
@@ -131,6 +132,23 @@ export async function scheduleNotifications(list: LocalNotificationSpec[]): Prom
     })),
   }))
   return ok !== null
+}
+
+/** Called with the notification's `extra` when a cook taps one. Returns an unsubscribe that is always safe. */
+export function onNotificationTap(cb: (extra: Record<string, unknown>) => void): Remove {
+  let handle: ListenerHandle | null = null
+  let gone = false
+  void plugin<LocalNotificationsPlugin>('LocalNotifications').then(async box => {
+    const ln = box?.p
+    if (!ln || gone) return
+    const h = await safe(() => Promise.resolve(ln.addListener('localNotificationActionPerformed', a => cb(a?.notification?.extra ?? {}))))
+    if (!h) return
+    if (gone) { void safe(() => Promise.resolve(h.remove())) } else handle = h
+  })
+  return () => {
+    gone = true
+    if (handle) void safe(() => Promise.resolve(handle!.remove()))
+  }
 }
 
 export async function cancelNotifications(ids: number[]): Promise<void> {
