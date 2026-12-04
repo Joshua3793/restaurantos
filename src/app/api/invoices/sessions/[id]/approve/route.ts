@@ -25,6 +25,7 @@ import { UndoCollector, OFFER_SELECT, offerState, itemState, offerCaptureFor } f
 import { requireSession, AuthError } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { resolvePurchaseDate } from '@/lib/purchase-date'
+import { tieOutInvoice, tieOutRefusal } from '@/lib/invoice/calculations'
 
 // Give background work up to 300 s after the response is sent. A 70-line Sysco
 // invoice makes several hundred sequential writes plus the recipe re-cost; 60 s
@@ -1246,6 +1247,23 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           duplicate: true,
         },
         { status: 409 }
+      )
+    }
+  }
+
+  // ── Totals gate: does the invoice add up? ───────────────────────────────
+  // The same tie-out the review drawer paints (src/lib/invoice/calculations.ts):
+  // every line (skipped ones included) + charges + tax − discount vs the printed
+  // total. More than $1.00 off means a line or charge is missing or misread, and
+  // approving would record the wrong spend — so the reviewer confirms it first
+  // ({ totalsAcknowledged: true }). No printed total → nothing to check against.
+  if (body?.totalsAcknowledged !== true) {
+    const tie = tieOutInvoice(session, session.scanItems)
+    const refusal = tieOutRefusal(tie)
+    if (refusal) {
+      return NextResponse.json(
+        { code: 'TOTALS_OFF', error: refusal, difference: tie.difference, tieOut: tie },
+        { status: 409 },
       )
     }
   }

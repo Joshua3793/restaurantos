@@ -5,7 +5,7 @@
 // inventory-cost comparison. Reads shared state from DrawerContext.
 
 import { useRef, useState, useEffect } from 'react'
-import { ChevronDown, ExternalLink, Ban, Undo2, Check, ArrowUp, ArrowDown, Boxes, Calculator, Scale, Building2, Split, Plus, X, AlertTriangle, type LucideIcon } from 'lucide-react'
+import { ChevronDown, ExternalLink, Ban, Receipt, Undo2, Check, ArrowUp, ArrowDown, Boxes, Calculator, Scale, Building2, Split, Plus, X, AlertTriangle, type LucideIcon } from 'lucide-react'
 import { rcHex } from '@/lib/rc-colors'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { useDrawerContext } from './context'
@@ -22,11 +22,12 @@ import {
 } from './issues'
 import {
   derivePricingMode, isCatchweight, hasDimensionConflict,
-  hasMathCheck, isUnlinked, needsTrustCheck, hasUnknownUom,
+  hasMathCheck, isUnlinked, needsTrustCheck, hasUnknownUom, isNonStockLine, shippedMeasure,
 } from '@/lib/invoice/predicates'
 import { isBigPriceChange, lineUnresolved, hasInvalidRcSplit, lineReasons, splitTargetOf, approveBlockOf, unitCheckOf } from '@/lib/invoice/resolution'
 import { weightUnitForScanItem, unitCheckSuggestion, unitFixPatch } from '@/lib/invoice/approve-outcome-client'
 import { isBridgeable } from '@/lib/invoice/classify'
+import { CHARGE_PATCH } from './issues'
 import { formatPackSummary, formatRateLabel, formatCurrency } from '@/lib/invoice/formatters'
 import { computeNormalisedPrices, computeDisplayVariance } from '@/lib/invoice/calculations'
 import { priceDisplayScale } from '@/lib/utils'
@@ -77,7 +78,10 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
   const isOpen      = ctx.expandedLineIds.has(lineId)
   const isFlashing  = ctx.flashingLineIds.has(lineId)
   const isPicking   = ctx.pickingLinkForId === lineId
-  const isSkipped   = item.action === 'SKIP'
+  // Skipped (detergent, gloves) and charge (deposit, fuel) lines both sit in
+  // "Other line items": never stocked, never priced, never a decision.
+  const isSkipped   = isNonStockLine(item)
+  const isFeeCharge = item.action === 'CHARGE'
   // Green "+ new item on approve" only when the user configured the item —
   // an unconfigured CREATE_NEW (legacy auto-match) renders as unlinked instead.
   const isCreateNew = item.action === 'CREATE_NEW' && !!item.newItemData
@@ -106,6 +110,7 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
   const unitCheck      = isSkipped ? null : unitCheckOf(item, resolveOpts, sessionSupplier)
   const isAttention    = unlinked || dimConflict || bridge || mathCheck || bigPrice || trustCheck || badSplit || !!approveBlock || !!unitCheck
   const isCatch        = isCatchweight(item)
+  const shipped        = shippedMeasure(item)
   // The unit an unlabelled weight is read in — the same answer approve uses — and
   // the note shown while the line has no unit of its own.
   const weightUnit     = weightUnitForScanItem(item, sessionSupplier)
@@ -197,7 +202,9 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
         <div className="flex-1 min-w-0">
           <div className="text-[13px] text-ink-3 font-medium truncate">{item.rawDescription || '(no description)'}</div>
           <div className="font-mono text-[10.5px] text-ink-4 mt-0.5 flex items-center gap-1.5 flex-wrap">
-            <Ban size={10} /> Skipped — no COGS impact
+            {isFeeCharge
+              ? <><Receipt size={10} /> Charge — counted in what the invoice cost, never stocked</>
+              : <><Ban size={10} /> Skipped — no COGS impact</>}
           </div>
         </div>
         <div className="font-mono text-[13px] font-semibold text-ink-3 tabular-nums shrink-0">
@@ -298,12 +305,13 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
               </>
             )}
             <span>{formatPackSummary(item)}</span>
-            {isCatch && item.qtyOrdered && (
+            {isCatch && shipped && (
               <>
                 <span className="text-line-2">·</span>
-                <span className="text-blue-text">{Number(item.qtyOrdered).toFixed(2)} {item.qtyOrderedUOM ?? item.rateUOM ?? weightUnit.unit} received</span>
+                {/* The WEIGHT shipped (totalQty) — qtyOrdered holds the cases. */}
+                <span className="text-blue-text">{shipped.qty.toFixed(2)} {shipped.uom ?? weightUnit.unit} received</span>
                 {/* No unit printed on the line — say which one was assumed (the one approve uses). */}
-                {!item.qtyOrderedUOM && !item.rateUOM && weightUnit.note && (
+                {!shipped.uom && weightUnit.note && (
                   <span className="font-sans text-[10.5px] text-ink-4">({weightUnit.note})</span>
                 )}
               </>
@@ -444,6 +452,8 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
               onMode={m => ctx.updateLine(lineId, { pricingMode: m })}
               onChange={handleMathChange}
               assumedUnit={weightUnit}
+              mathAccepted={!!resolveOpts.mathAccepted}
+              onKeepAsIs={() => ctx.acceptLineMath(lineId)}
             />
           </Zone>
 
@@ -488,6 +498,14 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
                   className="inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-4 hover:text-ink-2 hover:bg-white/60 px-2 py-[3px] rounded transition-colors"
                 >
                   <Ban size={11} /> Skip
+                </button>
+                <button
+                  type="button"
+                  onClick={() => ctx.updateLine(lineId, CHARGE_PATCH)}
+                  title="A deposit, fuel or delivery charge — counted in what the invoice cost, never stocked or priced"
+                  className="inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-4 hover:text-ink-2 hover:bg-white/60 px-2 py-[3px] rounded transition-colors"
+                >
+                  <Receipt size={11} /> Charge
                 </button>
               </div>
             </div>

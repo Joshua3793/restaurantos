@@ -1,6 +1,8 @@
 export type SessionStatus = 'UPLOADING' | 'GROUPING' | 'PROCESSING' | 'REVIEW' | 'APPROVING' | 'APPROVED' | 'REJECTED' | 'ERROR'
 export type MatchConfidence = 'HIGH' | 'MEDIUM' | 'LOW' | 'NONE'
-export type LineItemAction = 'PENDING' | 'UPDATE_PRICE' | 'ADD_SUPPLIER' | 'CREATE_NEW' | 'SKIP'
+/** CHARGE = a deposit, fuel surcharge, delivery or bottle/crate deposit printed as a
+ *  line: counted in what the invoice cost, never stocked, never priced. */
+export type LineItemAction = 'PENDING' | 'UPDATE_PRICE' | 'ADD_SUPPLIER' | 'CREATE_NEW' | 'SKIP' | 'CHARGE'
 
 export interface ScanFile {
   id: string

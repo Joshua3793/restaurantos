@@ -8,7 +8,7 @@ import { ArrowRight, Check, AlertTriangle } from 'lucide-react'
 import { IssueBadge, ActButton, VariancePill, type IssueKind } from './atoms'
 import { useDrawerContext } from './context'
 import { computeNormalisedPrices } from '@/lib/invoice/calculations'
-import { classifyDimensionRelationship, bridgeUnitOptions, isValidBridgeUnit } from '@/lib/invoice/classify'
+import { classifyDimensionRelationship, bridgeUnitOptions, isValidBridgeUnit, looksLikeCharge } from '@/lib/invoice/classify'
 import { costDriftWithinBand } from '@/lib/invoice/cost-sanity'
 import { buildOffer, scanItemToOfferInput } from '@/lib/invoice/offer'
 import { dimensionOf } from '@/lib/item-model'
@@ -362,27 +362,44 @@ export function DimensionConflictIssue({
 }
 
 // ─── NewSkuIssue ───────────────────────────────────────────────────────────────
-// The line didn't match any inventory item. Create it, search to link, or skip.
+// The line didn't match any inventory item. Create it, search to link, mark it a
+// charge (deposit / fuel / delivery), or skip.
+
+/** Marking a line a charge drops any suggested link: a charge never touches an
+ *  item's stock, price, cost history or learned wordings. */
+export const CHARGE_PATCH: Partial<ScanItem> = {
+  action: 'CHARGE', matchedItemId: null, matchedItem: null, rcSplit: null,
+}
 
 export function NewSkuIssue({ item, lineId }: { item: ScanItem; lineId: string }) {
   const ctx = useDrawerContext()
+  const chargeLike = looksLikeCharge(item)
+  const chargeBtn = (
+    <ActButton variant={chargeLike ? 'primary' : 'default'} onClick={() => ctx.updateLine(lineId, CHARGE_PATCH)}>
+      It&rsquo;s a charge
+    </ActButton>
+  )
   return (
     <IssueShell
       kind="sku"
-      label="New ingredient"
+      label={chargeLike ? 'Looks like a charge' : 'New ingredient'}
       actions={
         <>
-          <ActButton variant="primary" onClick={() => ctx.openCreateNew(item)}>
+          {chargeLike && chargeBtn}
+          <ActButton variant={chargeLike ? 'default' : 'primary'} onClick={() => ctx.openCreateNew(item)}>
             Create &ldquo;{item.rawDescription}&rdquo;
           </ActButton>
           <ActButton onClick={() => ctx.startLinkPicker(lineId)}>Search inventory</ActButton>
+          {!chargeLike && chargeBtn}
           <ActButton variant="danger" onClick={() => ctx.updateLine(lineId, { action: 'SKIP' })}>
             Skip (no inventory write)
           </ActButton>
         </>
       }
     >
-      This SKU isn&rsquo;t in your inventory yet. Create it now, or link to an existing item.
+      {chargeLike
+        ? <>This reads like a deposit, fuel or delivery charge. Mark it a charge: it counts in what the invoice cost, and never touches stock or prices.</>
+        : <>This SKU isn&rsquo;t in your inventory yet. Create it now, link to an existing item, or mark it a charge (deposit, fuel, delivery).</>}
     </IssueShell>
   )
 }

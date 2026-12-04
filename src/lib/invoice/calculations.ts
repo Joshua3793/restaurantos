@@ -3,7 +3,7 @@
 
 import type { ScanItem } from '@/components/invoices/types'
 import { comparePricesNormalized, toPricePerSIBase } from '@/lib/invoice-format'
-import { derivePricingMode } from './predicates'
+import { derivePricingMode, lineMathTolerance } from './predicates'
 import { ratePerBase, dimensionOf, eachMeasureOf, densityOf } from '@/lib/item-model'
 
 // ── Line math check ───────────────────────────────────────────────────────────
@@ -16,21 +16,23 @@ export function computeLineMath(item: ScanItem): {
 } | null {
   const mode = derivePricingMode(item)
   let computed: number
+  let qty: number
 
   if (mode === 'per_weight') {
     if (!item.rate || !item.totalQty) return null
-    computed = Number(item.rate) * Number(item.totalQty)
+    qty = Number(item.totalQty)
+    computed = Number(item.rate) * qty
   } else {
     if (!item.rawUnitPrice || !item.rawQty) return null
     const price = Number(item.rawUnitPrice)
-    const qty   = Number(item.rawQty)
+    qty = Number(item.rawQty)
     computed = qty * price
   }
 
   if (!item.rawLineTotal) return null
   const entered = Number(item.rawLineTotal)
   const delta   = computed - entered
-  return { computed, entered, delta, matches: Math.abs(delta) <= 0.02 }
+  return { computed, entered, delta, matches: Math.abs(delta) <= lineMathTolerance(qty) }
 }
 
 // ── Cost per UOM ──────────────────────────────────────────────────────────────
@@ -129,52 +131,131 @@ export function computeNormalisedPrices(item: ScanItem): {
   }
 }
 
-// ── Invoice total reconciliation ──────────────────────────────────────────────
-// Compares sum-of-lines against the OCR'd invoice subtotal.
-// Returns a suggested fix when exactly one line can explain the gap (gap < $5,
-// adjusting that line's total closes it within $0.01).
-export function reconcileInvoiceTotals(
-  items: ScanItem[],
-  invoiceSubtotal: number | null,
-): {
-  sumOfLines: number
-  invoiceSubtotal: number | null
-  delta: number
-  status: 'match' | 'mismatch' | 'unknown'
-  suggestedFixItemId: string | null
-  suggestedFixValue: number | null
-} {
-  const active    = items.filter(i => i.action !== 'SKIP')
-  const sumOfLines = active.reduce((s, i) => s + (i.rawLineTotal ? Number(i.rawLineTotal) : 0), 0)
+// ── Does the invoice add up? (the tie-out) ──────────────────────────────────
+// Everything on the paper, added up, against the printed total:
+//
+//   product lines (every line that is not a charge — SKIPPED lines included:
+//   detergent and gloves are on the paper and inside its subtotal, they just
+//   never reach stock)
+// + charges (CHARGE lines — deposits, fuel, delivery — plus the header fees:
+//   fuel surcharge, freight, minimum-order fee, other charges)
+// + tax (gst + pst + hst, or the legacy single tax when none of those were read)
+// − discount
+// = the invoice's own total, within $1.00.
+//
+// Pure and import-free on purpose: the review drawer paints it and the approve
+// route enforces it (409 TOTALS_OFF) from the stored session, so both read the
+// same sum. Fields are `unknown` so Prisma Decimals and API strings both work.
 
-  if (invoiceSubtotal === null) {
-    return { sumOfLines, invoiceSubtotal: null, delta: 0, status: 'unknown', suggestedFixItemId: null, suggestedFixValue: null }
+/** Within this, the invoice "adds up" — rounding on tax and per-line cents. */
+export const TIE_OUT_TOLERANCE = 1
+
+export interface TieOutHeader {
+  subtotal?: unknown
+  tax?: unknown
+  gst?: unknown
+  pst?: unknown
+  hst?: unknown
+  discount?: unknown
+  fuelSurcharge?: unknown
+  freight?: unknown
+  minimumOrderFee?: unknown
+  otherCharges?: unknown
+  total?: unknown
+}
+
+export interface TieOutLine {
+  action: string
+  rawLineTotal?: unknown
+}
+
+export interface InvoiceTieOut {
+  /** Σ every non-charge line (skipped lines included). */
+  lines: number
+  /** Σ CHARGE lines + the header fees. */
+  charges: number
+  /** gst + pst + hst, else the legacy tax. */
+  tax: number
+  /** The discount taken off, as a positive amount. */
+  discount: number
+  /** lines + charges + tax − discount. */
+  sum: number
+  printedSubtotal: number | null
+  printedTotal: number | null
+  /** sum − printedTotal: negative = short (something is missing), positive = over. Null with no printed total. */
+  difference: number | null
+  status: 'ok' | 'short' | 'over' | 'unknown'
+  /** "$18.04 short — a line or charge is missing"; null when it adds up or there is no total. */
+  message: string | null
+  /** Lines vs the printed subtotal ("Lines are $18.04 short of the printed subtotal"), when they disagree. */
+  subtotalNote: string | null
+}
+
+const money = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+const round2 = (n: number) => Math.round(n * 100) / 100
+const dollars = (n: number) => `$${Math.abs(n).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+/** The header fees (fuel, freight, minimum order, other charges) as one number. */
+export function headerFees(h: TieOutHeader): number {
+  let fees = (money(h.fuelSurcharge) ?? 0) + (money(h.freight) ?? 0) + (money(h.minimumOrderFee) ?? 0)
+  if (Array.isArray(h.otherCharges)) {
+    for (const c of h.otherCharges as Array<{ amount?: unknown } | null>) fees += money(c?.amount) ?? 0
   }
+  return fees
+}
 
-  const delta   = invoiceSubtotal - sumOfLines
-  const matches = Math.abs(delta) < 0.02
+/** gst + pst + hst when any was read; else the legacy single tax. */
+export function headerTax(h: TieOutHeader): number {
+  const parts = [money(h.gst), money(h.pst), money(h.hst)]
+  if (parts.some(p => p !== null)) return parts.reduce<number>((s, p) => s + (p ?? 0), 0)
+  return money(h.tax) ?? 0
+}
 
-  if (matches) {
-    return { sumOfLines, invoiceSubtotal, delta: 0, status: 'match', suggestedFixItemId: null, suggestedFixValue: null }
+export function tieOutInvoice(header: TieOutHeader, items: TieOutLine[]): InvoiceTieOut {
+  let lines = 0
+  let chargeLines = 0
+  for (const i of items) {
+    const amt = money(i.rawLineTotal) ?? 0
+    if (i.action === 'CHARGE') chargeLines += amt
+    else lines += amt
   }
+  lines = round2(lines)
+  const charges  = round2(chargeLines + headerFees(header))
+  const tax      = round2(headerTax(header))
+  const discount = round2(Math.abs(money(header.discount) ?? 0))
+  const sum      = round2(lines + charges + tax - discount)
+  const printedSubtotal = money(header.subtotal)
+  const printedTotal    = money(header.total)
 
-  // Look for exactly one line that could explain the gap via a digit-misread.
-  // Conservative: only suggest when |gap| < $5 and the adjustment is < 10% of that line's total.
-  let suggestedFixItemId: string | null = null
-  let suggestedFixValue:  number | null = null
+  const subDiff = printedSubtotal !== null ? round2(lines - printedSubtotal) : 0
+  const subtotalNote = printedSubtotal !== null && Math.abs(subDiff) > TIE_OUT_TOLERANCE
+    ? `Lines are ${dollars(subDiff)} ${subDiff < 0 ? 'short of' : 'over'} the printed subtotal`
+    : null
 
-  if (Math.abs(delta) < 5) {
-    const candidates = active.filter(i => {
-      if (!i.rawLineTotal) return false
-      const lt       = Number(i.rawLineTotal)
-      const adjusted = lt + delta
-      return adjusted > 0 && Math.abs(delta / lt) < 0.10
-    })
-    if (candidates.length === 1) {
-      suggestedFixItemId = candidates[0].id
-      suggestedFixValue  = Math.round((Number(candidates[0].rawLineTotal) + delta) * 100) / 100
-    }
+  if (printedTotal === null) {
+    return { lines, charges, tax, discount, sum, printedSubtotal, printedTotal, difference: null, status: 'unknown', message: null, subtotalNote }
   }
+  const difference = round2(sum - printedTotal)
+  if (Math.abs(difference) <= TIE_OUT_TOLERANCE) {
+    return { lines, charges, tax, discount, sum, printedSubtotal, printedTotal, difference, status: 'ok', message: null, subtotalNote }
+  }
+  const short = difference < 0
+  return {
+    lines, charges, tax, discount, sum, printedSubtotal, printedTotal, difference,
+    status: short ? 'short' : 'over',
+    message: short
+      ? `${dollars(difference)} short — a line or charge is missing`
+      : `${dollars(difference)} over — a line may be counted twice or misread`,
+    subtotalNote,
+  }
+}
 
-  return { sumOfLines, invoiceSubtotal, delta, status: 'mismatch', suggestedFixItemId, suggestedFixValue }
+/** The approve gate's sentence: "This invoice is $18.04 short of its printed total." */
+export function tieOutRefusal(t: InvoiceTieOut): string | null {
+  if (t.status !== 'short' && t.status !== 'over' || t.difference === null) return null
+  return `This invoice is ${dollars(t.difference)} ${t.status === 'short' ? 'short of' : 'over'} its printed total.`
 }
