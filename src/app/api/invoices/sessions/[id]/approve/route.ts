@@ -7,7 +7,8 @@ import { ensurePrimary } from '@/lib/primary-offer'
 import { propagatePrepCostChanges } from '@/lib/recipeCosts'
 import { saveAlias, shouldLearnAlias, formatNotesFromOcrJson, fewReadCorrections } from '@/lib/invoice-matcher'
 import { normaliseAliasText } from '@/lib/alias-text'
-import { canonicalSupplierName } from '@/lib/supplier-offers'
+import { canonicalSupplierName, offerPricePerBase, type OfferItem } from '@/lib/supplier-offers'
+import { decideAlertWrite, cheaperElsewhere, pctChange, CHEAPER_ELSEWHERE, PRICE_MOVE_ALERT_PCT } from '@/lib/invoice/price-alert-rules'
 import { invalidateTheoreticalCache } from '@/lib/theoretical-cache'
 import { formToChain } from '@/lib/item-model-form'
 import { lastCost, listedPrice } from '@/lib/cost-basis'
@@ -420,6 +421,9 @@ async function doApprove(
         // ($/uom). CASE mode: the case price as printed (rawUnitPrice), NOT
         // newPrice (which may have been normalized into the ITEM's purchase format).
         let writtenOfferId: string | null = null
+        // This supplier's box $/base as just written — the "cheaper than the
+        // primary" alert below compares it with the primary's. 0 = unknown.
+        let writtenOfferPpb = 0
         // An offer row needs a linked supplier (supplierId is NOT NULL). An invoice whose supplier is not linked re-prices the item only when it has no boxes (legacy direct spine write below) — link the supplier on the review screen to record its box.
         if (session.supplierId) {
           const hasLinePack = scanItem.invoicePackQty !== null && scanItem.invoicePackSize !== null
@@ -602,6 +606,7 @@ async function doApprove(
             : prisma.inventorySupplierPrice.create({ data: offerData, select: { id: true } })
           ).catch((e) => { console.error('[approve] offer upsert failed:', e); return null })
           writtenOfferId = upsertedOffer?.id ?? null
+          if (writtenOfferId) writtenOfferPpb = offerPricePerBase(offerChain, item as OfferItem)
           const offerCapture = offerCaptureFor(offerReadOk, existingOffer, upsertedOffer)
           if (offerCapture.kind === 'before') undo.before('OFFER', offerCapture.id, offerCapture.prev)
           else if (offerCapture.kind === 'created') undo.created('OFFER', offerCapture.id)
@@ -716,19 +721,77 @@ async function doApprove(
           // PriceAlert on the SPINE ($/base) basis — old ppb → new ppb — so the
           // stored previousPrice/newPrice/changePct stay consistent and every inbox
           // renderer agrees (see the oldPpb/changePct computation above).
-          if (oldPpb > 0 && Math.abs(changePct) >= 15) {
-            itemOps.push(
-              prisma.priceAlert.create({
-                data: {
-                  sessionId,
-                  inventoryItemId: scanItem.matchedItemId,
-                  previousPrice:   oldPpb,
-                  newPrice:        writtenPpb,
-                  changePct,
-                  direction:       changePct > 0 ? 'UP' : 'DOWN',
-                },
+          // One alert per item + invoice + direction (decideAlertWrite): a
+          // re-approve or a second line for the item refreshes the row it already
+          // has instead of adding another.
+          if (oldPpb > 0 && Math.abs(changePct) >= PRICE_MOVE_ALERT_PCT) {
+            const direction = changePct > 0 ? 'UP' : 'DOWN'
+            const write = decideAlertWrite({
+              existing: await prisma.priceAlert.findMany({
+                where:  { inventoryItemId: scanItem.matchedItemId, sessionId, direction },
+                select: { id: true, sessionId: true, direction: true, acknowledged: true, previousPrice: true },
               }),
-            )
+              sessionId,
+              direction,
+            })
+            if (write.kind === 'update') {
+              itemOps.push(prisma.priceAlert.update({
+                where: { id: write.id },
+                data:  { newPrice: writtenPpb, changePct: pctChange(write.previousPrice, writtenPpb) },
+              }))
+            } else {
+              itemOps.push(
+                prisma.priceAlert.create({
+                  data: {
+                    sessionId,
+                    inventoryItemId: scanItem.matchedItemId,
+                    previousPrice:   oldPpb,
+                    newPrice:        writtenPpb,
+                    changePct,
+                    direction,
+                  },
+                }),
+              )
+              priceAlertsCreated++
+            }
+          }
+        }
+
+        // ── "Cheaper than the primary" alert (non-primary supplier) ──────────
+        // A line from a supplier that is NOT the item's primary never re-prices
+        // the item, so it never raised an alert — Snow Cap could sell Cilantro
+        // well under Sysco's price unnoticed. Compared per base unit, box vs box.
+        const cheaper = cheaperElsewhere({
+          repriced:          shouldReprice,
+          sessionSupplierId: session.supplierId ?? null,
+          writtenOfferId,
+          offerPpb:          writtenOfferPpb,
+          primary:           primary ? { id: primary.id, supplierId: primary.supplierId } : null,
+          primaryPpb:        primary ? offerPricePerBase(primary, item as OfferItem) : 0,
+        })
+        if (cheaper && primary) {
+          const primaryPpb = offerPricePerBase(primary, item as OfferItem)
+          const write = decideAlertWrite({
+            existing: await prisma.priceAlert.findMany({
+              where: {
+                inventoryItemId: scanItem.matchedItemId,
+                direction:       CHEAPER_ELSEWHERE,
+                OR: [{ sessionId }, { acknowledged: false, session: { supplierId: session.supplierId } }],
+              },
+              select: { id: true, sessionId: true, direction: true, acknowledged: true, previousPrice: true },
+              orderBy: { createdAt: 'desc' },
+            }),
+            sessionId,
+            direction: CHEAPER_ELSEWHERE,
+          })
+          // The primary's price is re-read every time: the row says what is true now.
+          const data = { sessionId, previousPrice: primaryPpb, newPrice: writtenOfferPpb, changePct: cheaper.changePct }
+          if (write.kind === 'update') {
+            itemOps.push(prisma.priceAlert.update({ where: { id: write.id }, data }))
+          } else {
+            itemOps.push(prisma.priceAlert.create({
+              data: { ...data, inventoryItemId: scanItem.matchedItemId, direction: CHEAPER_ELSEWHERE },
+            }))
             priceAlertsCreated++
           }
         }
