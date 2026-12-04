@@ -4,12 +4,17 @@ import {
   Upload, ScanLine, X, Loader2,
   Image, FileText, FileSpreadsheet,
 } from 'lucide-react'
-import { useUploadThing } from '@/lib/uploadthing-client'
+import { uploadFiles } from '@/lib/uploadthing-client'
 import { compressImageFile } from '@/lib/image-compress'
+import {
+  CLOUD_MAX_FILES, chunkInOrder, cloudTimeoutMs, localTimeoutMs, oversizePages,
+  sendingGroupText, sendingPageText, UPLOAD_MESSAGES,
+} from '@/lib/invoice-upload-plan'
 
 interface Props {
   onClose: () => void
   onComplete: (newSessionId: string) => void
+  /** One file uploaded — the parent starts reading it (onComplete gets the session id). */
   /** Called instead of onComplete when >1 file was uploaded — parent opens the grouping screen. */
   onGrouping: (sessionId: string) => void
   activeRcId: string | null
@@ -30,13 +35,6 @@ export function InvoiceUploadModal({ onClose, onComplete, onGrouping, activeRcId
   const [uploadStep, setUploadStep] = useState<string | null>(null)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const utErrorRef = useRef<string | null>(null)
-
-  const { startUpload } = useUploadThing('invoiceUploader', {
-    onUploadError: (err) => {
-      utErrorRef.current = err.message ?? 'Upload service error'
-    },
-  })
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault()
@@ -75,95 +73,100 @@ export function InvoiceUploadModal({ onClose, onComplete, onGrouping, activeRcId
 
     try {
       // 0. Compress images client-side so large photos become ~0.5-1 MB.
-      //    PDFs and CSVs are passed through unchanged.
-      setUploadStep('Preparing files…')
-      const compressedFiles = await Promise.all(files.map(compressImageFile))
+      //    PDFs and CSVs are passed through unchanged. One at a time, in order.
+      setUploadStep('Getting the pages ready…')
+      const pages: File[] = []
+      for (const f of files) pages.push(await compressImageFile(f))
+      const total = pages.length
 
       // 1. Create session
-      setUploadStep('Creating session…')
-      const sessRes = await fetch('/api/invoices/sessions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        // Invoice RC is decided in review (defaults to the main RC server-side).
-        // The sidebar RC is a view filter only and must not set the invoice's RC.
-        body: JSON.stringify({}),
-      })
+      setUploadStep('Starting the invoice…')
+      let sessRes: Response
+      try {
+        sessRes = await fetch('/api/invoices/sessions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          // Invoice RC is decided in review (defaults to the main RC server-side).
+          // The sidebar RC is a view filter only and must not set the invoice's RC.
+          body: JSON.stringify({}),
+        })
+      } catch {
+        setScanError(UPLOAD_MESSAGES.couldNotStart)
+        return
+      }
       if (!sessRes.ok) {
-        setScanError(`Session error (${sessRes.status}). Please try again.`)
+        setScanError(UPLOAD_MESSAGES.couldNotStart)
         return
       }
       const sess = await sessRes.json()
-      createdId = sess.id
+      createdId = sess.id as string
+      const sid = sess.id as string
 
-      // 2a. Try UploadThing CDN (8s timeout — fail fast so local fallback kicks in)
-      let uploadOk = false
-      utErrorRef.current = null
-      setUploadStep('Uploading to cloud…')
-      try {
-        const uploaded = await Promise.race([
-          startUpload(compressedFiles),
-          new Promise<null>((_, rej) => setTimeout(() => rej(new Error('Cloud upload timed out')), 8_000)),
-        ])
-        if (uploaded?.length) {
-          const regRes = await fetch(`/api/invoices/sessions/${sess.id}/upload`, {
+      // 2a. The cloud, in groups of ≤10 (the uploader's per-request limit),
+      //     each with a size-scaled timeout that really cancels the transfer.
+      //     Each group is registered before the next starts, so page order holds.
+      //     On the first failed group, the rest go by 2b — nothing is re-sent.
+      let sent = 0
+      for (const group of chunkInOrder(pages, CLOUD_MAX_FILES)) {
+        const first = sent + 1
+        const last = sent + group.length
+        setUploadStep(sendingGroupText(first, last, total))
+        const bytes = group.reduce((n, f) => n + f.size, 0)
+        const uploaded = await cloudUploadGroup(group, cloudTimeoutMs(bytes))
+        if (!uploaded) break
+        try {
+          const regRes = await fetch(`/api/invoices/sessions/${sid}/upload`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              files: uploaded.map(f => ({ url: f.ufsUrl ?? f.url, fileName: f.name, fileType: f.type })),
-            }),
+            body: JSON.stringify({ files: uploaded, more: last < total }),
           })
-          if (regRes.ok) uploadOk = true
-        }
-      } catch (utErr) {
-        utErrorRef.current = utErr instanceof Error ? utErr.message : 'Upload service error'
-        // fall through to local
+          if (!regRes.ok) break
+        } catch { break }
+        sent = last
       }
 
-      // 2b. Local fallback — stores compressed files as base64 in DB.
-      //    Compressed images are typically <1 MB, well inside Vercel's 4.5 MB body limit.
-      if (!uploadOk) {
-        const totalBytes = compressedFiles.reduce((s, f) => s + f.size, 0)
-        const limitBytes = 4 * 1024 * 1024
-        if (totalBytes > limitBytes) {
-          setScanError(
-            `Files are too large to upload (${(totalBytes / 1024 / 1024).toFixed(1)} MB total after compression). ` +
-            `Try using fewer pages, or upload a smaller PDF. ` +
-            (utErrorRef.current ? `Cloud error: ${utErrorRef.current}. ` : '')
-          )
+      // 2b. Our own server, ONE page per request — each comfortably under the
+      //     ~4.5 MB request limit however many pages there are.
+      if (sent < total) {
+        const rest = pages.slice(sent)
+        const tooBig = oversizePages(rest.map(f => f.size)).map(p => p + sent)
+        if (tooBig.length) {
+          setScanError(UPLOAD_MESSAGES.tooLarge(tooBig))
           return
         }
-        setUploadStep('Uploading…')
-        const fd = new FormData()
-        compressedFiles.forEach(f => fd.append('files', f))
-        const localRes = await fetch(`/api/invoices/sessions/${sess.id}/upload-local`, {
-          method: 'POST',
-          body: fd,
-        })
-        if (localRes.ok) {
-          uploadOk = true
-        } else {
-          const errBody = await localRes.json().catch(() => ({}))
-          setScanError(
-            errBody.error ??
-            `Upload failed (${localRes.status}). ` +
-            (utErrorRef.current ? `Cloud error: ${utErrorRef.current}. ` : '') +
-            `Please try again.`
-          )
-          return
+        for (const f of rest) {
+          const page = sent + 1
+          setUploadStep(sendingPageText(page, total))
+          const fd = new FormData()
+          fd.append('files', f)
+          if (page < total) fd.append('more', '1')
+          let localRes: Response
+          try {
+            localRes = await fetchWithTimeout(
+              `/api/invoices/sessions/${sid}/upload-local`,
+              { method: 'POST', body: fd },
+              localTimeoutMs(f.size),
+            )
+          } catch {
+            setScanError(UPLOAD_MESSAGES.pageNetwork(page, total))
+            return
+          }
+          if (!localRes.ok) {
+            const errBody = await localRes.json().catch(() => ({}))
+            setScanError(UPLOAD_MESSAGES.pageRefused(page, total, typeof errBody.error === 'string' ? errBody.error : null))
+            return
+          }
+          sent = page
         }
       }
 
-      // 3. One file → process immediately (today's flow). Multiple files →
-      //    hand off to the grouping screen; OCR starts only after confirm.
+      // 3. One file → the page starts reading it (its queue). Multiple files →
+      //    hand off to the grouping screen; reading starts only after sorting.
       handedOff = true
-      if (compressedFiles.length > 1) {
-        onGrouping(sess.id)
-      } else {
-        fetch(`/api/invoices/sessions/${sess.id}/process`, { method: 'POST' }).catch(() => {})
-        onComplete(sess.id)
-      }
-    } catch (err) {
-      setScanError(`Unexpected error: ${err instanceof Error ? err.message : String(err)}`)
+      if (total > 1) onGrouping(sid)
+      else onComplete(sid)
+    } catch {
+      setScanError(UPLOAD_MESSAGES.unexpected)
     } finally {
       if (createdId && !handedOff) discardAbandonedSession(createdId)
       setIsCreating(false)
@@ -196,7 +199,7 @@ export function InvoiceUploadModal({ onClose, onComplete, onGrouping, activeRcId
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
             {scanError && (
               <div className="bg-red-soft border border-red-soft rounded-xl p-4 text-sm text-red-text">
-                <strong>Upload error:</strong> {scanError}
+                {scanError}
               </div>
             )}
 
@@ -266,7 +269,7 @@ export function InvoiceUploadModal({ onClose, onComplete, onGrouping, activeRcId
               className="w-full bg-ink text-paper [&_svg]:text-gold rounded-xl py-3 font-semibold flex items-center justify-center gap-2 hover:bg-ink-2 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {isCreating ? <Loader2 size={18} className="animate-spin" /> : <ScanLine size={18} />}
-              {uploadStep ?? (isCreating ? 'Starting…' : `Upload${files.length > 0 ? ` ${files.length} ${files.length > 1 ? 'files' : 'file'}` : ' Invoice'}`)}
+              {uploadStep ?? (isCreating ? 'Starting…' : scanError ? 'Retry' : `Upload${files.length > 0 ? ` ${files.length} ${files.length > 1 ? 'files' : 'file'}` : ' Invoice'}`)}
             </button>
           </div>
         </div>
@@ -274,6 +277,43 @@ export function InvoiceUploadModal({ onClose, onComplete, onGrouping, activeRcId
 
     </>
   )
+}
+
+/**
+ * One cloud group with a real deadline: on timeout the transfer is aborted
+ * (not just ignored), so no half-sent copies keep streaming in the background.
+ * Resolves to the uploaded files in the order given, or null on any failure.
+ */
+async function cloudUploadGroup(group: File[], timeoutMs: number): Promise<{ url: string; fileName: string; fileType: string }[] | null> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    const res = await uploadFiles('invoiceUploader', { files: group, signal: ctrl.signal })
+    if (!res || res.length !== group.length) return null
+    // Results are matched back to the picked files by name+size, never trusting
+    // completion order, so page order is the order the files were picked.
+    const left = [...res]
+    const out: { url: string; fileName: string; fileType: string }[] = []
+    for (const f of group) {
+      const i = left.findIndex(r => r.name === f.name && r.size === f.size)
+      const r = i >= 0 ? left.splice(i, 1)[0] : left.shift()
+      if (!r) return null
+      out.push({ url: r.ufsUrl ?? r.url, fileName: f.name, fileType: f.type || r.type })
+    }
+    return out
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** fetch() that gives up after `ms` (a stalled request rejects like a dropped one). */
+async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Promise<Response> {
+  const ctrl = new AbortController()
+  const t = setTimeout(() => ctrl.abort(), ms)
+  try { return await fetch(url, { ...init, signal: ctrl.signal }) }
+  finally { clearTimeout(t) }
 }
 
 /** Best-effort delete of a session whose upload never completed. Nothing was

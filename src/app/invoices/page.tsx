@@ -23,6 +23,7 @@ import { useNotifications } from '@/contexts/NotificationContext'
 import { useToast } from '@/components/Toast'
 import { isNative } from '@/lib/capacitor'
 import { useNativeScan } from '@/hooks/useNativeScan'
+import { processQueue, onScanSettled } from '@/lib/scan-queue'
 import { useBackDismiss } from '@/lib/back-stack'
 import { useAppRefresh } from '@/lib/app-refresh'
 
@@ -382,13 +383,28 @@ export default function InvoicesPage() {
     if (selectedSessionId && ids.includes(selectedSessionId) && !refusedIds.has(selectedSessionId)) setSelectedSessionId(null)
   }, [selectedSessionId, fetchSessions, toast])
 
+  // Every invoice read started from this page goes through ONE app-wide queue
+  // (two at a time, a dropped connection retried once, 409 = already reading).
+  // It lives outside the page, so closing the sorter — or leaving the page —
+  // doesn't strand invoices still waiting their turn.
+  const startReading = useCallback((ids: string[]) => {
+    if (ids.length) processQueue().enqueue(ids)
+  }, [])
+  useEffect(() => onScanSettled(r => {
+    fetchSessions()
+    setKpiRefreshKey(k => k + 1)
+    if (r.outcome === 'failed') {
+      toast.show({ type: 'error', title: "Couldn't read an invoice", message: r.message ?? '' })
+    }
+  }), [fetchSessions, toast])
+
   const handleRetry = useCallback(async (id: string) => {
     // Show PROCESSING immediately; this also engages the fast (3s) poll so the
     // row updates promptly when OCR finishes, instead of waiting up to 15s.
     setSessions(prev => prev.map(s => (s.id === id ? { ...s, status: 'PROCESSING' } : s)))
-    fetch(`/api/invoices/sessions/${id}/process`, { method: 'POST' }).catch(() => {})
+    startReading([id])
     await fetchSessions()
-  }, [fetchSessions])
+  }, [fetchSessions, startReading])
 
   // Discard an unscanned session — an unsorted batch, a failed scan, or an
   // upload whose photos never arrived (`canDiscardFromInbox`) — from wherever it
@@ -538,7 +554,8 @@ export default function InvoicesPage() {
         <InvoiceUploadModal
           activeRcId={activeRcId}
           onClose={() => setShowUpload(false)}
-          onComplete={() => {
+          onComplete={(id) => {
+            startReading([id])
             fetchSessions()
             setShowUpload(false)
           }}
@@ -560,7 +577,7 @@ export default function InvoicesPage() {
         <InvoiceGroupingModal
           sessionId={groupingSessionId}
           onClose={() => { setGroupingSessionId(null); fetchSessions() }}
-          onDone={() => { setGroupingSessionId(null); fetchSessions(); setKpiRefreshKey(k => k + 1) }}
+          onDone={ids => { startReading(ids); setGroupingSessionId(null); fetchSessions(); setKpiRefreshKey(k => k + 1) }}
           onDiscarded={() => {
             setSessions(prev => prev.filter(s => s.id !== groupingSessionId))
             setGroupingSessionId(null); fetchSessions(); setKpiRefreshKey(k => k + 1)

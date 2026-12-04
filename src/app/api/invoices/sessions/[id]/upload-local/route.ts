@@ -1,24 +1,38 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
+import { uploadRefusal, statusAfterUpload } from '@/lib/invoice-upload-guard'
 
 export const dynamic = 'force-dynamic'
 
 // POST /api/invoices/sessions/[id]/upload-local
 // Local-dev fallback: accepts multipart form data and stores files as base64 data URIs.
-// Used automatically when UPLOADTHING_TOKEN is not configured.
-// In production, UploadThing CDN is used instead via /upload.
+// Used when the UploadThing CDN upload fails or times out. Callers send ONE
+// file per request (a serverless body is capped near 4.5 MB). Form field
+// `more=1` = more pages follow, so the session stays UPLOADING until the last.
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   try { await requireSession() }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
   }
-  const session = await prisma.invoiceSession.findUnique({ where: { id: params.id } })
+  const session = await prisma.invoiceSession.findUnique({
+    where:  { id: params.id },
+    select: {
+      status: true, parentSessionId: true,
+      files:  { select: { ocrStatus: true } },
+      _count: { select: { scanItems: true } },
+    },
+  })
   if (!session) return NextResponse.json({ error: 'Session not found' }, { status: 404 })
+
+  // Same rule as /upload: only a session still being filled takes files.
+  const refusal = uploadRefusal({ ...session, scanItemCount: session._count.scanItems })
+  if (refusal) return NextResponse.json({ error: refusal }, { status: 409 })
 
   const formData = await req.formData()
   const files = formData.getAll('files') as File[]
+  const more = formData.get('more') === '1'
 
   if (!files.length) return NextResponse.json({ error: 'No files provided' }, { status: 400 })
 
@@ -48,7 +62,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const fileCount = await prisma.invoiceFile.count({ where: { sessionId: params.id } })
   await prisma.invoiceSession.update({
     where: { id: params.id },
-    data:  { status: fileCount > 1 ? 'GROUPING' : 'PROCESSING' },
+    data:  { status: statusAfterUpload(fileCount, more) },
   })
 
   return NextResponse.json(
