@@ -89,7 +89,8 @@ export function AlertBanner({
 // ─── ReviewProgress ──────────────────────────────────────────────────────────
 // "X of N resolved" + gold progress bar + All / Issues / Matched segmented filter.
 
-export type ReviewSegment = 'all' | 'issues' | 'matched'
+/** 'paper' = every line, top to bottom, exactly as printed on the invoice. */
+export type ReviewSegment = 'all' | 'issues' | 'matched' | 'paper'
 
 export function ReviewProgress({
   resolved,
@@ -102,7 +103,7 @@ export function ReviewProgress({
   total: number
   segment: ReviewSegment
   onSegment: (s: ReviewSegment) => void
-  counts: { all: number; issues: number; matched: number }
+  counts: { all: number; issues: number; matched: number; paper: number }
 }) {
   const pct = total > 0 ? Math.round((resolved / total) * 100) : 100
   return (
@@ -121,8 +122,9 @@ export function ReviewProgress({
         onChange={onSegment}
         options={[
           { value: 'all',     label: `All ${counts.all}` },
-          { value: 'issues',  label: `Issues ${counts.issues}` },
+          { value: 'issues',  label: `Problems ${counts.issues}` },
           { value: 'matched', label: `Matched ${counts.matched}` },
+          { value: 'paper',   label: `Invoice order ${counts.paper}` },
         ]}
       />
     </div>

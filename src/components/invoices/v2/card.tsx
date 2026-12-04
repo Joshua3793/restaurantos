@@ -9,7 +9,7 @@ import { ChevronDown, ExternalLink, Ban, Receipt, Undo2, Check, ArrowUp, ArrowDo
 import { rcHex } from '@/lib/rc-colors'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { useDrawerContext } from './context'
-import { LineNumberChip, type IssueKind } from './atoms'
+import { LineNumberChip, TOUCH_TARGET, type IssueKind } from './atoms'
 import {
   LinkPicker,
   CaseStructureEditor,
@@ -35,6 +35,8 @@ import { formatPurchaseDisplay } from '@/lib/count-uom'
 import type { ScanItem } from '@/components/invoices/types'
 import type { ReceivedVia } from '@/lib/invoice/line-qty'
 import { receivedViaLabel } from '@/lib/invoice/received-copy'
+import { compareToLastSupplierPrice, lastPriceText } from '@/lib/invoice/last-supplier-price'
+import type { ProblemLine } from '@/lib/invoice/problems'
 
 // ─── Zone ────────────────────────────────────────────────────────────────────
 // One delineated band inside an expanded line: an icon-led label header + body.
@@ -69,7 +71,15 @@ function Zone({ icon: Icon, label, right, tone = 'paper', innerRef, children }: 
 
 // ─── LineItemCard ──────────────────────────────────────────────────────────────
 
-export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo: number }) {
+export function LineItemCard({ lineId, displayNo, problem, dense = false }: {
+  lineId: string
+  displayNo: number
+  /** This line's entry in the Problems list — its one-tap answer shows on the
+   *  folded row, so most problems are settled without opening the line. */
+  problem?: ProblemLine | null
+  /** Matched lines: a tighter row. */
+  dense?: boolean
+}) {
   const ctx  = useDrawerContext()
   const item = ctx.getEffectiveLine(lineId)
   const mathRef = useRef<HTMLDivElement>(null)
@@ -190,6 +200,15 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
   // Price movement vs. the linked inventory item — surfaced on the collapsed row
   // so a rising/falling cost is visible without expanding the line.
   const variance = item.matchedItem ? computeDisplayVariance(item) : null
+  // "↑18% vs last Sysco invoice, 12 Nov" — this line against the last approved
+  // invoice from the SAME supplier. Only while the line is still linked to the
+  // item the server looked it up for (a fresh re-link waits for the refresh).
+  const serverLine = ctx.lines.find(l => l.id === lineId)
+  const lastLine = serverLine && serverLine.matchedItemId === item.matchedItemId ? item.lastSupplierLine : null
+  const lastCmp = lastLine ? compareToLastSupplierPrice(item, lastLine) : null
+  const lastText = lastCmp ? lastPriceText(lastCmp, ctx.sessionSupplierCanonicalName ?? ctx.sessionSupplierName) : null
+  const lastTone = !lastCmp ? '' : lastCmp.direction === 'up' ? 'text-red-text' : lastCmp.direction === 'down' ? 'text-green-text' : 'text-ink-4'
+  const quick = problem?.open && problem.action ? problem.action : null
 
   // ── Charge / skipped line — "Other line items" section ──────────────────────
   if (isSkipped) {
@@ -213,7 +232,7 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
         <button
           type="button"
           onClick={() => ctx.updateLine(lineId, { action: item.matchedItemId ? 'UPDATE_PRICE' : 'PENDING' })}
-          className="font-mono text-[10.5px] font-semibold text-gold border-b border-dashed border-gold/70 hover:text-gold-2 shrink-0 inline-flex items-center gap-1"
+          className={`font-mono text-[10.5px] font-semibold text-gold border-b border-dashed border-gold/70 hover:text-gold-2 shrink-0 inline-flex items-center gap-1 ${TOUCH_TARGET}`}
         >
           <Undo2 size={11} /> undo
         </button>
@@ -221,14 +240,16 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
     )
   }
 
-  // ── Auto-matched, collapsed — single row ────────────────────────────────────
+  // ── Folded — single row ─────────────────────────────────────────────────────
   if (!isOpen) {
     return (
       <article
         data-line-id={lineId}
         data-task={dataTask}
         onClick={handleToggle}
-        className={`flex items-center gap-3 bg-paper border rounded-lg px-4 py-[11px] cursor-pointer transition-colors ${
+        className={`flex items-center gap-3 bg-paper border rounded-lg cursor-pointer transition-colors ${
+          dense ? 'px-3 py-[7px] min-h-[40px]' : 'px-4 py-[11px]'
+        } ${
           resolved ? 'border-[#86efac] hover:border-green-text'
           : isAttention ? 'border-[#fcd34d] hover:border-gold'
           : 'border-line hover:border-line-2'
@@ -236,11 +257,11 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
       >
         <LineNumberChip n={displayNo} tone={isAttention && !resolved ? 'attention' : 'ok'} />
         <div className="flex-1 min-w-0">
-          <div className="text-[13px] text-ink font-medium truncate">
+          <div className={`${dense ? 'text-[12.5px]' : 'text-[13px]'} text-ink font-medium truncate`}>
             {item.rawDescription || '(no description)'}
             <span className="font-mono text-[10.5px] text-ink-4 font-normal ml-2">{formatPackSummary(item)}</span>
           </div>
-          {isAttention && !resolved && leadReason && (
+          {isAttention && !resolved && leadReason ? (
             <div className="font-mono text-[10.5px] text-gold-2 mt-[3px] flex items-center gap-1 min-w-0">
               <AlertTriangle size={10} className="shrink-0" />
               <span className="truncate">{leadReason.title}</span>
@@ -248,14 +269,26 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
                 <span className="text-ink-4 shrink-0">+{activeKinds.size - 1} more</span>
               )}
             </div>
-          )}
+          ) : lastText ? (
+            <div className={`font-mono text-[10.5px] mt-[2px] truncate ${lastTone}`}>{lastText}</div>
+          ) : null}
         </div>
+        {quick && (
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); ctx.runDefaultAction(lineId, quick) }}
+            className={`shrink-0 max-w-[45%] truncate inline-flex items-center px-3 py-[7px] text-[12px] font-medium rounded-[7px] bg-ink text-paper border border-ink hover:bg-ink-2 transition-colors ${TOUCH_TARGET}`}
+            title={quick.label}
+          >
+            {quick.label}
+          </button>
+        )}
         {resolved && (
           <span className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.02em] px-2 py-[3px] rounded-full bg-green-soft text-green-text shrink-0 inline-flex items-center gap-1">
             <Check size={10} /> resolved
           </span>
         )}
-        {!isAttention && item.matchedItem && (
+        {!isAttention && item.matchedItem && !dense && (
           <span className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.02em] px-2 py-[3px] rounded-full bg-green-soft text-green-text shrink-0">
             matched
           </span>
@@ -266,7 +299,8 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
             UOM review
           </span>
         )}
-        {variance && <VariancePill variance={variance} />}
+        {/* vs inventory only when there is no last invoice from this supplier to compare with */}
+        {variance && !lastText && <VariancePill variance={variance} />}
         <div className="font-mono text-[13px] font-semibold text-ink tabular-nums shrink-0">
           {total !== null ? formatCurrency(total) : '—'}
         </div>
@@ -305,6 +339,12 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
               </>
             )}
             <span>{formatPackSummary(item)}</span>
+            {lastText && (
+              <>
+                <span className="text-line-2">·</span>
+                <span className={lastTone}>{lastText}</span>
+              </>
+            )}
             {isCatch && shipped && (
               <>
                 <span className="text-line-2">·</span>
@@ -372,7 +412,7 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
         <div className="px-4 py-2.5 flex items-center gap-2.5 text-[12.5px] bg-green-soft border-b border-dashed border-line">
           <span className="inline-flex items-center gap-1.5 font-medium text-green-text">+ new item on approve</span>
           <span className="flex-1" />
-          <button onClick={() => ctx.startLinkPicker(lineId)} className="font-mono text-[10.5px] font-semibold text-ink-4 hover:text-gold border-b border-dashed border-line-2">change</button>
+          <button onClick={() => ctx.startLinkPicker(lineId)} className={`font-mono text-[10.5px] font-semibold text-ink-4 hover:text-gold border-b border-dashed border-line-2 ${TOUCH_TARGET}`}>change</button>
         </div>
       ) : item.matchedItem ? (
         <div className="px-4 py-2.5 flex items-center gap-2.5 text-[12.5px] bg-bg border-b border-dashed border-line">
@@ -382,19 +422,19 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
             {item.matchedItem.itemName}
           </span>
           <span className="flex-1" />
-          <button onClick={handleChangeLink} className="font-mono text-[10.5px] font-semibold text-gold hover:text-gold-2 border-b border-dashed border-gold/70">change link</button>
+          <button onClick={handleChangeLink} className={`font-mono text-[10.5px] font-semibold text-gold hover:text-gold-2 border-b border-dashed border-gold/70 ${TOUCH_TARGET}`}>change link</button>
         </div>
       ) : null}
 
       {/* mobile: jump to the invoice image with this line's row highlighted.
-          md:hidden — the drawer's mobile tab bar exists below md; at md+ the
+          lg:hidden — the drawer's photo/lines tabs exist below lg; at lg+ the
           image viewer is already side-by-side. */}
       {!isPicking && item.bbox != null && (
-        <div className="md:hidden px-4 pt-2.5 flex">
+        <div className="lg:hidden px-4 pt-2.5 flex">
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); ctx.showLineOnImage(lineId) }}
-            className="inline-flex items-center gap-1.5 self-start px-3 py-[7px] text-[12px] font-medium rounded-[7px] bg-paper text-ink-2 border border-line hover:border-ink-4 transition-colors"
+            className={`inline-flex items-center gap-1.5 self-start px-3 py-[7px] text-[12px] font-medium rounded-[7px] bg-paper text-ink-2 border border-line hover:border-ink-4 transition-colors ${TOUCH_TARGET}`}
           >
             View on invoice
           </button>
@@ -484,7 +524,7 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
                         : [{ rcId: item.revenueCenterId ?? defaultRcId, qty: received!.qty }],
                     })}
                     title={splitActive ? 'Use a single revenue center' : 'Split this quantity across revenue centers'}
-                    className={`inline-flex items-center gap-1 font-mono text-[10.5px] px-2 py-[3px] rounded transition-colors ${
+                    className={`inline-flex items-center gap-1 font-mono text-[10.5px] px-2 py-[3px] rounded transition-colors ${TOUCH_TARGET} ${
                       splitActive ? 'bg-white text-gold-2 border border-[#fcd34d]' : 'text-gold-2 hover:bg-white/60'
                     }`}
                   >
@@ -495,7 +535,7 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
                   type="button"
                   onClick={() => ctx.updateLine(lineId, { action: 'SKIP' })}
                   title="Skip this line — won't affect COGS"
-                  className="inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-4 hover:text-ink-2 hover:bg-white/60 px-2 py-[3px] rounded transition-colors"
+                  className={`inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-4 hover:text-ink-2 hover:bg-white/60 px-2 py-[3px] rounded transition-colors ${TOUCH_TARGET}`}
                 >
                   <Ban size={11} /> Skip
                 </button>
@@ -503,7 +543,7 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
                   type="button"
                   onClick={() => ctx.updateLine(lineId, CHARGE_PATCH)}
                   title="A deposit, fuel or delivery charge — counted in what the invoice cost, never stocked or priced"
-                  className="inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-4 hover:text-ink-2 hover:bg-white/60 px-2 py-[3px] rounded transition-colors"
+                  className={`inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-4 hover:text-ink-2 hover:bg-white/60 px-2 py-[3px] rounded transition-colors ${TOUCH_TARGET}`}
                 >
                   <Receipt size={11} /> Charge
                 </button>
@@ -527,7 +567,7 @@ export function LineItemCard({ lineId, displayNo }: { lineId: string; displayNo:
                       key={r.id}
                       type="button"
                       onClick={() => ctx.setLineRc(lineId, r)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] font-medium border transition-colors ${
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] font-medium border transition-colors ${TOUCH_TARGET} ${
                         sel ? 'bg-white border-[#fcd34d] text-ink shadow-sm' : 'bg-white/40 border-transparent text-ink-3 hover:bg-white/70'
                       }`}
                     >

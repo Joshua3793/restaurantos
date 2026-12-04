@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { waitUntil } from '@vercel/functions'
 import { prisma } from '@/lib/prisma'
+import { clearReviewState } from '@/lib/invoice/review-state-clear'
 import { recalculateRecipeCosts } from '@/lib/recipe-costs'
 import { ensurePrimary } from '@/lib/primary-offer'
 import { propagatePrepCostChanges } from '@/lib/recipeCosts'
@@ -931,6 +932,10 @@ async function doApprove(
         errorMessage: approvedErrorMessage(note),
       },
     })
+    // The review is over: its saved decisions (review-state.ts) must not come
+    // back ticked if the invoice is ever reviewed again. Guarded on its own — a
+    // missing column never fails the approve.
+    await clearReviewState(prisma, sessionId)
 
     // ── Clone session per RC ────────────────────────────────────────────
     // Idempotency: a prior approval (before a reset → re-approve) may have created RC

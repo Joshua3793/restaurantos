@@ -9,7 +9,7 @@ import { X, Check, Loader2, AlertTriangle, ChevronUp, ChevronDown, ChevronLeft, 
 import { DrawerContext, type DrawerContextValue } from './context'
 import { LineItemCard } from './card'
 import { type InventorySearchResult, matchPatchFromResult, TieOutStrip, type HeaderMoneyPatch } from './composites'
-import { ActButton, IssueBadge } from './atoms'
+import { ActButton, IssueBadge, TOUCH_TARGET } from './atoms'
 import { ImpactStrip, ReviewProgress, SectionDivider, type ImpactMetric, type ReviewSegment } from './chrome'
 import { ImageViewerV2, type BBox } from './ImageViewer'
 import { useRc } from '@/contexts/RevenueCenterContext'
@@ -17,6 +17,7 @@ import { useUser } from '@/contexts/UserContext'
 import { atLeast } from '@/lib/roles'
 import { InventoryItemDrawer } from '@/components/inventory/InventoryItemDrawer'
 import { AdoptFormatModal } from './AdoptFormatModal'
+import { ApproveSummary } from './ApproveSummary'
 import { ApprovedView } from './ApprovedReport'
 import type { Session, ScanItem, SessionSummary, SessionStatus, LineItemAction } from '@/components/invoices/types'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
@@ -28,15 +29,18 @@ import {
   isUnlinked, hasMathCheck, hasDimensionConflict, needsTrustCheck,
 } from '@/lib/invoice/predicates'
 import {
-  lineUnresolved, isCharge, isBigPriceChange, hasInvalidRcSplit, approveBlockOf, unitCheckOf, hasApproveDecision,
+  lineUnresolved, isCharge, isBigPriceChange, approveBlockOf, unitCheckOf, hasApproveDecision,
   type SupplierRef, type ResolveOpts,
 } from '@/lib/invoice/resolution'
 import type { BlockedLine } from '@/lib/invoice/approve-outcome'
 import { aggregateSaveResult } from '@/lib/invoice/save-status'
 import { isBridgeable } from '@/lib/invoice/classify'
 import { formatCurrency } from '@/lib/invoice/formatters'
-import { undecidedApproveMessage } from '@/lib/invoice/credit-line'
-import { checkInvoiceDate, describeInvoiceDateIssue } from '@/lib/invoice-date-check'
+import { checkInvoiceDate } from '@/lib/invoice-date-check'
+import {
+  priceWriteCount, blockedReasonText, approveWarnings, mergeWarnings, approveFlagsFor, type ApproveWarning,
+} from '@/lib/invoice/review-footer'
+import { DUPLICATE_STATUSES } from '@/lib/invoice/duplicate-check'
 import { formatPricePerBase } from '@/lib/utils'
 import {
   DIMENSION_BASE, pricePerBaseUnit, basePerUnit, validateChainItem, dimensionOf,
@@ -48,6 +52,17 @@ import {
 } from '@/components/inventory/ItemChainEditor'
 import { seedFromScanLine, isByWeightLine, lineMeasureUnit, validateCreateNew, createNewName } from '@/lib/invoice/create-new-seed'
 import { isShoutyName, SHOUTY_HINT } from '@/lib/alias-text'
+import {
+  parseReviewState, serialiseReviewState, decisionSetsOf, reviewStateKey, type ReviewState,
+} from '@/lib/invoice/review-state'
+import {
+  reviewSaveVerdict, reviewSaveRetryIn, REVIEW_NOT_SAVED_TEXT, REVIEW_SAVE_DEBOUNCE_MS, tapEffectOf, bulkEffectOf, enterMeansNextProblem, matchedStartsFolded,
+  type TapEffect,
+} from '@/lib/invoice/review-ui'
+import {
+  problemLines, nextOpenProblem, bulkActions, bulkNeedsConfirm,
+  type BulkAction, type DefaultAction, type ProblemLine,
+} from '@/lib/invoice/problems'
 
 // ─── InvoiceHeader ─────────────────────────────────────────────────────────────
 
@@ -410,6 +425,67 @@ function toggleIn(set: Set<string>, id: string): Set<string> {
   return next
 }
 
+// ─── ProblemsHeader ────────────────────────────────────────────────────────────
+// "Problems (n)" with "Next problem ↵" and the bulk actions that apply right now,
+// each with its count. A bulk action over more than three lines asks one plain
+// question first, in place (never a browser pop-up).
+
+function ProblemsHeader({
+  open,
+  total,
+  bulk,
+  pendingBulk,
+  onBulk,
+  onConfirmBulk,
+  onCancelBulk,
+  onNext,
+}: {
+  open: number
+  total: number
+  bulk: BulkAction[]
+  pendingBulk: BulkAction | null
+  onBulk: (a: BulkAction) => void
+  onConfirmBulk: () => void
+  onCancelBulk: () => void
+  onNext?: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-2 pt-2 pb-1">
+      <div className="flex items-center gap-2.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-3">
+        <span className={`w-1.5 h-1.5 rounded-full ${open > 0 ? 'bg-red' : 'bg-green'}`} />
+        <span>Problems ({total})</span>
+        <span className="text-ink-4 font-medium normal-case tracking-normal">
+          · {open > 0 ? `${open} to decide` : 'all decided'}
+        </span>
+        <span className="flex-1 h-px bg-line" />
+        {onNext && (
+          <button
+            type="button"
+            onClick={onNext}
+            className={`normal-case tracking-normal inline-flex items-center gap-1.5 px-3 py-[6px] text-[12px] font-medium rounded-[7px] bg-ink text-paper hover:bg-ink-2 transition-colors ${TOUCH_TARGET}`}
+          >
+            Next problem
+            <span className="hidden lg:inline font-mono text-[9.5px] px-[5px] py-[1px] rounded bg-paper/15 text-bg">⏎</span>
+          </button>
+        )}
+      </div>
+      {pendingBulk ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gold bg-gold-soft px-3 py-2 text-[12.5px] text-ink-2" role="alert">
+          <span className="flex-1 min-w-[200px]">{pendingBulk.confirm}</span>
+          <ActButton variant="primary" onClick={onConfirmBulk}>{pendingBulk.ids.length === 1 ? 'Yes' : `Yes, do all ${pendingBulk.ids.length}`}</ActButton>
+          <ActButton onClick={onCancelBulk}>Cancel</ActButton>
+        </div>
+      ) : bulk.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {bulk.map(a => (
+            <ActButton key={a.kind} onClick={() => onBulk(a)}>{a.label}</ActButton>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── DrawerFooter ──────────────────────────────────────────────────────────────
 // Commits, doesn't decide (mock §4). Left = a plain-English summary of exactly
 // what approving writes; right = Reject + the one ink-on-gold Approve & post.
@@ -420,10 +496,12 @@ function DrawerFooter({
   supplierLink,
   canApprove,
   mayApprove,
-  disabledReason,
+  blockedText,
+  approveError,
   onApprove,
   onReject,
   saveStatus,
+  reviewUnsaved,
 }: {
   priceWrites: number
   newItems: number
@@ -433,10 +511,15 @@ function DrawerFooter({
    *  gate). Below it the button is replaced by "Ready for manager", so a lead never
    *  works through an invoice only to be told "Approval failed". */
   mayApprove: boolean
-  disabledReason: string
+  /** Why Approve is greyed out, as a sentence ("Can't approve yet: …"). */
+  blockedText: string | null
+  /** An approve that didn't go through, said plainly. */
+  approveError: string | null
   onApprove: () => void
   onReject: () => void
   saveStatus: 'idle' | 'saving' | 'error'
+  /** Review decisions the server does not have yet. */
+  reviewUnsaved: boolean
 }) {
   const parts: string[] = []
   parts.push(`${priceWrites} price${priceWrites !== 1 ? 's' : ''} to inventory`)
@@ -449,6 +532,14 @@ function DrawerFooter({
       style={{ paddingBottom: 'calc(14px + env(safe-area-inset-bottom, 0px))' }}
     >
       <div className="min-w-0">
+        {approveError && (
+          <div className="flex items-start gap-1.5 text-[12.5px] font-medium text-red-text leading-[1.45] mb-1" role="alert">
+            <AlertTriangle size={13} className="shrink-0 mt-[2px]" /> {approveError}
+          </div>
+        )}
+        {!canApprove && blockedText && (
+          <div className="text-[12.5px] font-medium text-gold-2 leading-[1.45] mb-1" role="status">{blockedText}</div>
+        )}
         <div className="text-[12.5px] text-ink-3 leading-[1.5]">
           {mayApprove
             ? <>Approve writes <b className="text-ink-2 font-medium">{parts.join(', ')}</b>, and re-costs the recipes that use them.</>
@@ -458,6 +549,7 @@ function DrawerFooter({
           <span className="inline-flex items-center gap-1.5"><span className="w-[5px] h-[5px] rounded-full bg-gold" /> Reversible — re-open any time</span>
           {saveStatus === 'saving' && <span className="inline-flex items-center gap-1 text-ink-4"><Loader2 size={11} className="animate-spin" /> saving</span>}
           {saveStatus === 'error'  && <span className="inline-flex items-center gap-1 text-red"><AlertTriangle size={11} /> save failed</span>}
+          {reviewUnsaved && <span className="text-ink-4" role="status">{REVIEW_NOT_SAVED_TEXT}</span>}
         </div>
       </div>
       <div className="flex gap-2 w-full sm:w-auto sm:shrink-0">
@@ -474,7 +566,7 @@ function DrawerFooter({
               canApprove ? 'bg-green-soft text-green-text' : 'bg-bg-2 text-ink-3'
             }`}
             role="status"
-            title={canApprove ? '' : disabledReason}
+            title={blockedText ?? ''}
           >
             {canApprove ? <><Check size={14} /> Ready for manager</> : 'A manager approves this'}
           </span>
@@ -483,7 +575,7 @@ function DrawerFooter({
           type="button"
           onClick={onApprove}
           disabled={!canApprove}
-          title={disabledReason}
+          title={blockedText ?? ''}
           className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-[18px] py-2.5 text-[13.5px] font-medium rounded-[9px] transition-colors ${
             canApprove
               ? 'bg-ink text-paper hover:bg-ink-2'
@@ -540,12 +632,21 @@ export function InvoiceReviewDrawer({
   const [saveStatus,  setSaveStatus]  = useState<'idle' | 'saving' | 'error'>('idle')
   const [approving,   setApproving]   = useState(false)
   const [approved,    setApproved]    = useState(false)
+  // The one summary sheet before approve (null = closed), and the plain line the
+  // footer shows when an approve didn't go through.
+  const [approveSheet, setApproveSheet] = useState<ApproveWarning[] | null>(null)
+  const [approveError, setApproveError] = useState<string | null>(null)
 
   // ── Supplier linking ────────────────────────────────────────────────────────
   const [linkedSupplierId,  setLinkedSupplierId]  = useState<string | null>(null)
   const [supplierComboOpen, setSupplierComboOpen] = useState(false)
   const [supplierSearch,    setSupplierSearch]    = useState('')
   const [allSuppliers, setAllSuppliers] = useState<Array<{ id: string; name: string }>>([])
+  // Read inside the supplier PATCH reply, where a just-created supplier is
+  // already in the list but not yet in this render's closure.
+  const allSuppliersRef = useRef(allSuppliers)
+  allSuppliersRef.current = allSuppliers
+  const refreshSessionRef = useRef<((id: string) => Promise<boolean>) | null>(null)
 
   const loadSuppliers = useCallback(async () => {
     if (allSuppliers.length > 0) return
@@ -555,32 +656,43 @@ export function InvoiceReviewDrawer({
     } catch {}
   }, [allSuppliers.length])
 
-  const handleLinkSupplier = useCallback(async (supplierId: string) => {
+  // Link (or clear) the invoice's supplier. The header shows the choice at once;
+  // the PATCH reply then becomes the session's own supplier, so every offer
+  // lookup, the reprice count and "vs last Sysco invoice" follow the pick
+  // straight away. A refusal puts the old supplier back. Clearing sends null so
+  // the server drops the learned alias too — the OCR name stops resolving to the
+  // wrong supplier next time, and the SupplierLinkCard comes back.
+  const setSessionSupplier = useCallback(async (supplierId: string | null) => {
     if (!session) return
+    const prevId = linkedSupplierId
+    const prevSupplier = session.supplier ?? null
+    const prevSessionId = session.supplierId
     setLinkedSupplierId(supplierId)
     setSupplierComboOpen(false)
     setSupplierSearch('')
-    await fetch(`/api/invoices/sessions/${session.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ supplierId }),
-    })
-  }, [session])
+    try {
+      const res = await fetch(`/api/invoices/sessions/${session.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supplierId }),
+      })
+      if (!res.ok) throw new Error()
+      const updated = await res.json().catch(() => null) as { supplierId?: string | null } | null
+      const nextId = updated && 'supplierId' in updated ? (updated.supplierId ?? null) : supplierId
+      const name = nextId ? allSuppliersRef.current.find(x => x.id === nextId)?.name ?? null : null
+      setLinkedSupplierId(nextId)
+      setSession(prev => (prev ? { ...prev, supplierId: nextId, supplier: nextId && name ? { name } : null } : prev))
+      // Pull the last prices from the newly linked supplier (and its offers).
+      void refreshSessionRef.current?.(session.id)
+    } catch {
+      setLinkedSupplierId(prevId)
+      setSession(prev => (prev ? { ...prev, supplierId: prevSessionId, supplier: prevSupplier } : prev))
+      setSaveStatus('error')
+    }
+  }, [session, linkedSupplierId])
 
-  // Clear an (often wrong auto-) linked supplier. Sends supplierId:null so the
-  // server drops the learned alias too — the OCR name stops resolving to the
-  // wrong supplier next time. Unlinking re-surfaces the SupplierLinkCard.
-  const handleClearSupplier = useCallback(async () => {
-    if (!session) return
-    setLinkedSupplierId(null)
-    setSupplierComboOpen(false)
-    setSupplierSearch('')
-    await fetch(`/api/invoices/sessions/${session.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ supplierId: null }),
-    })
-  }, [session])
+  const handleLinkSupplier  = useCallback((supplierId: string) => setSessionSupplier(supplierId), [setSessionSupplier])
+  const handleClearSupplier = useCallback(() => setSessionSupplier(null), [setSessionSupplier])
 
   const handleSessionRcChange = useCallback(async (rcId: string) => {
     if (!session) return
@@ -641,6 +753,7 @@ export function InvoiceReviewDrawer({
     if (!res.ok) throw new Error('Could not create supplier')
     const created = await res.json()
     setAllSuppliers(prev => [...prev, { id: created.id, name: created.name }])
+    allSuppliersRef.current = [...allSuppliersRef.current, { id: created.id, name: created.name }]
     await handleLinkSupplier(created.id)
   }, [session, handleLinkSupplier])
 
@@ -673,6 +786,7 @@ export function InvoiceReviewDrawer({
       return false /* ignore — stale session data stays on screen */
     }
   }, [])
+  refreshSessionRef.current = refreshSession
 
   useEffect(() => {
     if (!sessionId) { setSession(null); return }
@@ -710,6 +824,9 @@ export function InvoiceReviewDrawer({
   const [reviewSegment,      setReviewSegment]      = useState<ReviewSegment>('all')
   const [supplierSkipped,    setSupplierSkipped]    = useState(false)
   const [bannerDismissed,    setBannerDismissed]    = useState(false)
+  const [matchedFolded,      setMatchedFolded]      = useState(false)
+  // A bulk action over more than three lines waits for one plain "Yes".
+  const [pendingBulk,        setPendingBulk]        = useState<BulkAction | null>(null)
   // Snapshot of which lines needed attention at load — the stable denominator
   // for the "X of N resolved" progress bar.
   const [initialAttention,   setInitialAttention]   = useState<{ lineIds: Set<string>; supplier: boolean }>({ lineIds: new Set(), supplier: false })
@@ -723,6 +840,68 @@ export function InvoiceReviewDrawer({
   // editing a line, etc. produces a new `session` object but must NOT wipe the
   // user's in-flight progress (acks, mode writebacks, edits, expansions).
   const initializedSessionRef = useRef<string | null>(null)
+
+  // ── Review progress saved on the invoice (review-state.ts) ──────────────────
+  // Every decision (accept a price, "Looks right", receive-only, keep the printed
+  // total, skip the supplier) is saved ~500 ms after it is made. If the server
+  // can't keep it (not set up yet, invoice left review) the drawer quietly
+  // carries on from memory — nothing on screen changes either way.
+  const [reviewSeededFor, setReviewSeededFor] = useState<string | null>(null)
+  const lastSavedReviewKeyRef = useRef<string>('')
+  const reviewSaveStoppedRef  = useRef(false)
+  const pendingReviewRef      = useRef<{ sid: string; state: ReviewState; key: string } | null>(null)
+  const reviewTimerRef        = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const reviewRetryTimerRef   = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** Decisions made that the server does not have yet ("Not saved — will retry"). */
+  const [reviewUnsaved, setReviewUnsaved] = useState(false)
+
+  // Not saved (dropped connection, server error) → the decisions stay pending:
+  // every later change sends them again, and a dropped connection is retried
+  // once on its own after ~3 s. No column yet (503) → memory only, quietly.
+  // Out of review (409) → stop.
+  const flushReviewProgressRef = useRef<(retried?: boolean) => void>(() => {})
+  const flushReviewProgress = useCallback((retried = false) => {
+    if (reviewTimerRef.current) { clearTimeout(reviewTimerRef.current); reviewTimerRef.current = null }
+    if (reviewRetryTimerRef.current) { clearTimeout(reviewRetryTimerRef.current); reviewRetryTimerRef.current = null }
+    const p = pendingReviewRef.current
+    pendingReviewRef.current = null
+    if (!p || reviewSaveStoppedRef.current) return
+    void (async () => {
+      let status: number | 'network'
+      try {
+        const res = await fetch(`/api/invoices/sessions/${p.sid}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reviewState: p.state }),
+          keepalive: true,
+        })
+        status = res.status
+      } catch {
+        status = 'network'
+      }
+      // A late reply for an invoice that is no longer open changes nothing.
+      if (initializedSessionRef.current !== p.sid) return
+      const verdict = reviewSaveVerdict(status)
+      if (verdict === 'saved') {
+        lastSavedReviewKeyRef.current = p.key
+        if (!pendingReviewRef.current) setReviewUnsaved(false)
+        return
+      }
+      if (verdict === 'memory' || verdict === 'stop') {
+        reviewSaveStoppedRef.current = true
+        setReviewUnsaved(false)
+        return
+      }
+      setReviewUnsaved(true)
+      const wait = reviewSaveRetryIn(status, retried)
+      // A newer change already waiting will carry these decisions with it.
+      if (wait !== null && !pendingReviewRef.current) {
+        pendingReviewRef.current = p
+        reviewRetryTimerRef.current = setTimeout(() => flushReviewProgressRef.current(true), wait)
+      }
+    })()
+  }, [])
+  flushReviewProgressRef.current = flushReviewProgress
 
   // ── "Add as a supplier instead" lookup for the Create-New modal ─────────────
   // Fires once per line the moment the modal opens. `cancelled` covers both an
@@ -750,27 +929,50 @@ export function InvoiceReviewDrawer({
     if (initializedSessionRef.current === session.id) return // refetch — keep progress
     initializedSessionRef.current = session.id
     const loadRef: SupplierRef = { supplierId: session.supplierId, supplierName: session.supplierName, canonicalName: session.supplier?.name ?? null }
-    const toExpand = new Set(
-      session.scanItems
-        .filter(i => !isCharge(i) && (isUnlinked(i) || hasMathCheck(i) || hasDimensionConflict(i) || isBridgeable(i) || hasApproveDecision(i, {}, loadRef)))
-        .map(i => i.id),
-    )
-    setExpandedLineIds(toExpand)
     setEditedLines(new Map())
     setActiveFilters(new Set())
     setSortMode('invoice')
     setPickingLinkForId(null)
-    setAcknowledgedPriceLines(new Set())
-    setAcknowledgedConfLines(new Set())
-    setReceiveOnlyLines(new Set())
-    setUnitConfirmedLines(new Set())
     setServerBlocks(new Map())
-    setMathAcceptedLines(new Set())
-    setActiveBboxItemId(null)
     setMobileTab('review')
-    setReviewSegment('all')
+    // The paper-order view is a reading preference — it stays on for the next invoice.
+    setReviewSegment(s => s === 'paper' ? 'paper' : 'all')
     setSupplierSkipped(false)
     setBannerDismissed(false)
+
+    // The decisions a reviewer already made on this invoice (saved as they were
+    // made), so a lead's half-done review is still there when the manager opens it.
+    // Each decision only comes back while its line (item, numbers, units) still matches.
+    const byId = new Map(session.scanItems.map(i => [i.id, i]))
+    const stored = parseReviewState(session.reviewState ?? null, new Set(byId.keys()))
+    const seeded = decisionSetsOf(stored, id => byId.get(id))
+    setAcknowledgedPriceLines(seeded.priceAck)
+    setAcknowledgedConfLines(seeded.confAck)
+    setReceiveOnlyLines(seeded.receiveOnly)
+    setUnitConfirmedLines(seeded.unitConfirmed)
+    setMathAcceptedLines(seeded.mathAccepted)
+    setSupplierSkipped(seeded.supplierSkipped)
+    lastSavedReviewKeyRef.current = reviewStateKey(stored)
+    reviewSaveStoppedRef.current = false
+    pendingReviewRef.current = null
+    setReviewUnsaved(false)
+    setReviewSeededFor(session.id)
+
+    // Problems first: every problem row carries its one-tap answer folded, and
+    // only the first open problem starts open. Matched lines fold away on a
+    // tablet in portrait (below 1024 px) and stay listed on a desktop.
+    const seededOpts = (id: string): ResolveOpts => ({
+      priceAck: seeded.priceAck.has(id), confAck: seeded.confAck.has(id), receiveOnly: seeded.receiveOnly.has(id),
+      unitConfirmed: seeded.unitConfirmed.has(id), mathAccepted: seeded.mathAccepted.has(id), serverBlock: null,
+    })
+    const firstOpen = nextOpenProblem(problemLines(session.scanItems, seededOpts, loadRef), null)
+    setExpandedLineIds(firstOpen ? new Set([firstOpen]) : new Set())
+    if (firstOpen) setActiveBboxItemId(firstOpen)
+    focusedIdRef.current = firstOpen
+    setMatchedFolded(typeof window !== 'undefined' && matchedStartsFolded(window.innerWidth))
+    setPendingBulk(null)
+    setApproveSheet(null)
+    setApproveError(null)
     // Load the directory so the header supplier chip can show the linked
     // supplier's real name (not just the OCR text) and offer re-assignment.
     void loadSuppliers()
@@ -823,13 +1025,49 @@ export function InvoiceReviewDrawer({
     canonicalName: session?.supplier?.name ?? null,
   }), [session?.supplierId, session?.supplierName, session?.supplier?.name])
 
-  const lineIsAttention = useCallback((i: ScanItem) =>
-    isUnlinked(i) || hasDimensionConflict(i) || isBridgeable(i) || hasMathCheck(i) || isBigPriceChange(i, sessionSupplierRef) || needsTrustCheck(i) || hasInvalidRcSplit(i, sessionSupplierRef)
-    // A line approve would refuse, or a price ~1,000× off — the same decision the preflight runs.
-    || hasApproveDecision(i, optsFor(i.id), sessionSupplierRef),
-  [sessionSupplierRef, optsFor])
+  // Save the decisions whenever they change (debounced). Editing a line's
+  // numbers drops its "Keep the printed total" (updateLine), which lands here too.
+  useEffect(() => {
+    if (!session || reviewSeededFor !== session.id || session.status !== 'REVIEW') return
+    if (reviewSaveStoppedRef.current) return
+    const byId = new Map(effectiveLines.map(l => [l.id, l]))
+    const state = serialiseReviewState({
+      priceAck: acknowledgedPriceLines, confAck: acknowledgedConfLines, receiveOnly: receiveOnlyLines,
+      unitConfirmed: unitConfirmedLines, mathAccepted: mathAcceptedLines, supplierSkipped,
+    }, id => byId.get(id))
+    const key = reviewStateKey(state)
+    if (reviewTimerRef.current) { clearTimeout(reviewTimerRef.current); reviewTimerRef.current = null }
+    if (key === lastSavedReviewKeyRef.current) {
+      pendingReviewRef.current = null
+      if (reviewRetryTimerRef.current) { clearTimeout(reviewRetryTimerRef.current); reviewRetryTimerRef.current = null }
+      setReviewUnsaved(false)
+      return
+    }
+    pendingReviewRef.current = { sid: session.id, state, key }
+    reviewTimerRef.current = setTimeout(() => flushReviewProgress(), REVIEW_SAVE_DEBOUNCE_MS)
+  }, [
+    session, reviewSeededFor, effectiveLines, acknowledgedPriceLines, acknowledgedConfLines, receiveOnlyLines,
+    unitConfirmedLines, mathAcceptedLines, supplierSkipped, flushReviewProgress,
+  ])
+  // Closing the drawer or moving to the next invoice sends what is still waiting.
+  const openSessionId = session?.id ?? null
+  useEffect(() => () => { if (openSessionId) flushReviewProgress() }, [openSessionId, flushReviewProgress])
 
-  // Group lines into the mock's three sections + per-line invoice numbering.
+  // Problems first (problems.ts): the lines lineReasons lists anything for — the
+  // same reasons the card, the progress bar and the Approve gate read — most
+  // urgent first, each with its one-tap answer. A settled line stays where it was,
+  // ticked green.
+  const problems = useMemo<ProblemLine[]>(
+    () => problemLines(effectiveLines, optsFor, sessionSupplierRef),
+    [effectiveLines, optsFor, sessionSupplierRef],
+  )
+  const bulk = useMemo<BulkAction[]>(
+    () => bulkActions(effectiveLines, optsFor, sessionSupplierRef),
+    [effectiveLines, optsFor, sessionSupplierRef],
+  )
+
+  // Group lines: problems (in problem order), matched, and other (skipped/charges),
+  // with per-line invoice numbering.
   const sections = useMemo(() => {
     const active  = effectiveLines.filter(i => !isCharge(i))
     const charges = effectiveLines.filter(i => isCharge(i))
@@ -838,14 +1076,23 @@ export function InvoiceReviewDrawer({
     const displayNo = new Map<string, number>()
     ordered.forEach((i, idx) => displayNo.set(i.id, idx + 1))
     orderedCharges.forEach((i, idx) => displayNo.set(i.id, ordered.length + idx + 1))
+    const byId = new Map(ordered.map(i => [i.id, i]))
+    const problemIds = new Set(problems.map(p => p.id))
+    // Every line — stock, charges, skipped — in the order printed on the paper.
+    const paper = [...effectiveLines].sort((a, b) => a.sortOrder - b.sortOrder)
+    const paperNo = new Map<string, number>()
+    paper.forEach((i, idx) => paperNo.set(i.id, idx + 1))
     return {
-      attention: ordered.filter(lineIsAttention),
-      matched:   ordered.filter(i => !lineIsAttention(i)),
+      paper,
+      paperNo,
+      attention: problems.map(p => byId.get(p.id)).filter((i): i is ScanItem => !!i),
+      matched:   ordered.filter(i => !problemIds.has(i.id)),
       charges:   orderedCharges,
       displayNo,
       activeCount: active.length,
+      problemById: new Map(problems.map(p => [p.id, p])),
     }
-  }, [effectiveLines, lineIsAttention])
+  }, [effectiveLines, problems])
 
   const supplierNeedsLink = !linkedSupplierId && !supplierSkipped
 
@@ -863,21 +1110,26 @@ export function InvoiceReviewDrawer({
 
   // Approve gate — computed over CURRENT state so edits that introduce a new
   // issue re-block approval (the snapshot above only fixes the progress total).
-  const currentlyUnresolved =
-    sections.attention.filter(i => lineUnresolved(i, optsFor(i.id), sessionSupplierRef)).length +
-    (supplierNeedsLink && initialAttention.supplier ? 1 : 0)
+  const openProblemCount = problems.filter(p => p.open).length
+  const currentlyUnresolved = openProblemCount + (supplierNeedsLink && initialAttention.supplier ? 1 : 0)
   const canApprove = currentlyUnresolved === 0
   // Lines the approve preflight refused that still need the reviewer's decision.
   const serverBlockedOpen = [...serverBlocks.keys()].filter(id => {
     const l = effectiveLines.find(x => x.id === id)
     return !!l && lineUnresolved(l, optsFor(id), sessionSupplierRef)
   }).length
-  const disabledReason = canApprove
-    ? ''
-    : `${currentlyUnresolved} ${currentlyUnresolved === 1 ? 'issue needs' : 'issues need'} a decision`
+  // "Can't approve yet: 2 lines need a decision · invoice $18.04 short" — said
+  // in the footer, not hidden in a hover tooltip.
+  const blockedText = canApprove ? null : blockedReasonText({
+    openLines: openProblemCount,
+    supplierNeedsLink: supplierNeedsLink && initialAttention.supplier,
+    tieOut,
+  })
 
   // Impact-strip + footer metrics (only what's computable before approve).
-  const priceWrites   = effectiveLines.filter(i => !isCharge(i) && i.matchedItemId).length
+  // Only the lines whose approve really re-prices the item (the primary
+  // supplier's box, a priced line, not "receive, keep the old price").
+  const priceWrites   = priceWriteCount(effectiveLines, sessionSupplierRef, id => ({ receiveOnly: receiveOnlyLines.has(id) }))
   const newItemsCount = effectiveLines.filter(i => i.action === 'CREATE_NEW').length
   const impactMetrics: ImpactMetric[] = [
     { label: 'Inventory writes', value: `${priceWrites} price${priceWrites !== 1 ? 's' : ''}` },
@@ -889,7 +1141,7 @@ export function InvoiceReviewDrawer({
     },
   ]
 
-  const segmentCounts = { all: sections.activeCount, issues: sections.attention.length, matched: sections.matched.length }
+  const segmentCounts = { all: sections.activeCount, issues: sections.attention.length, matched: sections.matched.length, paper: sections.paper.length }
 
   // ── Review queue navigation (prev/next invoice in the inbox) ────────────────
   const reviewQueueIds = useMemo(
@@ -898,9 +1150,15 @@ export function InvoiceReviewDrawer({
   )
   const queueIdx  = session ? reviewQueueIds.indexOf(session.id) : -1
   const queuePos  = { idx: queueIdx >= 0 ? queueIdx + 1 : 1, total: Math.max(reviewQueueIds.length, 1) }
-  const navPrev   = onNavigate && queueIdx > 0 ? () => onNavigate(reviewQueueIds[queueIdx - 1]) : undefined
-  const navNext   = onNavigate && queueIdx >= 0 && queueIdx < reviewQueueIds.length - 1
-    ? () => onNavigate(reviewQueueIds[queueIdx + 1]) : undefined
+  const navPrev   = useMemo(
+    () => (onNavigate && queueIdx > 0 ? () => onNavigate(reviewQueueIds[queueIdx - 1]) : undefined),
+    [onNavigate, queueIdx, reviewQueueIds],
+  )
+  const navNext   = useMemo(
+    () => (onNavigate && queueIdx >= 0 && queueIdx < reviewQueueIds.length - 1
+      ? () => onNavigate(reviewQueueIds[queueIdx + 1]) : undefined),
+    [onNavigate, queueIdx, reviewQueueIds],
+  )
 
   // ── Duplicate detection ─────────────────────────────────────────────────────
   const duplicateSessions = useMemo(() => {
@@ -1087,6 +1345,44 @@ export function InvoiceReviewDrawer({
     setMathAcceptedLines(prev => new Set(prev).add(id))
   }, [])
 
+  // ── One-tap answers and bulk actions (review-ui.ts) ─────────────────────────
+  // Both make exactly the change the line's own buttons make.
+  const applyEffect = useCallback((id: string, eff: TapEffect) => {
+    switch (eff.type) {
+      case 'patch': updateLine(id, eff.patch); return
+      case 'decide': {
+        const add = (prev: Set<string>) => (prev.has(id) ? prev : new Set(prev).add(id))
+        if (eff.decision === 'price') setAcknowledgedPriceLines(add)
+        else if (eff.decision === 'conf') setAcknowledgedConfLines(add)
+        else if (eff.decision === 'math') setMathAcceptedLines(add)
+        else setReceiveOnlyLines(add)
+        return
+      }
+      case 'link':
+        setPickingLinkForId(id)
+        toggleExpand(id, true)
+        return
+      default:
+        toggleExpand(id, true)
+    }
+  }, [updateLine, toggleExpand])
+
+  const runDefaultAction = useCallback((id: string, action: DefaultAction) => {
+    const line = effectiveLines.find(l => l.id === id)
+    if (line) applyEffect(id, tapEffectOf(action, line))
+  }, [effectiveLines, applyEffect])
+
+  const runBulk = useCallback((action: BulkAction) => {
+    const eff = bulkEffectOf(action.kind)
+    for (const id of action.ids) applyEffect(id, eff)
+    setPendingBulk(null)
+  }, [applyEffect])
+
+  const requestBulk = useCallback((action: BulkAction) => {
+    if (bulkNeedsConfirm(action)) setPendingBulk(action)
+    else runBulk(action)
+  }, [runBulk])
+
   // ── Printed header money (the "does it add up" strip) ────────────────────────
   // Optimistic, reverted if the server says no. Saved straight away (not with the
   // line debounce) — approve re-reads the session to check the totals.
@@ -1123,7 +1419,13 @@ export function InvoiceReviewDrawer({
   }, [])
 
   // ── Approve ─────────────────────────────────────────────────────────────────
-  const handleApprove = async (force = false, totalsAcknowledged = false) => {
+  // ONE summary sheet (ApproveSummary) collects everything worth a second look —
+  // a date that looks wrong, an invoice number already scanned, lines that won't
+  // reach stock, undecided credits, an invoice that doesn't add up — instead of
+  // a run of browser pop-ups. A warning the server adds (409 DUPLICATE /
+  // TOTALS_OFF) re-opens the same sheet with it merged in; "Approve anyway"
+  // resends with force / totalsAcknowledged.
+  const handleApprove = async () => {
     if (!session) return
 
     // Money and qty fields save when you leave them. ⌘⏎ fires while the cursor is
@@ -1134,40 +1436,29 @@ export function InvoiceReviewDrawer({
       active.blur()
       await new Promise(r => requestAnimationFrame(() => r(null)))
     }
+    setApproveError(null)
 
-    // Date guard: spend lands in the food-cost period of the invoice's own date, so
-    // a misread year or month quietly moves the money. Ask before it's written.
-    if (!force && !totalsAcknowledged && session.invoiceDate) {
-      const issue = checkInvoiceDate(session.invoiceDate, session.createdAt)
-      if (issue) {
-        const fix = issue.suggestion
-          ? `\n\nIf only the year is wrong, cancel and press "Use ${issue.suggestion.slice(0, 4)}" next to the date.`
-          : '\n\nCancel to correct the date next to the invoice number.'
-        const ok = window.confirm(`${describeInvoiceDateIssue(session.invoiceDate, issue)}${fix}\n\nApprove with this date anyway?`)
-        if (!ok) return
-      }
-    }
+    // Read effectiveLines (server ∪ staged edits), NOT session.scanItems: a match
+    // the user just picked lives in editedLines until flushPendingEdits() sends it.
+    const dup = duplicateSessions.find(d => (DUPLICATE_STATUSES as readonly string[]).includes(d.status)) ?? null
+    const warnings = approveWarnings({
+      invoiceDate: session.invoiceDate,
+      uploadedAt: session.createdAt,
+      lines: effectiveLines,
+      tieOut,
+      duplicateOf: dup ? { supplierName: dup.supplierName, status: dup.status } : null,
+      invoiceNumber: session.invoiceNumber,
+    })
+    if (warnings.length > 0) { setApproveSheet(warnings); return }
+    await submitApprove([])
+  }
 
-    // Untracked-spend guard: a PENDING line (unmatched, or a low-confidence match the
-    // user never confirmed) is SKIPPED by approve — its money is paid but its stock is
-    // never credited. Surface it so purchases can't silently fail to reach inventory.
-    // (SKIP lines are intentional — cleaning supplies etc. — so they're excluded.)
-    //
-    // Read effectiveLines (server ∪ staged edits), NOT session.scanItems: a match the
-    // user just picked lives in editedLines and is only flushed to the DB by
-    // flushPendingEdits() below. Filtering the stale server snapshot flagged a
-    // just-matched line as still PENDING — the false "won't be added to inventory"
-    // warning that only cleared after a page refresh.
-    if (!force && !totalsAcknowledged) {
-      // Credit / return lines left undecided are named too — a line below $0
-      // must not slip past this check unseen (src/lib/invoice/credit-line.ts).
-      const message = undecidedApproveMessage(effectiveLines, formatCurrency)
-      if (message) {
-        const ok = window.confirm(message)
-        if (!ok) return
-      }
-    }
-
+  /** Send the approve, with the flags the warnings the reviewer accepted call for. */
+  const submitApprove = async (accepted: ApproveWarning[]) => {
+    if (!session) return
+    const { force, totalsAcknowledged } = approveFlagsFor(accepted)
+    setApproveSheet(null)
+    setApproveError(null)
     setApproving(true)
     try {
       // Make sure staged line edits (e.g. a just-clicked format consent) are
@@ -1176,7 +1467,7 @@ export function InvoiceReviewDrawer({
       // Goats Cheese goes $18.20 → $16.90 — it used to approve at $18.20).
       const saved = await flushPendingEdits()
       if (!saved) {
-        alert('Your last change did not save, so nothing was approved. Check your connection and press Approve again.')
+        setApproveError('Your last change didn’t save, so nothing was approved. Check the connection and press Approve again.')
         return
       }
       // The reviewer's per-line choices — only for lines that still need them, so
@@ -1195,7 +1486,7 @@ export function InvoiceReviewDrawer({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ force, totalsAcknowledged, receiveWithoutPrice, priceConfirmed }),
       })
-      const result = await res.json()
+      const result = await res.json().catch(() => ({}))
       if (res.status === 409 && result.code === 'LINES_BLOCKED' && Array.isArray(result.blocked)) {
         // The server refused some lines (its own snapshot may be newer than ours).
         // Show each on its line — no popup — and take the reviewer to the first.
@@ -1209,18 +1500,20 @@ export function InvoiceReviewDrawer({
         return
       }
       if (res.status === 409 && (result.code === 'DUPLICATE' || result.duplicate) && !force) {
-        const ok = window.confirm(`${result.error}\n\nApprove anyway?`)
-        if (ok) { return await handleApprove(true, totalsAcknowledged) }
+        setApproveSheet(mergeWarnings(accepted, [{
+          kind: 'duplicate', text: result.error ?? 'This invoice number was already scanned.', source: 'server',
+        }]))
         return
       }
       // The invoice doesn't add up to its printed total — the reviewer confirms it.
       if (res.status === 409 && result.code === 'TOTALS_OFF' && !totalsAcknowledged) {
-        const ok = window.confirm(`${result.error ?? 'This invoice does not add up to its printed total.'} Approve anyway?`)
-        if (ok) { return await handleApprove(force, true) }
+        setApproveSheet(mergeWarnings(accepted, [{
+          kind: 'totals', text: result.error ?? 'This invoice does not add up to its printed total.', source: 'server',
+        }]))
         return
       }
       if (!res.ok) {
-        alert(`Approval failed: ${result.error ?? res.statusText}`)
+        setApproveError(`Not approved: ${result.error ?? res.statusText ?? 'the server said no'}.`)
         return
       }
       setApproved(true)
@@ -1229,7 +1522,7 @@ export function InvoiceReviewDrawer({
       onApproveOrReject({ id: session.id, status: 'APPROVING' })
       if (result.queued) onClose()
     } catch {
-      alert('Network error — please try again.')
+      setApproveError('No connection, so nothing was approved. Try again.')
     } finally {
       setApproving(false)
     }
@@ -1255,21 +1548,52 @@ export function InvoiceReviewDrawer({
   }
 
   // ── Keyboard model (mock §6): Esc close · ⌘⏎ approve · R reject · J/K nav ────
+  // ⌘⏎ and R call through these refs, which always hold THIS render's handlers —
+  // the key listener is only re-attached when its own inputs change, so calling
+  // handleApprove directly would approve with the lines and decisions of an
+  // older render.
+  const handleApproveRef = useRef(handleApprove)
+  handleApproveRef.current = handleApprove
+  const handleRejectRef = useRef(handleReject)
+  handleRejectRef.current = handleReject
   const visibleIdsRef = useRef<string[]>([])
   const focusedIdRef  = useRef<string | null>(null)
+
+  const problemIdsRef = useRef<Set<string>>(new Set())
+  problemIdsRef.current = new Set(problems.map(p => p.id))
 
   const focusLine = useCallback((id: string) => {
     focusedIdRef.current = id
     scrollPendingRef.current = id
+    // J/K walk every line: reaching a folded matched line opens the fold.
+    if (!problemIdsRef.current.has(id)) setMatchedFolded(false)
     toggleExpand(id, true)
   }, [toggleExpand])
+
+  // "Next problem": the next line still waiting for a decision (wrapping round),
+  // opened and scrolled to. The line you leave folds back if it is settled.
+  const goNextProblem = useCallback(() => {
+    const next = nextOpenProblem(problems, focusedIdRef.current)
+    if (!next) return
+    const leaving = focusedIdRef.current
+    if (leaving && leaving !== next && !problems.find(p => p.id === leaving)?.open) {
+      setExpandedLineIds(prev => {
+        if (!prev.has(leaving)) return prev
+        const n = new Set(prev)
+        n.delete(leaving)
+        return n
+      })
+    }
+    if (reviewSegment === 'matched') setReviewSegment('all')
+    focusLine(next)
+  }, [problems, reviewSegment, focusLine])
 
   useEffect(() => {
     const reviewing = !!session && !approved && !approving
       && session.status !== 'APPROVED' && session.status !== 'REJECTED'
     if (!reviewing) return
     // Don't steal keys while a nested modal is open.
-    if (creatingNewForItem || editingInventoryItemId || adoptingForItem) return
+    if (creatingNewForItem || editingInventoryItemId || adoptingForItem || approveSheet) return
 
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
@@ -1285,11 +1609,16 @@ export function InvoiceReviewDrawer({
       }
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault()
-        if (canApprove && mayApprove) handleApprove()
+        if (canApprove && mayApprove) void handleApproveRef.current()
         return
       }
       if (typing) return
-      if (e.key === 'r' || e.key === 'R') { e.preventDefault(); handleReject(); return }
+      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && enterMeansNextProblem(t ? { tagName: t.tagName, isContentEditable: t.isContentEditable, role: t.getAttribute('role') } : null)) {
+        e.preventDefault()
+        goNextProblem()
+        return
+      }
+      if (e.key === 'r' || e.key === 'R') { e.preventDefault(); void handleRejectRef.current(); return }
       if (e.key === '[' && navPrev) { e.preventDefault(); navPrev(); return }
       if (e.key === ']' && navNext) { e.preventDefault(); navNext(); return }
       if (e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1306,11 +1635,15 @@ export function InvoiceReviewDrawer({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, canApprove, mayApprove, navPrev, navNext, focusLine, onClose]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, approveSheet, canApprove, mayApprove, navPrev, navNext, focusLine, goNextProblem, onClose])
 
   // Keep the J/K navigation order in sync with what's actually rendered.
   useEffect(() => {
     const ids: string[] = []
+    if (reviewSegment === 'paper') {
+      visibleIdsRef.current = sections.paper.map(i => i.id)
+      return
+    }
     if (reviewSegment !== 'matched') ids.push(...sections.attention.map(i => i.id))
     if (reviewSegment !== 'issues')  ids.push(...sections.matched.map(i => i.id))
     if (reviewSegment === 'all')     ids.push(...sections.charges.map(i => i.id))
@@ -1507,6 +1840,7 @@ export function InvoiceReviewDrawer({
     toggleReceiveOnly,
     toggleUnitConfirmed,
     acceptLineMath,
+    runDefaultAction,
     activeBboxItemId,
     showLineOnImage,
     toggleFilter,
@@ -1517,7 +1851,7 @@ export function InvoiceReviewDrawer({
     receiveOnlyLines, unitConfirmedLines, serverBlocks, mathAcceptedLines, optsFor, tieOut,
     getEffectiveLine, getItemRc, updateLine, clearLineEdits, linkExistingItem, toggleExpand,
     setLineRc, bridgeAndReceiveAsCount, setItemDensity, acknowledgePrice, acknowledgeConf,
-    toggleReceiveOnly, toggleUnitConfirmed, acceptLineMath, activeBboxItemId, showLineOnImage, toggleFilter,
+    toggleReceiveOnly, toggleUnitConfirmed, acceptLineMath, runDefaultAction, activeBboxItemId, showLineOnImage, toggleFilter,
   ])
 
   // ── Panel open/close animation ───────────────────────────────────────────────
@@ -1627,28 +1961,29 @@ export function InvoiceReviewDrawer({
               />
             )}
 
-            {/* Mobile tab bar — only shown on small screens when files exist */}
+            {/* Photo / lines tabs — below 1024 px (phones and an iPad in portrait)
+                the two take turns instead of squeezing side by side. */}
             {session.files.length > 0 && (
-              <div className="md:hidden flex border-b border-line shrink-0">
+              <div className="lg:hidden flex border-b border-line shrink-0">
                 <button
                   onClick={() => setMobileTab('review')}
-                  className={`flex-1 py-2.5 text-[13px] font-medium transition-colors ${
+                  className={`flex-1 py-2.5 min-h-[44px] text-[13px] font-medium transition-colors ${
                     mobileTab === 'review'
                       ? 'text-ink border-b-2 border-ink'
                       : 'text-ink-4'
                   }`}
                 >
-                  {creatingNewForItem ? 'New product' : 'Review items'}
+                  {creatingNewForItem ? 'New product' : `Lines${openProblemCount ? ` · ${openProblemCount} to decide` : ''}`}
                 </button>
                 <button
                   onClick={() => setMobileTab('image')}
-                  className={`flex-1 py-2.5 text-[13px] font-medium transition-colors ${
+                  className={`flex-1 py-2.5 min-h-[44px] text-[13px] font-medium transition-colors ${
                     mobileTab === 'image'
                       ? 'text-ink border-b-2 border-ink'
                       : 'text-ink-4'
                   }`}
                 >
-                  Invoice image
+                  Invoice photo
                 </button>
               </div>
             )}
@@ -1660,7 +1995,7 @@ export function InvoiceReviewDrawer({
               {/* ── Image viewer ───────────────────────────────────────────── */}
               {session.files.length > 0 && (
                 <>
-                  <div className={mobileTab === 'review' ? 'hidden md:contents' : 'contents'}>
+                  <div className={mobileTab === 'review' ? 'hidden lg:contents' : 'contents'}>
                     <ImageViewerV2
                       files={session.files}
                       activeBbox={activeBbox}
@@ -1675,13 +2010,13 @@ export function InvoiceReviewDrawer({
                       }
                     />
                   </div>
-                  <div className="hidden md:block w-px bg-line shrink-0" />
+                  <div className="hidden lg:block w-px bg-line shrink-0" />
                 </>
               )}
 
               {/* ── Review panel ───────────────────────────────────────────── */}
-              <div className={`relative flex flex-col flex-1 min-w-0 min-h-0 md:flex-none md:w-[680px] overflow-hidden ${
-                session.files.length > 0 && mobileTab === 'image' ? 'hidden md:flex' : 'flex'
+              <div className={`relative flex flex-col flex-1 min-w-0 min-h-0 lg:flex-none lg:w-[560px] xl:w-[680px] overflow-hidden ${
+                session.files.length > 0 && mobileTab === 'image' ? 'hidden lg:flex' : 'flex'
               }`}>
                 {/* Review progress + segmented filter */}
                 <ReviewProgress
@@ -1694,13 +2029,48 @@ export function InvoiceReviewDrawer({
 
                 {/* Line item list — grouped by section */}
                 <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-[18px] pt-3 pb-10 scroll-pt-3 flex flex-col gap-1.5 [&>*]:shrink-0">
-                  {/* Needs your attention */}
+                  {/* Invoice order — every line exactly as printed, top to bottom,
+                      so the reviewer can read along with the paper. Problem lines
+                      keep their one-tap answer; settled lines are compact rows. */}
+                  {reviewSegment === 'paper' && supplierNeedsLink && (
+                    <SupplierLinkCard
+                      supplierName={session.supplierName}
+                      comboOpen={supplierComboOpen}
+                      suppliers={allSuppliers}
+                      search={supplierSearch}
+                      onSearch={setSupplierSearch}
+                      onOpenCombo={() => { loadSuppliers(); setSupplierComboOpen(v => !v) }}
+                      onPick={handleLinkSupplier}
+                      onCreate={handleCreateSupplier}
+                      onSkip={() => { setSupplierSkipped(true); setSupplierComboOpen(false) }}
+                    />
+                  )}
+                  {reviewSegment === 'paper' && sections.paper.map(i => {
+                    const problem = sections.problemById.get(i.id) ?? null
+                    return (
+                      <LineItemCard
+                        key={i.id}
+                        lineId={i.id}
+                        displayNo={sections.paperNo.get(i.id) ?? 0}
+                        problem={problem}
+                        dense={!problem && !isCharge(i)}
+                      />
+                    )
+                  })}
+
+                  {/* Problems — lines waiting for a decision, most urgent first,
+                      each with its one-tap answer on the folded row. */}
                   {(reviewSegment === 'all' || reviewSegment === 'issues') && (sections.attention.length > 0 || supplierNeedsLink) && (
                     <>
-                      <SectionDivider
-                        tone="red"
-                        label="Needs your attention"
-                        count={`${sections.attention.length + (supplierNeedsLink ? 1 : 0)} item${sections.attention.length + (supplierNeedsLink ? 1 : 0) !== 1 ? 's' : ''}`}
+                      <ProblemsHeader
+                        open={openProblemCount + (supplierNeedsLink ? 1 : 0)}
+                        total={sections.attention.length + (supplierNeedsLink ? 1 : 0)}
+                        bulk={bulk}
+                        pendingBulk={pendingBulk}
+                        onBulk={requestBulk}
+                        onConfirmBulk={() => { if (pendingBulk) runBulk(pendingBulk) }}
+                        onCancelBulk={() => setPendingBulk(null)}
+                        onNext={openProblemCount > 0 ? goNextProblem : undefined}
                       />
                       {supplierNeedsLink && (
                         <SupplierLinkCard
@@ -1716,18 +2086,40 @@ export function InvoiceReviewDrawer({
                         />
                       )}
                       {sections.attention.map(i => (
-                        <LineItemCard key={i.id} lineId={i.id} displayNo={sections.displayNo.get(i.id) ?? 0} />
+                        <LineItemCard
+                          key={i.id}
+                          lineId={i.id}
+                          displayNo={sections.displayNo.get(i.id) ?? 0}
+                          problem={sections.problemById.get(i.id) ?? null}
+                        />
                       ))}
                     </>
                   )}
 
-                  {/* Auto-matched */}
+                  {/* Matched — dense rows; folded by default on a tablet in portrait. */}
                   {(reviewSegment === 'all' || reviewSegment === 'matched') && sections.matched.length > 0 && (
                     <>
-                      <SectionDivider tone="green" label="Auto-matched" count={`${sections.matched.length} line${sections.matched.length !== 1 ? 's' : ''}`} />
-                      {sections.matched.map(i => (
-                        <LineItemCard key={i.id} lineId={i.id} displayNo={sections.displayNo.get(i.id) ?? 0} />
-                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setMatchedFolded(v => !v)}
+                        aria-expanded={reviewSegment === 'matched' || !matchedFolded}
+                        className={`flex items-center gap-2.5 pt-2 pb-1 w-full text-left font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-3 ${TOUCH_TARGET}`}
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-green" />
+                        <span>Matched ({sections.matched.length})</span>
+                        <span className="text-ink-4 font-medium normal-case tracking-normal">
+                          {reviewSegment !== 'matched' && matchedFolded ? '· tap to show' : '· nothing to decide'}
+                        </span>
+                        <span className="flex-1 h-px bg-line" />
+                        <ChevronDown size={13} className={`text-ink-4 transition-transform ${reviewSegment !== 'matched' && matchedFolded ? '' : 'rotate-180'}`} />
+                      </button>
+                      {(reviewSegment === 'matched' || !matchedFolded) && (
+                        <div className="flex flex-col gap-1">
+                          {sections.matched.map(i => (
+                            <LineItemCard key={i.id} lineId={i.id} displayNo={sections.displayNo.get(i.id) ?? 0} dense />
+                          ))}
+                        </div>
+                      )}
                     </>
                   )}
 
@@ -1741,7 +2133,7 @@ export function InvoiceReviewDrawer({
                     </>
                   )}
 
-                  {sections.attention.length === 0 && sections.matched.length === 0 && sections.charges.length === 0 && (
+                  {reviewSegment !== 'paper' && sections.attention.length === 0 && sections.matched.length === 0 && sections.charges.length === 0 && (
                     <div className="flex items-center justify-center h-32 text-[13px] text-ink-4">No line items.</div>
                   )}
                 </div>
@@ -1764,10 +2156,12 @@ export function InvoiceReviewDrawer({
                     supplierLink={initialAttention.supplier && !!linkedSupplierId}
                     canApprove={canApprove}
                     mayApprove={mayApprove}
-                    disabledReason={disabledReason}
+                    blockedText={blockedText}
+                    approveError={approveError}
                     onApprove={() => handleApprove()}
                     onReject={handleReject}
                     saveStatus={saveStatus}
+                    reviewUnsaved={reviewUnsaved}
                   />
                 ) : (
                   <div
@@ -1839,6 +2233,15 @@ export function InvoiceReviewDrawer({
           itemId={editingInventoryItemId}
           onClose={() => setEditingInventoryItemId(null)}
           onUpdated={() => { if (session) refreshSession(session.id) }}
+        />
+      )}
+
+      {/* The one summary sheet before approve */}
+      {approveSheet && session && (
+        <ApproveSummary
+          warnings={approveSheet}
+          onBack={() => setApproveSheet(null)}
+          onApprove={() => { void submitApprove(approveSheet) }}
         />
       )}
 
@@ -2377,7 +2780,7 @@ function InvoiceLineFacts({ item, hasImage, onShowOnInvoice }: {
           <button
             type="button"
             onClick={onShowOnInvoice}
-            className={`shrink-0 inline-flex items-center gap-1 text-[12px] font-medium text-gold-2 hover:text-gold transition-colors ${item.bbox ? '' : 'md:hidden'}`}
+            className={`shrink-0 inline-flex items-center gap-1 text-[12px] font-medium text-gold-2 hover:text-gold transition-colors ${item.bbox ? '' : 'lg:hidden'}`}
           >
             <Eye size={13} /> {item.bbox ? 'Show on invoice' : 'See invoice'}
           </button>

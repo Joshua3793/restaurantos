@@ -21,6 +21,7 @@ import {
 import { isNewSupplierForItem } from '@/lib/invoice/new-supplier'
 import { isCreditScanLine, creditLineNotice } from '@/lib/invoice/credit-line'
 import type { ScanItem } from '@/components/invoices/types'
+import { CHARGE_PATCH, CONFIRM_SUGGESTION_PATCH } from '@/lib/invoice/review-ui'
 
 // ─── AttentionSummary ──────────────────────────────────────────────────────────
 // The headline "why this line needs attention" strip. Given a live, ordered list
@@ -366,19 +367,9 @@ export function DimensionConflictIssue({
 // The line didn't match any inventory item. Create it, search to link, mark it a
 // charge (deposit / fuel / delivery), or skip.
 
-/** Marking a line a charge drops any suggested link: a charge never touches an
- *  item's stock, price, cost history or learned wordings. */
-export const CHARGE_PATCH: Partial<ScanItem> = {
-  action: 'CHARGE', matchedItemId: null, matchedItem: null, rcSplit: null,
-}
-
-/** A person confirmed the scanner's suggested item: it becomes a real link, the
- *  same as picking it from the search (HIGH/100 — what the picker writes), so the
- *  supplier's wording is learned at approve. */
-export const CONFIRM_SUGGESTION_PATCH: Partial<ScanItem> = {
-  action: 'UPDATE_PRICE', matchConfidence: 'HIGH', matchScore: 100,
-}
-
+// The two patches live in the lib (review-ui.ts) so the bulk actions and the
+// one-tap answers apply exactly the same change; re-exported for the card.
+export { CHARGE_PATCH, CONFIRM_SUGGESTION_PATCH }
 
 export function NewSkuIssue({ item, lineId }: { item: ScanItem; lineId: string }) {
   const ctx = useDrawerContext()

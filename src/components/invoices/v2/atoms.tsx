@@ -202,6 +202,9 @@ export function IssueBadge({ kind, children }: { kind: IssueKind; children: Reac
 //   .act.danger   → borderless red, hover red-soft
 // Optional `kbd` renders the little keycap chip (e.g. the ⌘⏎ on Approve).
 
+/** Finger-sized on a touch screen (iPad): at least 40 px tall, unchanged with a mouse. */
+export const TOUCH_TARGET = '[@media(pointer:coarse)]:min-h-[40px]'
+
 export function ActButton({
   variant = 'default',
   onClick,
@@ -217,7 +220,7 @@ export function ActButton({
   disabled?: boolean
   title?: string
 }) {
-  const base = 'inline-flex items-center gap-1.5 px-3 py-[7px] text-[12px] font-medium rounded-[7px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
+  const base = `inline-flex items-center gap-1.5 px-3 py-[7px] text-[12px] font-medium rounded-[7px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${TOUCH_TARGET}`
   const variantCls =
     variant === 'primary'
       ? 'bg-ink text-paper border border-ink hover:bg-ink-2'
