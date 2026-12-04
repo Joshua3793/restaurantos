@@ -4,6 +4,7 @@ import { Resend } from 'resend'
 import { requireSession, AuthError } from '@/lib/auth'
 import { PRICING_SELECT } from '@/lib/item-model'
 import { lastCost } from '@/lib/cost-basis'
+import { digestInvoiceWhere, digestPriceChanges, liveLineWhere } from '@/lib/invoice/session-search'
 
 function formatCurrency(n: number) {
   return new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(n)
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest) {
     lastWeekSales,
     thisWeekWastage,
     activeMenuRecipes,
-    recentInvoices,
+    recentInvoiceLines,
   ] = await Promise.all([
     prisma.inventoryItem.findMany({
       where: { isActive: true },
@@ -69,18 +70,16 @@ export async function POST(req: NextRequest) {
       },
       take: 50,
     }),
-    prisma.invoice.findMany({
-      where: { createdAt: { gte: oneWeekAgo } },
-      include: {
-        lineItems: {
-          include: {
-            inventoryItem: { select: { itemName: true, ...PRICING_SELECT } },
-          },
-        },
-        supplier: { select: { name: true } },
+    // Approved invoice lines this week (the scan session IS the purchase record;
+    // the legacy Invoice table is no longer written). Lines moved into an RC copy
+    // are read on the copy — see digestInvoiceWhere / liveLineWhere.
+    prisma.invoiceScanItem.findMany({
+      where: { ...liveLineWhere, session: digestInvoiceWhere(oneWeekAgo) },
+      select: {
+        matchedItemId: true, newPrice: true, priceDiffPct: true, action: true,
+        matchedItem: { select: { itemName: true } },
       },
-      orderBy: { createdAt: 'desc' },
-      take: 10,
+      take: 500,
     }),
   ])
 
@@ -112,26 +111,8 @@ export async function POST(req: NextRequest) {
     .sort((a, b) => (b.foodCostPct ?? 0) - (a.foodCostPct ?? 0))
     .slice(0, 5)
 
-  // Price changes from invoices this week
-  const priceChanges: Array<{ itemName: string; oldPrice: number; newPrice: number; changePct: number }> = []
-  for (const invoice of recentInvoices) {
-    for (const li of invoice.lineItems) {
-      if (!li.inventoryItem) continue
-      const oldPrice = lastCost(li.inventoryItem)
-      const newPrice = Number(li.unitPrice)
-      if (oldPrice > 0 && Math.abs(newPrice - oldPrice) / oldPrice > 0.05) {
-        priceChanges.push({
-          itemName: li.inventoryItem.itemName,
-          oldPrice,
-          newPrice,
-          changePct: ((newPrice - oldPrice) / oldPrice) * 100,
-        })
-      }
-    }
-  }
-  const topPriceChanges = priceChanges
-    .sort((a, b) => Math.abs(b.changePct) - Math.abs(a.changePct))
-    .slice(0, 5)
+  // Price changes from invoices approved this week (per case, as printed)
+  const topPriceChanges = digestPriceChanges(recentInvoiceLines)
 
   // ── Build HTML email ─────────────────────────────────────────────────────────
   const weekLabel = `${oneWeekAgo.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} – ${now.toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })}`

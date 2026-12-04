@@ -6,6 +6,8 @@ import { withLastCost } from '@/lib/cost-basis'
 import { requireSession, AuthError } from '@/lib/auth'
 import { seesItemMoney } from '@/lib/inventory-redact'
 import { nameMatchOr, rankByName } from '@/lib/item-search'
+import { scopeWhereFromParams } from '@/lib/rc-scope'
+import { invoiceSessionSearchWhere, toInvoiceSearchHit } from '@/lib/invoice/session-search'
 
 // The header search box — every signed-in user has it. STAFF never sees money
 // (ROLE_DESCRIPTIONS), so below LEAD prices and recipe costs are nulled and
@@ -26,7 +28,7 @@ export async function GET(req: NextRequest) {
 
   const contains = { contains: q, mode: 'insensitive' as const }
 
-  const [inventoryRaw, rawRecipes, invoices, suppliers] = await Promise.all([
+  const [inventoryRaw, rawRecipes, invoiceRows, suppliers] = await Promise.all([
     prisma.inventoryItem.findMany({
       // non-stocked items are valid recipe ingredients — do NOT filter isStocked
       // Same matcher and ranking as every other item search (src/lib/item-search.ts):
@@ -58,21 +60,21 @@ export async function GET(req: NextRequest) {
       orderBy: { name: 'asc' },
       take: 6,
     }),
-    prisma.invoice.findMany({
-      where: {
-        OR: [
-          { invoiceNumber: contains },
-          { supplier: { name: contains } },
-        ],
-      },
-      select: {
-        id: true, invoiceNumber: true, status: true,
-        invoiceDate: true, totalAmount: true,
-        supplier: { select: { name: true } },
-      },
-      orderBy: { invoiceDate: 'desc' },
-      take: 5,
-    }),
+    // Invoices are LEAD+ (route-access.ts) — the same line as invoice money,
+    // so below LEAD the query never runs. Same RC scope as the invoice list.
+    money
+      ? scopeWhereFromParams(user, new URLSearchParams(), { nullable: true }).then(scopeWhere =>
+          prisma.invoiceSession.findMany({
+            where: invoiceSessionSearchWhere(q, scopeWhere),
+            select: {
+              id: true, status: true, invoiceNumber: true, invoiceDate: true,
+              purchaseDate: true, createdAt: true, total: true, supplierName: true,
+              supplier: { select: { name: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 5,
+          }))
+      : Promise.resolve([]),
     prisma.supplier.findMany({
       where: { name: contains },
       select: { id: true, name: true },
@@ -83,6 +85,7 @@ export async function GET(req: NextRequest) {
 
   // Keep the response's inventory[].pricePerBaseUnit field populated by
   // computing it from the chain (survives the legacy column drop).
+  const invoices = invoiceRows.map(toInvoiceSearchHit)
   const inventory = rankByName(inventoryRaw, q, i => i.itemName, 6).map(i => withLastCost(i))
 
   // Compute totalCost for each recipe the same way the recipes API does
