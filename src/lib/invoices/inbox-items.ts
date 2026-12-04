@@ -1,4 +1,5 @@
 import type { SessionSummary, SessionStatus } from '@/components/invoices/types'
+import { formatInvoiceDay } from './format-day'
 
 export interface Signal {
   id: string
@@ -157,7 +158,7 @@ function sessionToItem(s: SessionSummary): InboxItem | null {
     }
   }
   const dateStr = s.invoiceDate
-    ? new Date(s.invoiceDate).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })
+    ? (formatInvoiceDay(s.invoiceDate, { weekday: 'short', day: 'numeric', month: 'short' }) ?? '')
     : ''
   const lines = s._count?.scanItems ?? 0
   const total = s.total ? Number(s.total) : null
@@ -216,6 +217,34 @@ export function toInboxItems(sessions: SessionSummary[], signals: Signal[]): Inb
     if (a.needsAction !== b.needsAction) return a.needsAction ? -1 : 1
     return b.ageMs - a.ageMs // oldest first
   })
+}
+
+/** The age of the OLDEST thing in the feed — the "OLDEST 3D AGO" line on the
+ *  phone. The feed is sorted needs-action first, so its last row is not the
+ *  oldest (a 2-day-old Sysco invoice in review sat above a 5-minute-old scan
+ *  and the line read "5M"). Null when the feed is empty. */
+export function oldestCreatedAt(items: Pick<InboxItem, 'raw'>[]): string | null {
+  let oldest: string | null = null
+  for (const it of items) {
+    const c = (it.raw as { createdAt?: string }).createdAt
+    if (!c) continue
+    if (oldest === null || new Date(c).getTime() < new Date(oldest).getTime()) oldest = c
+  }
+  return oldest
+}
+
+/** The desktop work queue: open invoices by urgency tier (review / unsorted,
+ *  then errors, then in-flight), and OLDEST first inside each tier so a Monday
+ *  invoice never rots under Thursday's. Approved and rejected are not queue. */
+const QUEUE_TIER: Partial<Record<SessionStatus, number>> = { REVIEW: 0, GROUPING: 0, ERROR: 1, APPROVING: 2, PROCESSING: 3, UPLOADING: 4 }
+export function queueOrder<T extends Pick<SessionSummary, 'status' | 'createdAt'>>(sessions: T[]): T[] {
+  return sessions
+    .filter(s => s.status !== 'APPROVED' && s.status !== 'REJECTED')
+    .sort((a, b) => {
+      const tier = (QUEUE_TIER[a.status] ?? 9) - (QUEUE_TIER[b.status] ?? 9)
+      if (tier !== 0) return tier
+      return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    })
 }
 
 export type ChipId = 'all' | InboxCategory

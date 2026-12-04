@@ -1,25 +1,48 @@
 'use client'
-import { useState, useMemo, useEffect, type ReactNode } from 'react'
+import { useState, useMemo, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { Trash2, X, ChevronsUpDown, ChevronUp, ChevronDown, Search, FileText, Upload, MoreHorizontal, RotateCcw } from 'lucide-react'
 import { SessionSummary, SessionStatus } from './types'
 import { formatCurrency } from '@/lib/utils'
 import { batchSummary, batchTitle, batchNoun } from '@/lib/invoices/inbox-items'
+import { formatInvoiceDay } from '@/lib/invoices/format-day'
+import { useRc } from '@/contexts/RevenueCenterContext'
+import { setScopeParams } from '@/lib/scope-params'
+import type { HistoryStatus, HistorySort } from '@/lib/invoices/history-query'
 
-type Tab    = 'all' | 'REVIEW' | 'APPROVED' | 'REJECTED'
-type ColKey = 'supplier' | 'date' | 'total' | 'items' | 'status'
+// History is searched, filtered, sorted and paged on the server
+// (GET /api/invoices/sessions?view=history) — it never loads every invoice.
+type Tab    = HistoryStatus
+type ColKey = HistorySort
 type ColDir = 'asc' | 'desc'
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'all',      label: 'All' },
+  { id: 'REVIEW',   label: 'Review' },
+  { id: 'APPROVED', label: 'Approved' },
+  { id: 'REJECTED', label: 'Rejected' },
+  { id: 'ERROR',    label: 'Error' },
+  { id: 'UNSORTED', label: 'Unsorted' },
+]
 
 // First-click direction: text cols A→Z, numeric/date cols newest/highest first
 const COL_DEFAULT_DIR: Record<ColKey, ColDir> = {
-  supplier: 'asc',
-  date:     'desc',
-  total:    'desc',
-  items:    'desc',
-  status:   'asc',
+  supplier:    'asc',
+  invoiceDate: 'desc',
+  uploaded:    'desc',
+  total:       'desc',
 }
 
-const STATUS_ORDER: Record<string, number> = {
-  REVIEW: 0, GROUPING: 0, PROCESSING: 1, APPROVING: 1, UPLOADING: 2, APPROVED: 3, REJECTED: 4, ERROR: 5,
+const PAGE_SIZE = 50
+
+/** A History row: the list's session plus how many RC copies hang off it. */
+type HistoryRow = SessionSummary & { _count: SessionSummary['_count'] & { clones?: number } }
+
+/** "$412.50" (or "412.50") searches by invoice total; anything else is text. */
+function splitSearch(text: string): { q: string | null; amount: string | null } {
+  const t = text.trim()
+  if (!t) return { q: null, amount: null }
+  if (/^\$\s?[\d,]+(\.\d{1,2})?$/.test(t) || /^[\d,]*\.\d{2}$/.test(t)) return { q: null, amount: t.replace(/[$,\s]/g, '') }
+  return { q: t, amount: null }
 }
 
 // ── Delete plan (mirrors GET /api/invoices/sessions/[id]/delete-plan) ───────
@@ -170,10 +193,21 @@ function batchLine(s: SessionSummary): string {
 export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, onDelete, onBulkDelete, onRetry }: Props) {
   const [tab, setTab]                     = useState<Tab>('all')
   const [search, setSearch]               = useState('')
+  const [debounced, setDebounced]         = useState('')
+  const [from, setFrom]                   = useState('')
+  const [to, setTo]                       = useState('')
   const [openMenu, setOpenMenu]           = useState<string | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; status: SessionStatus } | null>(null)
   const [isDeleting, setIsDeleting]       = useState(false)
-  const [colSort, setColSort]             = useState<{ col: ColKey; dir: ColDir } | null>(null)
+  const [colSort, setColSort]             = useState<{ col: ColKey; dir: ColDir }>({ col: 'invoiceDate', dir: 'desc' })
+
+  const [rows, setRows]       = useState<HistoryRow[]>([])
+  const [total, setTotal]     = useState(0)
+  const [page, setPage]       = useState(1)
+  const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const reqSeq = useRef(0)
+  const { activeRcId, activeRc, activeKind, activeLocationId, ready: scopeReady } = useRc()
 
   const [selectedIds, setSelectedIds]             = useState<Set<string>>(new Set())
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false)
@@ -188,49 +222,72 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
 
   const handleSort = (col: ColKey) => {
     setColSort(prev => {
-      if (!prev || prev.col !== col) return { col, dir: COL_DEFAULT_DIR[col] }
+      if (prev.col !== col) return { col, dir: COL_DEFAULT_DIR[col] }
       return { col, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
     })
   }
 
-  const filtered = useMemo(() => {
-    let rows = sessions.filter(s => {
-      if (tab !== 'all' && s.status !== tab) return false
-      if (search) {
-        const q = search.toLowerCase()
-        return (
-          (s.supplierName?.toLowerCase().includes(q) ?? false) ||
-          (s.invoiceNumber?.toLowerCase().includes(q) ?? false)
-        )
-      }
-      return true
-    })
+  // Type, pause, then search — not one request per keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(search), 300)
+    return () => clearTimeout(t)
+  }, [search])
 
-    if (colSort) {
-      const { col, dir } = colSort
-      const sign = dir === 'asc' ? 1 : -1
-      rows = [...rows].sort((a, b) => {
-        switch (col) {
-          case 'supplier': {
-            const aName = (a.supplierName ?? '').toLowerCase()
-            const bName = (b.supplierName ?? '').toLowerCase()
-            return sign * aName.localeCompare(bName)
-          }
-          case 'date': {
-            const aD = a.invoiceDate ?? a.createdAt
-            const bD = b.invoiceDate ?? b.createdAt
-            return sign * aD.localeCompare(bD)
-          }
-          case 'total': return sign * (Number(a.total ?? 0) - Number(b.total ?? 0))
-          case 'items': return sign * (a._count.scanItems - b._count.scanItems)
-          case 'status': return sign * ((STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9))
-          default: return 0
-        }
-      })
+  const queryFor = useCallback((pageNum: number) => {
+    const p = new URLSearchParams({ view: 'history', page: String(pageNum), pageSize: String(PAGE_SIZE) })
+    setScopeParams(p, { activeKind, activeRcId, activeRc, activeLocationId })
+    const { q, amount } = splitSearch(debounced)
+    if (q) p.set('q', q)
+    if (amount) p.set('amount', amount)
+    if (from) p.set('from', from)
+    if (to) p.set('to', to)
+    if (tab !== 'all') p.set('status', tab)
+    p.set('sort', colSort.col)
+    p.set('dir', colSort.dir)
+    return p.toString()
+  }, [activeKind, activeRcId, activeRc, activeLocationId, debounced, from, to, tab, colSort])
+
+  // Page 1 replaces the list; "Load more" appends. A newer request always wins.
+  const loadPage = useCallback(async (pageNum: number, append: boolean) => {
+    if (!scopeReady) return
+    const seq = ++reqSeq.current
+    setLoading(true)
+    try {
+      const res = await fetch(`/api/invoices/sessions?${queryFor(pageNum)}`, { cache: 'no-store' })
+      if (!res.ok) throw new Error(String(res.status))
+      const data = await res.json() as { sessions: HistoryRow[]; total: number; page: number }
+      if (seq !== reqSeq.current) return
+      setRows(prev => append ? [...prev, ...data.sessions.filter(r => !prev.some(x => x.id === r.id))] : data.sessions)
+      setTotal(data.total)
+      setPage(data.page)
+      setLoadFailed(false)
+    } catch {
+      if (seq === reqSeq.current) setLoadFailed(true)
+    } finally {
+      if (seq === reqSeq.current) setLoading(false)
     }
+  }, [queryFor, scopeReady])
 
-    return rows
-  }, [sessions, tab, search, colSort])
+  useEffect(() => { loadPage(1, false) }, [loadPage])
+
+  // The page's own list changes when an invoice is approved, deleted or
+  // finishes reading — reload what is on screen (all pages already shown).
+  const sessionsKey = useMemo(() => sessions.map(s => `${s.id}:${s.status}`).join(','), [sessions])
+  const firstKey = useRef(true)
+  const pageRef = useRef(page)
+  pageRef.current = page
+  const reloadShown = useCallback(async () => {
+    const shown = pageRef.current
+    await loadPage(1, false)
+    for (let n = 2; n <= shown; n++) await loadPage(n, true)
+  }, [loadPage])
+  useEffect(() => {
+    if (firstKey.current) { firstKey.current = false; return }
+    void reloadShown()
+  }, [sessionsKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const filtered = rows
+  const hasMore = rows.length < total
 
   const allSelected  = filtered.length > 0 && filtered.every(s => selectedIds.has(s.id))
   const someSelected = filtered.some(s => selectedIds.has(s.id))
@@ -318,6 +375,7 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
   const handleDelete = async (id: string, status: SessionStatus) => {
     setIsDeleting(true)
     await onDelete(id, status)
+    await reloadShown()
     setIsDeleting(false)
     setDeleteConfirm(null)
     setSelectedIds(prev => { const n = new Set(prev); n.delete(id); return n })
@@ -326,6 +384,7 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
   const handleBulkDelete = async () => {
     setIsBulkDeleting(true)
     await onBulkDelete(selectedInView.map(s => s.id))
+    await reloadShown()
     setIsBulkDeleting(false)
     setBulkDeleteConfirm(false)
     clearSelection()
@@ -337,13 +396,13 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
       <div className="flex items-center gap-2 flex-wrap">
         {/* Filter pills */}
         <div className="inline-flex bg-paper border border-line rounded-[9px] p-[3px] gap-0.5">
-          {(['all', 'REVIEW', 'APPROVED', 'REJECTED'] as Tab[]).map(t => (
+          {TABS.map(({ id: t, label }) => (
             <button key={t} onClick={() => { setTab(t); clearSelection() }}
               className={`font-mono text-[11px] px-3 py-1.5 rounded-[6px] tracking-[0.02em] uppercase transition-colors inline-flex items-center gap-1.5 ${
                 tab === t ? 'bg-ink text-paper' : 'text-ink-3 hover:text-ink-2'
               }`}
             >
-              {t === 'all' ? 'All' : t === 'REVIEW' ? 'Review' : t === 'APPROVED' ? 'Approved' : 'Rejected'}
+              {label}
               {t === 'REVIEW' && reviewCount > 0 && (
                 <span className={`font-mono text-[10px] px-1.5 rounded-full leading-tight ${tab === t ? 'bg-gold text-ink' : 'bg-gold-soft text-gold-2'}`}>{reviewCount}</span>
               )}
@@ -357,9 +416,38 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
           <input
             value={search}
             onChange={e => { setSearch(e.target.value); clearSelection() }}
-            placeholder="Search supplier or invoice #…"
+            placeholder="Search supplier, invoice #, item or $ total…"
             className="w-full bg-paper border border-line rounded-[9px] pl-8 pr-3 py-[7px] text-[13px] text-ink placeholder-ink-4 focus:outline-none focus:ring-2 focus:ring-gold"
           />
+        </div>
+
+        {/* Invoice date range */}
+        <div className="flex items-center gap-1.5 font-mono text-[11px] text-ink-3">
+          <input type="date" value={from} max={to || undefined} aria-label="Invoice date from"
+            onChange={e => { setFrom(e.target.value); clearSelection() }}
+            className="bg-paper border border-line rounded-[8px] px-2 py-[6px] text-[12px] text-ink focus:outline-none focus:ring-2 focus:ring-gold" />
+          <span>to</span>
+          <input type="date" value={to} min={from || undefined} aria-label="Invoice date to"
+            onChange={e => { setTo(e.target.value); clearSelection() }}
+            className="bg-paper border border-line rounded-[8px] px-2 py-[6px] text-[12px] text-ink focus:outline-none focus:ring-2 focus:ring-gold" />
+          {(from || to) && (
+            <button onClick={() => { setFrom(''); setTo('') }} aria-label="Clear dates" className="w-6 h-6 grid place-items-center rounded text-ink-3 hover:text-ink hover:bg-bg-2">
+              <X size={12} />
+            </button>
+          )}
+        </div>
+
+        {/* Sort by invoice date or by when it was uploaded */}
+        <div className="inline-flex bg-paper border border-line rounded-[9px] p-[3px] gap-0.5">
+          {([['invoiceDate', 'Invoice date'], ['uploaded', 'Uploaded']] as const).map(([col, label]) => (
+            <button key={col} onClick={() => handleSort(col)}
+              className={`font-mono text-[11px] px-2.5 py-1.5 rounded-[6px] tracking-[0.02em] uppercase transition-colors inline-flex items-center ${
+                colSort.col === col ? 'bg-ink text-paper' : 'text-ink-3 hover:text-ink-2'
+              }`}
+            >
+              {label}{colSort.col === col && (colSort.dir === 'desc' ? <ChevronDown size={10} className="ml-0.5" /> : <ChevronUp size={10} className="ml-0.5" />)}
+            </button>
+          ))}
         </div>
 
         {/* Actions */}
@@ -401,16 +489,18 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
         <div className="hidden sm:grid grid-cols-[36px_1fr_110px_120px_70px_110px_36px] gap-2 px-[18px] py-2.5 bg-bg-2 border-b border-line items-center">
           <Checkbox checked={allSelected} indeterminate={someSelected && !allSelected} onChange={toggleAll} />
           <SortTh col="supplier" label="Supplier / Invoice" colSort={colSort} onSort={handleSort} />
-          <SortTh col="date"     label="Date"               colSort={colSort} onSort={handleSort} />
+          <SortTh col="invoiceDate" label="Date"            colSort={colSort} onSort={handleSort} />
           <SortTh col="total"    label="Total"              colSort={colSort} onSort={handleSort} className="justify-self-end" />
-          <SortTh col="items"    label="Items"              colSort={colSort} onSort={handleSort} className="justify-self-end" />
-          <SortTh col="status"   label="Status"             colSort={colSort} onSort={handleSort} />
+          <span className="font-mono text-[10px] uppercase tracking-[0.04em] text-ink-3 justify-self-end">Items</span>
+          <span className="font-mono text-[10px] uppercase tracking-[0.04em] text-ink-3">Status</span>
           <div />
         </div>
 
         <div onClick={() => setOpenMenu(null)}>
           {filtered.length === 0 && (
-            <div className="py-12 text-center font-mono text-[11px] uppercase tracking-[0.04em] text-ink-3">No invoices found</div>
+            <div className="py-12 text-center font-mono text-[11px] uppercase tracking-[0.04em] text-ink-3">
+              {loading ? 'Loading…' : loadFailed ? 'Couldn’t load invoices — try again' : 'No invoices found'}
+            </div>
           )}
 
           {filtered.map((s, idx) => {
@@ -441,6 +531,11 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
                       {s.parentSessionId && (
                         <span className="font-mono text-[9px] uppercase tracking-[0.04em] font-semibold bg-bg-2 text-ink-3 px-1.5 py-0.5 rounded-[4px] shrink-0">Copy</span>
                       )}
+                      {(s._count.clones ?? 0) > 0 && (
+                        <span className="font-mono text-[9px] uppercase tracking-[0.04em] font-semibold bg-bg-2 text-ink-3 px-1.5 py-0.5 rounded-[4px] shrink-0">
+                          Split · {s._count.clones} {s._count.clones === 1 ? 'copy' : 'copies'}
+                        </span>
+                      )}
                     </div>
                     <div className="font-mono text-[10.5px] text-ink-3 mt-0.5 tracking-[0]">
                       {s.status === 'GROUPING' ? batchLine(s) : (
@@ -463,7 +558,7 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
                       </div>
                     )}
                   </div>
-                  <div className="font-mono text-[12px] text-ink-2">{s.invoiceDate ?? '—'}</div>
+                  <div className="font-mono text-[12px] text-ink-2">{formatInvoiceDay(s.invoiceDate, { month: 'short', day: 'numeric', year: 'numeric' }) ?? '—'}</div>
                   <div className="font-mono text-[13px] font-semibold text-ink tabular-nums text-right tracking-[-0.01em]">
                     {s.total ? formatCurrency(Number(s.total)) : '—'}
                   </div>
@@ -529,7 +624,7 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
                       {s.status === 'GROUPING' ? <span>{batchLine(s)}</span> : (
                         <>
                           {s.total && <span className="font-medium text-ink-2">{formatCurrency(Number(s.total))}</span>}
-                          <span>{s.invoiceDate ?? '—'}</span>
+                          <span>{formatInvoiceDay(s.invoiceDate, { month: 'short', day: 'numeric', year: 'numeric' }) ?? '—'}</span>
                           {s._count.priceAlerts > 0 && (
                             <span className="text-gold-2 font-semibold">⚠ {s._count.priceAlerts} alert{s._count.priceAlerts !== 1 ? 's' : ''}</span>
                           )}
@@ -584,9 +679,18 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
         </div>
       </div>
 
+      {hasMore && (
+        <div className="flex justify-center">
+          <button onClick={() => loadPage(page + 1, true)} disabled={loading}
+            className="inline-flex items-center gap-1.5 border border-line bg-paper text-ink-2 px-4 py-2 rounded-[9px] text-[12.5px] font-medium hover:border-ink-3 disabled:opacity-50 transition-colors">
+            {loading ? 'Loading…' : `Load ${Math.min(PAGE_SIZE, total - rows.length)} more`}
+          </button>
+        </div>
+      )}
+
       {/* Footer hint */}
       <div className="flex justify-between font-mono text-[10.5px] text-ink-3 tracking-wide pt-1">
-        <span>SHOWING {filtered.length} OF {sessions.length} {sessions.length === 1 ? 'INVOICE' : 'INVOICES'}</span>
+        <span>SHOWING {filtered.length} OF {total} {total === 1 ? 'INVOICE' : 'INVOICES'}</span>
         <span>
           <kbd className="font-mono text-[10px] bg-bg-2 border border-line rounded px-1 py-px text-ink-2">⌘U</kbd> UPLOAD ·
           <kbd className="font-mono text-[10px] bg-bg-2 border border-line rounded px-1 py-px text-ink-2 ml-1">⌘F</kbd> SEARCH
@@ -602,7 +706,7 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
           disableConfirm={deletePlanLoading || deletePlan?.isClone === true}
           title={deleteConfirm.status === 'GROUPING' ? 'Discard this batch?' : 'Delete invoice?'}
           body={(() => {
-            const s = sessions.find(x => x.id === deleteConfirm.id)
+            const s = rows.find(x => x.id === deleteConfirm.id) ?? sessions.find(x => x.id === deleteConfirm.id)
             if (!s) return 'This will permanently delete the invoice session.'
             return <DeletePlanBody session={s} plan={deletePlan} loading={deletePlanLoading} />
           })()}
