@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import type { Prisma } from '@prisma/client'
 import { requireSession, AuthError } from '@/lib/auth'
+import { scopeWhereFromParams } from '@/lib/rc-scope'
+import { unlinkedLineWhere } from '@/lib/invoice/unlinked-lines'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,27 +12,33 @@ export const dynamic = 'force-dynamic'
  *
  * Powers the Inbox / Exceptions tab. Returns two queues:
  *
- *  - unmatched: invoice scan items in a REVIEW session that haven't been
- *    matched to an inventory item (matchedItemId is null). Each row links
- *    back to its session for resolution.
+ *  - unmatched: lines in an invoice waiting for review that are not linked to
+ *    a stock item, by the review drawer's own rule (src/lib/invoice/
+ *    unlinked-lines.ts — skips and charges never count; a PENDING line with a
+ *    matcher suggestion does). Each row links back to its session.
  *
  *  - duplicates: sessions whose (supplier + invoiceNumber + invoiceDate)
  *    appears more than once. Returns one row per group, surfacing the
  *    duplicate sessionIds.
+ *
+ * Both are scoped to the kitchen in ?rcId / ?locationId (and the user's own
+ * access), the same way the invoice list is. RC split copies are left out of
+ * the duplicates — a copy is not a second invoice.
  */
-export async function GET(_req: NextRequest) {
-  try { await requireSession('LEAD') }
+export async function GET(req: NextRequest) {
+  let user
+  try { user = await requireSession('LEAD') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
   }
 
+  const scopeWhere = (await scopeWhereFromParams(user, new URL(req.url).searchParams, { nullable: true })) as Prisma.InvoiceSessionWhereInput
+
   const [unmatched, recentSessions] = await Promise.all([
     prisma.invoiceScanItem.findMany({
-      where: {
-        matchedItemId: null, action: { not: 'CHARGE' },
-        session: { status: 'REVIEW' },
-      },
+      where: { AND: [unlinkedLineWhere(), { session: { AND: [{ status: 'REVIEW' }, scopeWhere] } }] },
+      orderBy: [{ sessionId: 'asc' }, { id: 'asc' }],
       take: 50,
       select: {
         id: true,
@@ -42,7 +51,7 @@ export async function GET(_req: NextRequest) {
       },
     }),
     prisma.invoiceSession.findMany({
-      where: { invoiceNumber: { not: null }, supplierName: { not: null } },
+      where: { AND: [{ invoiceNumber: { not: null }, supplierName: { not: null }, parentSessionId: null }, scopeWhere] },
       select: { id: true, supplierName: true, invoiceNumber: true, invoiceDate: true, total: true, status: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
       take: 200,

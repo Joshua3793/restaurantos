@@ -5,6 +5,9 @@ import { AlertCircle, Copy, ExternalLink } from 'lucide-react'
 import { InboxSubNav } from '@/components/invoices/InboxSubNav'
 import { PageHead } from '@/components/layout/PageHead'
 import { formatCurrency } from '@/lib/utils'
+import { formatDay } from '@/lib/format-day'
+import { useRc } from '@/contexts/RevenueCenterContext'
+import { setScopeParams } from '@/lib/scope-params'
 
 interface UnmatchedRow {
   id: string
@@ -30,12 +33,20 @@ interface ExceptionsData {
 
 export default function ExceptionsPage() {
   const [data, setData] = useState<ExceptionsData | null>(null)
+  const { activeKind, activeRcId, activeRc, activeLocationId, ready } = useRc()
+  const isDefault = !!activeRc?.isDefault
 
+  // The kitchen picked — the same scope the invoice list and the badge count use.
   useEffect(() => {
-    fetch('/api/invoices/exceptions', { cache: 'no-store' })
+    if (!ready) return
+    const p = new URLSearchParams()
+    setScopeParams(p, { activeKind, activeRcId, activeRc: { isDefault }, activeLocationId })
+    const qs = p.toString()
+    fetch(`/api/invoices/exceptions${qs ? `?${qs}` : ''}`, { cache: 'no-store' })
       .then(r => r.ok ? r.json() : null)
       .then(json => json && setData(json))
-  }, [])
+      .catch(() => {})
+  }, [ready, activeKind, activeRcId, isDefault, activeLocationId])
 
   const unmatched = data?.unmatched ?? []
   const dupes = data?.duplicates ?? []
@@ -60,7 +71,7 @@ export default function ExceptionsPage() {
             {unmatched.length > 0 && (
               <section>
                 <h2 className="font-mono text-[11px] uppercase tracking-[0.04em] text-ink-3 mb-2">
-                  Unmatched OCR lines · {unmatched.length}
+                  Lines not linked to an item · {unmatched.length}
                 </h2>
                 <div className="bg-paper border border-line rounded-[12px] overflow-hidden">
                   {unmatched.map(u => (
@@ -132,7 +143,8 @@ export default function ExceptionsPage() {
   )
 }
 
+// An invoice date is a calendar day ('YYYY-MM-DD'): formatDay shows it on its
+// own day (in UTC), where toLocaleDateString showed it one day early.
 function fmtDate(d: string): string {
-  if (!d) return '—'
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return formatDay(d)
 }

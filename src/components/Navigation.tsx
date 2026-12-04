@@ -18,6 +18,8 @@ import { moreBadgeTotal } from '@/lib/bell'
 import { openAiChat } from '@/components/AiChat'
 import { countWaitingToSend } from '@/lib/pending-count'
 import { useBackDismiss } from '@/lib/back-stack'
+import { setScopeParams } from '@/lib/scope-params'
+import { pollWhileVisible } from '@/lib/poll-visible'
 
 // Pages that are a desk job: on a phone's More drawer they move to a small
 // "On a computer" group at the bottom, for anyone who can open at least one
@@ -107,30 +109,33 @@ function NavigationInner() {
     return () => clearInterval(t)
   }, [moreOpen])
   const [inboxCounts, setInboxCounts] = useState({ invoicesReview: 0, priceAlerts: 0, inbox: 0 })
-  const { activeRcId, ready } = useRc()
+  const { activeRcId, ready, activeKind, activeRc, activeLocationId } = useRc()
   const { role } = useUser()
+  const activeIsDefault = !!activeRc?.isDefault
 
-  // Poll inbox badge counts. The invoice numbers carry spend, so only a Lead
-  // and up asks for them (the endpoint refuses STAFF).
+  // Poll the invoice badge counts — the same "Needs you" number the invoice page
+  // shows (src/lib/invoice/needs-you.ts), for the kitchen picked, counts only.
+  // The numbers carry spend, so only a Lead and up asks (the endpoint refuses
+  // STAFF). Paused while the tab is hidden.
   const canSeeInvoices = role != null && atLeast(role, 'LEAD')
   useEffect(() => {
-    if (!canSeeInvoices) return
+    if (!canSeeInvoices || !ready) return
+    const p = new URLSearchParams({ counts: '1' })
+    setScopeParams(p, { activeKind, activeRcId, activeRc: { isDefault: activeIsDefault }, activeLocationId })
     const fetchCounts = async () => {
       try {
-        const data = await fetch('/api/invoices/kpis').then(r => r.ok ? r.json() : null)
+        const data = await fetch(`/api/invoices/kpis?${p}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null)
         if (data) {
           setInboxCounts(c => ({
             ...c,
-            invoicesReview: data.awaitingApprovalCount ?? 0,
+            invoicesReview: data.needsYouCount ?? 0,
             priceAlerts: data.priceAlertCount ?? 0,
           }))
         }
       } catch {}
     }
-    fetchCounts()
-    const interval = setInterval(fetchCounts, 60_000)
-    return () => clearInterval(interval)
-  }, [canSeeInvoices])
+    return pollWhileVisible(fetchCounts, 60_000, { immediate: true })
+  }, [canSeeInvoices, ready, activeKind, activeRcId, activeIsDefault, activeLocationId])
 
   // The Inbox badge (LEAD+): open NOW + TODAY in the active kitchen. It shares
   // one visible-only poll with the bell, and waits for the kitchen to be known.
