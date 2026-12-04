@@ -27,7 +27,7 @@ export async function GET(_req: NextRequest) {
   const [unmatched, recentSessions] = await Promise.all([
     prisma.invoiceScanItem.findMany({
       where: {
-        matchedItemId: null,
+        matchedItemId: null, action: { not: 'CHARGE' },
         session: { status: 'REVIEW' },
       },
       take: 50,

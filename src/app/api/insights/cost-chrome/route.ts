@@ -85,7 +85,7 @@ export async function GET(req: NextRequest) {
     }),
     prisma.invoiceScanItem.aggregate({
       where: {
-        approved: true,
+        approved: true, action: { not: 'CHARGE' },
         splitToSessionId: null,
         session: { purchaseDate: { gte: weekStart }, ...purchaseSessionFilter },
       },
@@ -101,7 +101,7 @@ export async function GET(req: NextRequest) {
     }),
     prisma.invoiceScanItem.aggregate({
       where: {
-        approved: true,
+        approved: true, action: { not: 'CHARGE' },
         splitToSessionId: null,
         session: { purchaseDate: { gte: sevenDaysAgo }, ...purchaseSessionFilter },
       },
@@ -109,7 +109,7 @@ export async function GET(req: NextRequest) {
     }),
     prisma.invoiceScanItem.aggregate({
       where: {
-        approved: true,
+        approved: true, action: { not: 'CHARGE' },
         splitToSessionId: null,
         session: { purchaseDate: { gte: fourteenDaysAgo, lt: sevenDaysAgo }, ...purchaseSessionFilter },
       },

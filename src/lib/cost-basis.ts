@@ -84,7 +84,7 @@ export async function windowedAvgCost(itemIds: string[], asOf: Date = new Date()
     prisma.invoiceScanItem.findMany({
       where: {
         matchedItemId: { in: ids },
-        approved: true,
+        approved: true, action: { not: 'CHARGE' },
         splitToSessionId: null, // RC-split parents out; their clones sum to the parent (same filter as periodPurchases)
         session: { status: 'APPROVED', purchaseDate: costWindow(asOf) },
       },

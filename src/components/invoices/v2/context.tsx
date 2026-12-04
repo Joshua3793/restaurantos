@@ -5,7 +5,8 @@
 import { createContext, useContext } from 'react'
 import type { ScanItem, LineItemAction } from '@/components/invoices/types'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
-import type { ReconcileResult, InventorySearchResult } from './composites'
+import type { InventorySearchResult } from './composites'
+import type { InvoiceTieOut } from '@/lib/invoice/calculations'
 import type { FilterKey, SortMode } from '@/lib/invoice/filters'
 import type { ResolveOpts } from '@/lib/invoice/resolution'
 import type { BlockedLine } from '@/lib/invoice/approve-outcome'
@@ -40,14 +41,16 @@ export interface DrawerContextValue {
   receiveOnlyLines: Set<string>
   /** Lines where the reviewer said "The price is right" on a price that looks 1,000× off. */
   unitConfirmedLines: Set<string>
+  /** Lines whose printed total the reviewer kept although qty × price disagrees. */
+  mathAcceptedLines: Set<string>
   /** Lines the approve preflight refused (409 LINES_BLOCKED), until each is edited. */
   serverBlocks: Map<string, BlockedLine>
   /** Everything lineReasons needs for one line — the card, the progress bar and
    *  the Approve gate all read the same options. */
   resolveOptsFor: (id: string) => ResolveOpts
 
-  // ── Reconciliation result ──────────────────────────────────────────────────
-  reconciliation: ReconcileResult | null
+  // ── Does the invoice add up? (lines + charges + tax − discount vs total) ──
+  tieOut: InvoiceTieOut | null
 
   // ── Computed helpers ───────────────────────────────────────────────────────
   /** Returns server line with staged edits applied. */
@@ -106,6 +109,9 @@ export interface DrawerContextValue {
   // ── Approve decisions on a blocked / implausible line (toggles) ────────────
   toggleReceiveOnly: (id: string) => void
   toggleUnitConfirmed: (id: string) => void
+
+  // ── "Keep the printed total" on a line whose qty × price disagrees ─────────
+  acceptLineMath: (id: string) => void
 
   // ── Active bbox for image highlight ────────────────────────────────────────
   activeBboxItemId: string | null     // which line card is expanded + has a bbox

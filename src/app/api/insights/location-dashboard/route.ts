@@ -72,7 +72,7 @@ export async function GET(req: NextRequest) {
       }),
       prisma.invoiceScanItem.aggregate({
         where: {
-          approved: true,
+          approved: true, action: { not: 'CHARGE' },
           splitToSessionId: null,
           session: { purchaseDate: { gte: from, lte: to }, revenueCenterId: rc.id },
         },

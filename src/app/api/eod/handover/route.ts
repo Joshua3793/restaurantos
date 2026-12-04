@@ -64,7 +64,7 @@ export async function GET(req: NextRequest) {
         select: { totalRevenue: true, foodSalesPct: true, covers: true },
       }),
       prisma.invoiceScanItem.aggregate({
-        where: { approved: true, splitToSessionId: null, session: { purchaseDate: { gte: dayStart, lte: dayEnd }, revenueCenterId: rcId } },
+        where: { approved: true, action: { not: 'CHARGE' }, splitToSessionId: null, session: { purchaseDate: { gte: dayStart, lte: dayEnd }, revenueCenterId: rcId } },
         _sum: { rawLineTotal: true },
       }),
     ])

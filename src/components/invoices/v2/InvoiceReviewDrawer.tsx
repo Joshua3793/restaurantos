@@ -8,9 +8,9 @@ import {
 import { X, Check, Loader2, AlertTriangle, ChevronUp, ChevronDown, ChevronLeft, Search, Plus, Eye } from 'lucide-react'
 import { DrawerContext, type DrawerContextValue } from './context'
 import { LineItemCard } from './card'
-import { type ReconcileResult, type InventorySearchResult, matchPatchFromResult } from './composites'
+import { type InventorySearchResult, matchPatchFromResult, TieOutStrip, type HeaderMoneyPatch } from './composites'
 import { ActButton, IssueBadge } from './atoms'
-import { ImpactStrip, AlertBanner, ReviewProgress, SectionDivider, type ImpactMetric, type ReviewSegment } from './chrome'
+import { ImpactStrip, ReviewProgress, SectionDivider, type ImpactMetric, type ReviewSegment } from './chrome'
 import { ImageViewerV2, type BBox } from './ImageViewer'
 import { useRc } from '@/contexts/RevenueCenterContext'
 import { useUser } from '@/contexts/UserContext'
@@ -20,7 +20,7 @@ import { AdoptFormatModal } from './AdoptFormatModal'
 import { ApprovedView } from './ApprovedReport'
 import type { Session, ScanItem, SessionSummary, SessionStatus, LineItemAction } from '@/components/invoices/types'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
-import { reconcileInvoiceTotals } from '@/lib/invoice/calculations'
+import { tieOutInvoice, type InvoiceTieOut } from '@/lib/invoice/calculations'
 import {
   type FilterKey, type SortMode,
 } from '@/lib/invoice/filters'
@@ -284,7 +284,7 @@ function InvoiceHeader({
   const total    = session.total    ? Number(session.total)    : null
   const subtotal = session.subtotal ? Number(session.subtotal) : null
   const tax      = session.tax      ? Number(session.tax)      : null
-  const itemCount = session.scanItems.filter(i => i.action !== 'SKIP').length
+  const itemCount = session.scanItems.filter(i => !isCharge(i)).length
 
   const metaParts: string[] = []
   metaParts.push(`${itemCount} line${itemCount !== 1 ? 's' : ''}`)
@@ -684,6 +684,8 @@ export function InvoiceReviewDrawer({
   const [receiveOnlyLines,   setReceiveOnlyLines]   = useState<Set<string>>(new Set())
   const [unitConfirmedLines, setUnitConfirmedLines] = useState<Set<string>>(new Set())
   const [serverBlocks,       setServerBlocks]       = useState<Map<string, BlockedLine>>(new Map())
+  // Lines whose printed total the reviewer kept although qty × price disagrees.
+  const [mathAcceptedLines,  setMathAcceptedLines]  = useState<Set<string>>(new Set())
   const [creatingNewForItem,     setCreatingNewForItem]      = useState<ScanItem | null>(null)
   // The best existing-item hit for the line currently in the Create-New modal —
   // powers the "Add as a supplier instead" banner. Kept as the full search result
@@ -739,7 +741,7 @@ export function InvoiceReviewDrawer({
     const loadRef: SupplierRef = { supplierId: session.supplierId, supplierName: session.supplierName, canonicalName: session.supplier?.name ?? null }
     const toExpand = new Set(
       session.scanItems
-        .filter(i => i.action !== 'SKIP' && (isUnlinked(i) || hasMathCheck(i) || hasDimensionConflict(i) || isBridgeable(i) || hasApproveDecision(i, {}, loadRef)))
+        .filter(i => !isCharge(i) && (isUnlinked(i) || hasMathCheck(i) || hasDimensionConflict(i) || isBridgeable(i) || hasApproveDecision(i, {}, loadRef)))
         .map(i => i.id),
     )
     setExpandedLineIds(toExpand)
@@ -752,6 +754,7 @@ export function InvoiceReviewDrawer({
     setReceiveOnlyLines(new Set())
     setUnitConfirmedLines(new Set())
     setServerBlocks(new Map())
+    setMathAcceptedLines(new Set())
     setActiveBboxItemId(null)
     setMobileTab('review')
     setReviewSegment('all')
@@ -764,7 +767,7 @@ export function InvoiceReviewDrawer({
     // Snapshot the lines that need a decision at load — the progress denominator.
     const attentionIds = new Set(
       session.scanItems
-        .filter(i => i.action !== 'SKIP' && (
+        .filter(i => !isCharge(i) && (
           isUnlinked(i) || hasMathCheck(i) || hasDimensionConflict(i) || isBridgeable(i) || isBigPriceChange(i, loadRef) || needsTrustCheck(i) || hasApproveDecision(i, {}, loadRef)
         ))
         .map(i => i.id),
@@ -781,11 +784,10 @@ export function InvoiceReviewDrawer({
     })
   }, [session, editedLines])
 
-  const reconciliation = useMemo<ReconcileResult | null>(() => {
+  // Does it add up? The SAME sum the approve route enforces (409 TOTALS_OFF).
+  const tieOut = useMemo<InvoiceTieOut | null>(() => {
     if (!session) return null
-    const sub = session.subtotal ? Number(session.subtotal) : null
-    const r   = reconcileInvoiceTotals(effectiveLines, sub)
-    return r
+    return tieOutInvoice(session, effectiveLines)
   }, [session, effectiveLines])
 
   // Per-line resolution options (price / low-trust acknowledgement).
@@ -796,8 +798,9 @@ export function InvoiceReviewDrawer({
       receiveOnly: receiveOnlyLines.has(id),
       unitConfirmed: unitConfirmedLines.has(id),
       serverBlock: serverBlocks.get(id) ?? null,
+      mathAccepted: mathAcceptedLines.has(id),
     }),
-    [acknowledgedPriceLines, acknowledgedConfLines, receiveOnlyLines, unitConfirmedLines, serverBlocks],
+    [acknowledgedPriceLines, acknowledgedConfLines, receiveOnlyLines, unitConfirmedLines, serverBlocks, mathAcceptedLines],
   )
 
   // ONE supplier ref for every offer lookup in this drawer — the same shape the
@@ -863,7 +866,7 @@ export function InvoiceReviewDrawer({
     : `${currentlyUnresolved} ${currentlyUnresolved === 1 ? 'issue needs' : 'issues need'} a decision`
 
   // Impact-strip + footer metrics (only what's computable before approve).
-  const priceWrites   = effectiveLines.filter(i => i.action !== 'SKIP' && i.matchedItemId).length
+  const priceWrites   = effectiveLines.filter(i => !isCharge(i) && i.matchedItemId).length
   const newItemsCount = effectiveLines.filter(i => i.action === 'CREATE_NEW').length
   const impactMetrics: ImpactMetric[] = [
     { label: 'Inventory writes', value: `${priceWrites} price${priceWrites !== 1 ? 's' : ''}` },
@@ -974,6 +977,16 @@ export function InvoiceReviewDrawer({
       next.delete(id)
       return next
     })
+    // "Keep the printed total" was about the numbers as they were; changing one
+    // of them puts the line math back in charge.
+    if (['rawQty', 'rawUnitPrice', 'rawLineTotal', 'rate', 'totalQty'].some(k => k in patch)) {
+      setMathAcceptedLines(prev => {
+        if (!prev.has(id)) return prev
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
+    }
     // Stage the patch (merged per line) and debounce the server save by 600ms
     pendingEditsRef.current.set(id, { ...pendingEditsRef.current.get(id), ...patch })
     if (saveTimer.current) clearTimeout(saveTimer.current)
@@ -1059,6 +1072,38 @@ export function InvoiceReviewDrawer({
   const toggleUnitConfirmed = useCallback((id: string) => {
     setUnitConfirmedLines(prev => toggleIn(prev, id))
   }, [])
+  const acceptLineMath = useCallback((id: string) => {
+    setMathAcceptedLines(prev => new Set(prev).add(id))
+  }, [])
+
+  // ── Printed header money (the "does it add up" strip) ────────────────────────
+  // Optimistic, reverted if the server says no. Saved straight away (not with the
+  // line debounce) — approve re-reads the session to check the totals.
+  const handleHeaderMoney = useCallback(async (patch: HeaderMoneyPatch) => {
+    if (!session) return
+    const keys = Object.keys(patch) as Array<keyof HeaderMoneyPatch>
+    const prev: Record<string, unknown> = {}
+    const next: Record<string, unknown> = {}
+    for (const k of keys) {
+      prev[k] = (session as unknown as Record<string, unknown>)[k] ?? null
+      const v = patch[k]
+      next[k] = k === 'otherCharges' ? v : (v === null || v === undefined ? null : String(v))
+    }
+    setSession(s => (s ? { ...s, ...next } as Session : s))
+    setSaveStatus('saving')
+    try {
+      const res = await fetch(`/api/invoices/sessions/${session.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+      if (!res.ok) throw new Error()
+      setSaveStatus('idle')
+    } catch {
+      setSession(s => (s ? { ...s, ...prev } as Session : s))
+      setSaveStatus('error')
+    }
+  }, [session])
 
   // ── Mobile: jump to the image tab with a line's bbox highlighted ─────────────
   const showLineOnImage = useCallback((id: string) => {
@@ -1067,7 +1112,7 @@ export function InvoiceReviewDrawer({
   }, [])
 
   // ── Approve ─────────────────────────────────────────────────────────────────
-  const handleApprove = async (force = false) => {
+  const handleApprove = async (force = false, totalsAcknowledged = false) => {
     if (!session) return
 
     // Money and qty fields save when you leave them. ⌘⏎ fires while the cursor is
@@ -1081,7 +1126,7 @@ export function InvoiceReviewDrawer({
 
     // Date guard: spend lands in the food-cost period of the invoice's own date, so
     // a misread year or month quietly moves the money. Ask before it's written.
-    if (!force && session.invoiceDate) {
+    if (!force && !totalsAcknowledged && session.invoiceDate) {
       const issue = checkInvoiceDate(session.invoiceDate, session.createdAt)
       if (issue) {
         const fix = issue.suggestion
@@ -1102,7 +1147,7 @@ export function InvoiceReviewDrawer({
     // flushPendingEdits() below. Filtering the stale server snapshot flagged a
     // just-matched line as still PENDING — the false "won't be added to inventory"
     // warning that only cleared after a page refresh.
-    if (!force) {
+    if (!force && !totalsAcknowledged) {
       const untracked = effectiveLines.filter(
         i => i.action === 'PENDING' && Number(i.rawLineTotal ?? 0) > 0,
       )
@@ -1147,7 +1192,7 @@ export function InvoiceReviewDrawer({
       const res = await fetch(`/api/invoices/sessions/${session.id}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ force, receiveWithoutPrice, priceConfirmed }),
+        body: JSON.stringify({ force, totalsAcknowledged, receiveWithoutPrice, priceConfirmed }),
       })
       const result = await res.json()
       if (res.status === 409 && result.code === 'LINES_BLOCKED' && Array.isArray(result.blocked)) {
@@ -1164,7 +1209,13 @@ export function InvoiceReviewDrawer({
       }
       if (res.status === 409 && (result.code === 'DUPLICATE' || result.duplicate) && !force) {
         const ok = window.confirm(`${result.error}\n\nApprove anyway?`)
-        if (ok) { return await handleApprove(true) }
+        if (ok) { return await handleApprove(true, totalsAcknowledged) }
+        return
+      }
+      // The invoice doesn't add up to its printed total — the reviewer confirms it.
+      if (res.status === 409 && result.code === 'TOTALS_OFF' && !totalsAcknowledged) {
+        const ok = window.confirm(`${result.error ?? 'This invoice does not add up to its printed total.'} Approve anyway?`)
+        if (ok) { return await handleApprove(force, true) }
         return
       }
       if (!res.ok) {
@@ -1433,8 +1484,9 @@ export function InvoiceReviewDrawer({
     receiveOnlyLines,
     unitConfirmedLines,
     serverBlocks,
+    mathAcceptedLines,
     resolveOptsFor: optsFor,
-    reconciliation,
+    tieOut,
     getEffectiveLine,
     getItemRc,
     updateLine,
@@ -1453,6 +1505,7 @@ export function InvoiceReviewDrawer({
     acknowledgeConf,
     toggleReceiveOnly,
     toggleUnitConfirmed,
+    acceptLineMath,
     activeBboxItemId,
     showLineOnImage,
     toggleFilter,
@@ -1460,10 +1513,10 @@ export function InvoiceReviewDrawer({
   }), [
     session, revenueCenters, editedLines, expandedLineIds, flashingLineIds,
     activeFilters, sortMode, pickingLinkForId, acknowledgedPriceLines, acknowledgedConfLines,
-    receiveOnlyLines, unitConfirmedLines, serverBlocks, optsFor, reconciliation,
+    receiveOnlyLines, unitConfirmedLines, serverBlocks, mathAcceptedLines, optsFor, tieOut,
     getEffectiveLine, getItemRc, updateLine, clearLineEdits, linkExistingItem, toggleExpand,
     setLineRc, bridgeAndReceiveAsCount, setItemDensity, acknowledgePrice, acknowledgeConf,
-    toggleReceiveOnly, toggleUnitConfirmed, activeBboxItemId, showLineOnImage, toggleFilter,
+    toggleReceiveOnly, toggleUnitConfirmed, acceptLineMath, activeBboxItemId, showLineOnImage, toggleFilter,
   ])
 
   // ── Panel open/close animation ───────────────────────────────────────────────
@@ -1550,15 +1603,27 @@ export function InvoiceReviewDrawer({
                 </button>
               </div>
             )}
-            {reconciliation?.status === 'mismatch' && !bannerDismissed && (
-              <AlertBanner
-                onIgnore={() => setBannerDismissed(true)}
-                onShowFix={reconciliation.suggestedFixItemId ? () => setActiveBboxItemId(reconciliation.suggestedFixItemId) : undefined}
-              >
-                <b className="font-semibold">{formatCurrency(Math.abs(reconciliation.delta))} mismatch</b>
-                {' '}— sum of lines doesn&rsquo;t tie to the invoice subtotal.
-                {reconciliation.suggestedFixItemId && ' One line looks off.'}
-              </AlertBanner>
+            {/* A note the scanner or the last approve left on this invoice
+                ("Page 3 couldn't be read", "Approving didn't finish…"). */}
+            {session.errorMessage && (
+              <div className="flex items-start gap-3 bg-gold-soft border-b border-line px-[22px] py-[10px] text-[13px] text-gold-2" role="status">
+                <AlertTriangle size={15} className="shrink-0 mt-[2px]" />
+                <span className="flex-1 min-w-0">{session.errorMessage}</span>
+              </div>
+            )}
+
+            {/* Does it add up? Lines + charges + tax − discount vs the printed total. */}
+            {tieOut && (
+              <TieOutStrip
+                tie={tieOut}
+                values={{
+                  subtotal: session.subtotal, tax: session.tax, gst: session.gst ?? null, pst: session.pst ?? null,
+                  hst: session.hst ?? null, fuelSurcharge: session.fuelSurcharge ?? null, freight: session.freight ?? null,
+                  minimumOrderFee: session.minimumOrderFee ?? null, discount: session.discount ?? null,
+                  total: session.total, otherCharges: session.otherCharges ?? null,
+                }}
+                onSave={patch => { void handleHeaderMoney(patch) }}
+              />
             )}
 
             {/* Mobile tab bar — only shown on small screens when files exist */}

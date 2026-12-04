@@ -62,10 +62,15 @@ export function hasInvalidRcSplit(item: ScanItem, ref?: SupplierRef): boolean {
   return Math.abs(sum - target.qty) > Math.max(0.001, target.qty * 0.005)
 }
 
-// A line is treated as a "charge" (Other line items — no COGS impact) when the
-// user has skipped it. Skipped lines never need a decision.
+// A line sits in "Other line items" (never stocked, never priced) when the user
+// skipped it or marked it a charge. Neither ever needs a decision.
 export function isCharge(item: ScanItem): boolean {
-  return item.action === 'SKIP'
+  return item.action === 'SKIP' || item.action === 'CHARGE'
+}
+
+/** A deposit / fuel / delivery line — counted in the invoice's charges. */
+export function isFeeCharge(item: Pick<ScanItem, 'action'>): boolean {
+  return item.action === 'CHARGE'
 }
 
 export interface ResolveOpts {
@@ -79,6 +84,8 @@ export interface ResolveOpts {
   unitConfirmed?: boolean
   /** The approve preflight refused this line (409 LINES_BLOCKED) — kept until the line is edited. */
   serverBlock?: BlockedLine | null
+  /** The reviewer kept the line total as printed although qty × price disagrees. */
+  mathAccepted?: boolean
 }
 
 // ── Lines approve would refuse ───────────────────────────────────────────────
@@ -328,8 +335,11 @@ export function lineReasons(item: ScanItem, opts: ResolveOpts, sessionSupplier?:
       out.push({
         kind: 'math',
         title: `Line math ${formatCurrency(Math.abs(math.delta))} off`,
-        summary: `${eq}, but the invoice line total reads ${formatCurrency(math.entered)}. Fix the scanned numbers so they reconcile.`,
-        resolved: false,
+        summary: opts.mathAccepted
+          ? `${eq}; kept as printed at ${formatCurrency(math.entered)}.`
+          : `${eq}, but the invoice line total reads ${formatCurrency(math.entered)}. Fix the scanned numbers so they reconcile.`,
+        // "Keep as printed" accepts the paper's total — the money paid is what it says.
+        resolved: !!opts.mathAccepted,
       })
     }
   }

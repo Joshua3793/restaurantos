@@ -346,7 +346,7 @@ async function getPurchasing(ctx: Ctx) {
   const { win, days, sessionRc } = ctx
   const [scanItems, supplierPrices] = await Promise.all([
     prisma.invoiceScanItem.findMany({
-      where: { approved: true, splitToSessionId: null, session: { purchaseDate: win, ...sessionRc } },
+      where: { approved: true, action: { not: 'CHARGE' }, splitToSessionId: null, session: { purchaseDate: win, ...sessionRc } },
       select: {
         rawDescription: true, rawQty: true, rawUnitPrice: true, rawLineTotal: true,
         matchedItem: { select: { itemName: true, category: true } },

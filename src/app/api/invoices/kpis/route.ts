@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
     // split (clone) mechanism — approved, non-split lines grouped by item category.
     prisma.invoiceScanItem.findMany({
       where: {
-        approved: true,
+        approved: true, action: { not: 'CHARGE' },
         splitToSessionId: null,
         session: { status: 'APPROVED', purchaseDate: { gte: monthStart, lt: monthEnd }, ...rcWhere },
       },
@@ -78,7 +78,7 @@ export async function GET(req: NextRequest) {
 
   // Exceptions: unmatched scan items in REVIEW sessions
   const exceptionsCount = await prisma.invoiceScanItem.count({
-    where: { matchedItemId: null, session: { status: 'REVIEW' } },
+    where: { matchedItemId: null, action: { not: 'CHARGE' }, session: { status: 'REVIEW' } },
   })
 
   const pickSpend = (r: RcSpendResult): number => {

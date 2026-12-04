@@ -23,6 +23,11 @@ export interface RcSpendResult {
  *    line total is attributed to the DEFAULT RC.
  *  - The invoice "extra" (grand total − Σ line totals = tax, fees, deposits, rounding)
  *    is attributed to the invoice's active (session) RC.
+ *  - CHARGE lines (a deposit / fuel / delivery printed as a line) count exactly like
+ *    those header fees: to the invoice's active RC, never a line's own RC. When the
+ *    invoice has a total they simply sit inside it; without one they are still
+ *    counted. (COGS / food-cost readers that sum approved lines skip them, just as
+ *    they never see header fees.)
  *
  * Only parent invoices (`parentSessionId = null`) are read. Per-RC clone sessions are
  * intentionally ignored: the parent retains every original line (split lines included,
@@ -58,7 +63,9 @@ export async function invoiceSpendByRc(start: Date, end: Date): Promise<RcSpendR
       const amt = Number(line.rawLineTotal ?? 0)
       subtotal += amt
       const unresolved = line.action === 'SKIP' || line.action === 'PENDING'
-      const rc = unresolved ? defaultRcId : (line.revenueCenterId ?? activeRc)
+      const rc = line.action === 'CHARGE' ? activeRc
+        : unresolved ? defaultRcId
+        : (line.revenueCenterId ?? activeRc)
       add(rc, amt)
       if (rc && amt !== 0) touched.add(rc)
     }

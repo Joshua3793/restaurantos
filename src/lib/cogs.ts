@@ -49,7 +49,7 @@ export async function periodPurchases(
 
   const items = await prisma.invoiceScanItem.findMany({
     where: {
-      approved: true,
+      approved: true, action: { not: 'CHARGE' },
       splitToSessionId: null,
       session: { purchaseDate: { gte: new Date(startMs), lte: new Date(endMs) }, ...sessionRc },
     },

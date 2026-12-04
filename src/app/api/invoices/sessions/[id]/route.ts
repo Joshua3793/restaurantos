@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { Prisma } from '@prisma/client'
 import { learnAlias } from '@/lib/supplier-matcher'
 import { requireSession, AuthError } from '@/lib/auth'
 import { PRICING_SELECT } from '@/lib/item-model'
@@ -240,6 +241,29 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     await redateSession(prisma, params.id, body.invoiceDate)
   }
 
+  // Printed header money (the "does it add up" strip edits each figure in place).
+  // A blank clears it; anything else must be a real number. Other charges are a
+  // list of { label, amount }.
+  const MONEY_FIELDS = ['subtotal', 'tax', 'gst', 'pst', 'hst', 'fuelSurcharge', 'freight', 'discount', 'minimumOrderFee', 'total'] as const
+  for (const k of MONEY_FIELDS) {
+    const v = body[k]
+    if (v === undefined) continue
+    if (v === null || v === '') { body[k] = null; continue }
+    const n = Number(v)
+    if (!Number.isFinite(n)) return NextResponse.json({ error: 'Amounts must be numbers' }, { status: 400 })
+    body[k] = Math.round(n * 100) / 100
+  }
+  if (body.otherCharges !== undefined && body.otherCharges !== null) {
+    if (!Array.isArray(body.otherCharges)) return NextResponse.json({ error: 'Other charges must be a list' }, { status: 400 })
+    const list: Array<{ label: string; amount: number }> = []
+    for (const c of body.otherCharges as Array<{ label?: unknown; amount?: unknown }>) {
+      const n = Number(c?.amount)
+      if (!Number.isFinite(n)) return NextResponse.json({ error: 'Amounts must be numbers' }, { status: 400 })
+      list.push({ label: String(c?.label ?? '').trim() || 'Other charge', amount: Math.round(n * 100) / 100 })
+    }
+    body.otherCharges = list
+  }
+
   // Update session header — only while the status is still the one the rules
   // were checked against (an approve may have claimed it in between).
   const { count: headerCount } = await prisma.invoiceSession.updateMany({
@@ -250,6 +274,14 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       subtotal:        body.subtotal !== undefined ? body.subtotal : undefined,
       tax:             body.tax !== undefined ? body.tax : undefined,
       total:           body.total !== undefined ? body.total : undefined,
+      gst:             body.gst !== undefined ? body.gst : undefined,
+      pst:             body.pst !== undefined ? body.pst : undefined,
+      hst:             body.hst !== undefined ? body.hst : undefined,
+      fuelSurcharge:   body.fuelSurcharge !== undefined ? body.fuelSurcharge : undefined,
+      freight:         body.freight !== undefined ? body.freight : undefined,
+      discount:        body.discount !== undefined ? body.discount : undefined,
+      minimumOrderFee: body.minimumOrderFee !== undefined ? body.minimumOrderFee : undefined,
+      otherCharges:    body.otherCharges !== undefined ? (body.otherCharges ?? Prisma.DbNull) : undefined,
       status:          body.status,
       revenueCenterId: body.revenueCenterId !== undefined ? body.revenueCenterId : undefined,
     },
