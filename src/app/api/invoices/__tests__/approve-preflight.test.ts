@@ -222,7 +222,7 @@ describe('approve preflight — blocked lines answer 409 and the session stays i
     expect(scanUpdateFor('bison-line')!.data.receivedQtyBase).toBeCloseTo(15775, 6)
     const offerWrite = fns.offerUpdate.mock.calls.map(c => c[0] as Row).find(a => a.where.id === 'box-bison')!
     expect(offerWrite.data.pricing).toEqual({ mode: 'RATE', rate: 25, rateUnit: 'kg' })
-    expect(finalSessionWrite()!.data.errorMessage).toBeUndefined()
+    expect(finalSessionWrite()!.data.errorMessage).toBeNull()   // no approve note → scan notes cleared
   })
 
   it('4. bison under a PACK box on an item counted in g at $0.025/g → PRICE_IMPLAUSIBLE; confirmed → written', async () => {

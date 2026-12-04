@@ -10,9 +10,11 @@ function deferred() {
 const tick = () => new Promise(r => setTimeout(r, 0))
 
 describe('classifyScanStatus', () => {
-  it('treats 409 as already reading, not an error', () => {
+  it('treats only the ALREADY_READING 409 as already reading', () => {
     expect(classifyScanStatus(200)).toBe('done')
-    expect(classifyScanStatus(409)).toBe('already')
+    expect(classifyScanStatus(409, 'ALREADY_READING')).toBe('already')
+    expect(classifyScanStatus(409)).toBe('failed')
+    expect(classifyScanStatus(409, 'SOMETHING_ELSE')).toBe('failed')
     expect(classifyScanStatus(500)).toBe('failed')
     expect(classifyScanStatus(400)).toBe('failed')
   })
@@ -85,7 +87,7 @@ describe('createScanQueue', () => {
     const settled: ScanSettled[] = []
     let n = 0
     const q = createScanQueue({
-      run: async id => { n++; return id === 'busy' ? { status: 409 } : { status: 500, error: 'Model overloaded.' } },
+      run: async id => { n++; return id === 'busy' ? { status: 409, code: 'ALREADY_READING' } : { status: 500, error: 'Model overloaded.' } },
       onSettled: r => settled.push(r),
     })
     q.enqueue(['busy', 'bad'])
@@ -95,6 +97,20 @@ describe('createScanQueue', () => {
     expect(byId.busy).toEqual({ id: 'busy', outcome: 'already', attempts: 1 })
     expect(byId.bad.outcome).toBe('failed')
     expect(byId.bad.message).toBe("An invoice couldn't be read (Model overloaded) — tap Retry on it in the list.")
+  })
+
+  it('reports any other 409 as a failure in the route\'s own words', async () => {
+    const settled: ScanSettled[] = []
+    const q = createScanQueue({
+      run: async () => ({ status: 409, error: "This batch hasn't been sorted yet — open it and confirm the invoices first" }),
+      onSettled: r => settled.push(r),
+    })
+    q.enqueue(['unsorted'])
+    await q.idle()
+    expect(settled[0]).toEqual({
+      id: 'unsorted', outcome: 'failed', attempts: 1,
+      message: "This batch hasn't been sorted yet — open it and confirm the invoices first",
+    })
   })
 
   it('keeps going after a listener throws', async () => {

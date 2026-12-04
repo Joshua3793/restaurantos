@@ -19,6 +19,7 @@ import {
   type SupplierRef, type ApproveBlock, type UnitCheck,
 } from '@/lib/invoice/resolution'
 import { isNewSupplierForItem } from '@/lib/invoice/new-supplier'
+import { isCreditScanLine, creditLineNotice } from '@/lib/invoice/credit-line'
 import type { ScanItem } from '@/components/invoices/types'
 
 // ─── AttentionSummary ──────────────────────────────────────────────────────────
@@ -378,11 +379,6 @@ export const CONFIRM_SUGGESTION_PATCH: Partial<ScanItem> = {
   action: 'UPDATE_PRICE', matchConfidence: 'HIGH', matchScore: 100,
 }
 
-function isCreditScanLine(item: ScanItem): boolean {
-  const qty = Number(item.rawQty)
-  const total = Number(item.rawLineTotal)
-  return (Number.isFinite(qty) && qty < 0) || (Number.isFinite(total) && total < 0)
-}
 
 export function NewSkuIssue({ item, lineId }: { item: ScanItem; lineId: string }) {
   const ctx = useDrawerContext()
@@ -392,9 +388,34 @@ export function NewSkuIssue({ item, lineId }: { item: ScanItem; lineId: string }
       It&rsquo;s a charge
     </ActButton>
   )
+  // A credit / return is never a new product and never sets a price (approve
+  // refuses it — CREDIT_LINE). Name the item it credits, say plainly that the
+  // stock isn't taken off, and make Skip the main choice (Charge for a credit
+  // on a fee — a deposit returned).
+  if (isCreditScanLine(item)) {
+    const notice = creditLineNotice(item.matchedItemId ? item.matchedItem?.itemName : null)
+    return (
+      <IssueShell
+        kind="sku"
+        label={notice.label}
+        actions={
+          <>
+            <ActButton variant="primary" onClick={() => ctx.updateLine(lineId, { action: 'SKIP' })}>
+              Skip
+            </ActButton>
+            {chargeLike && (
+              <ActButton onClick={() => ctx.updateLine(lineId, CHARGE_PATCH)}>It&rsquo;s a charge</ActButton>
+            )}
+          </>
+        }
+      >
+        {notice.body}
+      </IssueShell>
+    )
+  }
   // The matcher found a likely item but wasn't sure enough to link it (MEDIUM/LOW
   // arrive PENDING). One tap confirms it; otherwise search, create, charge or skip.
-  const suggested = item.action === 'PENDING' && item.matchedItemId && item.matchedItem && !isCreditScanLine(item)
+  const suggested = item.action === 'PENDING' && item.matchedItemId && item.matchedItem
     ? item.matchedItem.itemName
     : null
   if (suggested) {

@@ -32,6 +32,22 @@ export function normItemCode(code: string | null | undefined): string {
   return (code ?? '').trim().toUpperCase()
 }
 
+/** The comparison key for a supplier item code: normItemCode (trim + upper)
+ *  minus leading zeros — so "0123456", " 123456" and "123456" are one code.
+ *  Keys only; the stored code is never rewritten. Every SKU comparison (the
+ *  matcher, pickOffer, approve's code write) goes through this. */
+export function skuKey(code: string | null | undefined): string {
+  return normItemCode(code).replace(/^0+(?=.)/, '')
+}
+
+/** Should approve write the line's SKU onto an existing offer? Only when the
+ *  line has one and it is a DIFFERENT code from the stored one — "0123456" on
+ *  the invoice never overwrites a stored "123456". */
+export function shouldWriteItemCode(stored: string | null | undefined, lineCode: string | null | undefined): boolean {
+  const line = skuKey(lineCode)
+  return !!line && line !== skuKey(stored)
+}
+
 /** Every offer belonging to a line's supplier — by supplier id only. A session
  *  with no linked supplier has no offers: nothing stands in for the id. */
 export function supplierOffers<T extends OfferFormat>(offers: T[] | null | undefined, ref: SupplierRef): T[] {
@@ -53,9 +69,9 @@ export function supplierOffers<T extends OfferFormat>(offers: T[] | null | undef
 export function pickOffer<T extends OfferFormat>(offers: T[] | null | undefined, ref: SupplierRef): T | null {
   const mine = supplierOffers(offers, ref)
   if (mine.length === 0) return null
-  const code = normItemCode(ref.itemCode)
+  const code = skuKey(ref.itemCode)
   if (!code) return mine.find(o => o.isPrimary) ?? mine[0]
-  const exact = mine.find(o => normItemCode(o.supplierItemCode) === code)
+  const exact = mine.find(o => skuKey(o.supplierItemCode) === code)
   if (exact) return exact
   const uncoded = mine.find(o => !normItemCode(o.supplierItemCode))
   if (uncoded) return uncoded

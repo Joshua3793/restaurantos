@@ -3,11 +3,15 @@
 // After a batch is sorted into 10 invoices, firing 10 reads in parallel (each
 // with its own model calls) hit rate limits and timeouts. This queue runs at
 // most `concurrency` at once, retries a dropped connection once, and treats
-// 409 ("already reading this invoice") as fine — the read is under way.
+// the route's "already reading this invoice" 409 (code ALREADY_READING) as fine
+// — the read is under way. Any other 409 (an unsorted batch, an invoice already
+// in review) is a failure, reported with the route's own plain message.
 //
 // The queue itself is pure (the request is injected) so it is unit-tested; the
 // browser singleton below lives at module scope, so closing the sorter — or
 // moving to another page in the app — does not stop invoices still waiting.
+
+import { SCAN_ALREADY_READING_CODE } from '@/lib/invoice/scan-notes'
 
 export type ScanOutcome = 'done' | 'already' | 'failed'
 
@@ -20,7 +24,7 @@ export interface ScanSettled {
 }
 
 /** What one request did. Throw for a dropped connection (no answer at all). */
-export type ScanRunResult = { status: number; error?: string | null }
+export type ScanRunResult = { status: number; error?: string | null; code?: string | null }
 
 export interface ScanQueueOptions {
   run: (id: string) => Promise<ScanRunResult>
@@ -38,11 +42,20 @@ export const SCAN_MESSAGES = {
     `An invoice couldn't be read${why ? ` (${why.replace(/[.\s]+$/, '')})` : ''} — tap Retry on it in the list.`,
 } as const
 
-/** 2xx → done (the read finished); 409 → already being read; anything else → failed. */
-export function classifyScanStatus(status: number): ScanOutcome {
+/** 2xx → done (the read finished); 409 with code ALREADY_READING → already
+ *  being read; anything else (other 409s included) → failed. */
+export function classifyScanStatus(status: number, code?: string | null): ScanOutcome {
   if (status >= 200 && status < 300) return 'done'
-  if (status === 409) return 'already'
+  if (status === 409 && code === SCAN_ALREADY_READING_CODE) return 'already'
   return 'failed'
+}
+
+/** The message for a failed answer: a 409's own plain words (they already say
+ *  what to do — "open it and confirm the invoices first"), else the generic one. */
+export function failedMessage(res: ScanRunResult): string {
+  const why = res.error?.trim()
+  if (res.status === 409 && why) return why
+  return SCAN_MESSAGES.refused(res.error)
 }
 
 export interface ScanQueue {
@@ -82,9 +95,9 @@ export function createScanQueue(opts: ScanQueueOptions): ScanQueue {
         if (attempts <= networkRetries) { await sleep(retryDelayMs); continue }
         return { id, outcome: 'failed', attempts, message: SCAN_MESSAGES.network }
       }
-      const outcome = classifyScanStatus(res.status)
+      const outcome = classifyScanStatus(res.status, res.code)
       return outcome === 'failed'
-        ? { id, outcome, attempts, message: SCAN_MESSAGES.refused(res.error) }
+        ? { id, outcome, attempts, message: failedMessage(res) }
         : { id, outcome, attempts }
     }
   }
@@ -134,8 +147,12 @@ async function postProcess(id: string): Promise<ScanRunResult> {
   // A thrown fetch (offline, dropped) propagates → the queue retries once.
   const res = await fetch(`/api/invoices/sessions/${id}/process`, { method: 'POST' })
   if (res.ok) return { status: res.status }
-  const body = await res.json().catch(() => ({} as { error?: string }))
-  return { status: res.status, error: typeof body?.error === 'string' ? body.error : null }
+  const body = await res.json().catch(() => ({} as { error?: string; code?: string }))
+  return {
+    status: res.status,
+    error: typeof body?.error === 'string' ? body.error : null,
+    code: typeof body?.code === 'string' ? body.code : null,
+  }
 }
 
 /** The app-wide queue of invoice reads (concurrency 2). Browser only. */

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { scanStart, unreadPagesNote, joinScanNotes } from '../invoice/scan-notes'
+import { scanStart, unreadPagesNote, joinScanNotes, approvedErrorMessage } from '../invoice/scan-notes'
 
 describe('scanStart', () => {
   it('starts a freshly uploaded or sorted invoice', () => {
@@ -28,5 +28,17 @@ describe('notes', () => {
     expect(joinScanNotes([null, 'A.', '', 'B.'])).toBe('A. B.')
     expect(joinScanNotes([null])).toBeNull()
     expect(joinScanNotes(['x'.repeat(600)])?.length).toBe(500)
+  })
+})
+
+describe('approvedErrorMessage — scan notes never survive approval', () => {
+  it("is approve's own note when it has one", () => {
+    expect(approvedErrorMessage('1 line was received without a price change: Limes — this line has no price.'))
+      .toBe('1 line was received without a price change: Limes — this line has no price.')
+  })
+  it('clears the scan notes (duplicate, unread page) when approve has nothing to say', () => {
+    expect(approvedErrorMessage(null)).toBeNull()
+    expect(approvedErrorMessage(undefined)).toBeNull()
+    expect(approvedErrorMessage('  ')).toBeNull()
   })
 })

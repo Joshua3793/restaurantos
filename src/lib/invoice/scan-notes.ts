@@ -4,7 +4,8 @@
 // invoice that reached review with something to check. Pure — unit-tested.
 //
 // The notes ride InvoiceSession.errorMessage. A REVIEW session keeps its note
-// until a person approves it (approve writes its own note or none).
+// until a person approves it (approve writes its own note or none —
+// approvedErrorMessage below: the scan's notes never survive approval).
 
 /** Statuses a scan may start from. GROUPING is refused separately (sort first). */
 export const SCAN_STARTABLE = ['UPLOADING', 'PROCESSING', 'ERROR'] as const
@@ -13,6 +14,8 @@ export const SCAN_STARTABLE = ['UPLOADING', 'PROCESSING', 'ERROR'] as const
 export const SCAN_FAILED = 'Reading the invoice failed — tap Retry.'
 /** Plain message for a second tap while the first read is still going. */
 export const SCAN_ALREADY_RUNNING = 'Already reading this invoice'
+/** Machine code on that 409 — the ONLY 409 the scan queue treats as "under way". */
+export const SCAN_ALREADY_READING_CODE = 'ALREADY_READING'
 
 export type ScanStart = 'start' | 'running' | 'not-startable'
 
@@ -46,4 +49,14 @@ export const CREDIT_MEMO_NOTE = 'This is a credit memo — its amounts are negat
 export function joinScanNotes(notes: Array<string | null | undefined>, max = 500): string | null {
   const s = notes.filter((n): n is string => !!n && n.trim().length > 0).join(' ')
   return s ? s.slice(0, max) : null
+}
+
+/**
+ * errorMessage for an invoice that has just been approved: approve's own note,
+ * else nothing. The scan's notes ("Looks like a duplicate…", "Page 3 couldn't be
+ * read…") were for the reviewer — once a person approved it they are answered,
+ * and must not stay as a ⚠ on the approved row.
+ */
+export function approvedErrorMessage(approveNote: string | null | undefined): string | null {
+  return approveNote && approveNote.trim() ? approveNote : null
 }

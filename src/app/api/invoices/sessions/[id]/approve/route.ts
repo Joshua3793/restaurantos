@@ -14,12 +14,13 @@ import { offerListedPrice } from '@/lib/offer-price'
 import { asChainItem, eachMeasureOf, PRICING_SELECT, type PackLink } from '@/lib/item-model'
 import { lineReceivedCountQty, lineReceivedBaseUnits, type LineQtyInput } from '@/lib/invoice/line-qty'
 import { shouldRepriceItem, primaryBoxWrite } from '@/lib/invoice/reprice'
-import { pickOffer, supplierOffers, type OfferFormat } from '@/lib/invoice/line-format'
+import { pickOffer, supplierOffers, shouldWriteItemCode, type OfferFormat } from '@/lib/invoice/line-format'
 import { packIsTheQuantity, nonEmptyOfferChain, offerPackSize } from '@/lib/invoice/approve-format'
 import { canonicalUom } from '@/lib/uom'
 import { createNewName } from '@/lib/invoice/create-new-seed'
 import { decideLinePrice, approveBlocks, createNewRefusal, alreadyCreated, createNewChain, implausibleMessage, type ApproveLineInput, type ApproveItemInput, type BlockedLine } from '@/lib/invoice/approve-outcome'
 import { buildApproveNote, type NoteLine } from '@/lib/invoice/approve-note'
+import { approvedErrorMessage } from '@/lib/invoice/scan-notes'
 import { learnAlias } from '@/lib/supplier-matcher'
 import { UndoCollector, OFFER_SELECT, offerState, itemState, offerCaptureFor } from '@/lib/invoice/approve-undo'
 import { requireSession, AuthError } from '@/lib/auth'
@@ -586,7 +587,8 @@ async function doApprove(
               lastUpdated:          new Date(),
               lastInvoiceSessionId: sessionId,
               supplierId:           session.supplierId,
-              ...(scanItem.supplierItemCode ? { supplierItemCode: scanItem.supplierItemCode } : {}),
+              // Same code under skuKey ("0123456" vs stored "123456") is kept as stored.
+              ...(shouldWriteItemCode(existingOffer.supplierItemCode, scanItem.supplierItemCode) ? { supplierItemCode: scanItem.supplierItemCode } : {}),
               ...offerPack,
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               packChain:            offerChain.packChain as any,
@@ -925,7 +927,8 @@ async function doApprove(
         // ALL purchase-spend reporting windows on this. See src/lib/purchase-date.ts.
         purchaseDate: resolvePurchaseDate(session.invoiceDate, approvedNow),
         revenueCenterId: effectiveSessionRcId,
-        ...(note ? { errorMessage: note } : {}),
+        // Approve's own note, else null — the scan's notes are cleared.
+        errorMessage: approvedErrorMessage(note),
       },
     })
 

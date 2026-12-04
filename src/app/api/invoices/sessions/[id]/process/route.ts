@@ -17,8 +17,9 @@ import { cleanIsoDay } from '@/lib/invoice-date-check'
 import { findDuplicate, duplicateNote, DUPLICATE_STATUSES } from '@/lib/invoice/duplicate-check'
 import {
   scanStart, unreadPagesNote, joinScanNotes,
-  SCAN_FAILED, SCAN_ALREADY_RUNNING, CREDIT_MEMO_NOTE,
+  SCAN_FAILED, SCAN_ALREADY_RUNNING, SCAN_ALREADY_READING_CODE, CREDIT_MEMO_NOTE,
 } from '@/lib/invoice/scan-notes'
+import { parseStoredRead, planRetryRead, type RetryPlan } from '@/lib/invoice/scan-retry'
 
 export const dynamic = 'force-dynamic'
 
@@ -73,17 +74,25 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
   // during a slow scan) — two reads would each write a full set of lines.
   const startable = scanStart(session.status, session.files.map(f => f.ocrStatus))
   if (startable === 'running') {
-    return NextResponse.json({ error: SCAN_ALREADY_RUNNING }, { status: 409 })
+    return NextResponse.json({ error: SCAN_ALREADY_RUNNING, code: SCAN_ALREADY_READING_CODE }, { status: 409 })
   }
   if (startable === 'not-startable') {
     return NextResponse.json({ error: `This invoice is ${session.status} — there is nothing to read` }, { status: 409 })
   }
 
-  // Which files this run would read: the pending ones, plus (on Retry of an
-  // ERROR session) any left failed or stranded mid-read by a killed run.
+  // Which files this run would read. First time: the pending ones. On Retry of
+  // an ERROR session the run covers EVERY file — the save below replaces all of
+  // the invoice's lines, so a retry that read only the failed pages would wipe
+  // the good ones. A file whose read is stored is reused (src/lib/invoice/scan-retry.ts);
+  // pending, failed, stranded-mid-read or unreadable ones are read again.
   const retrying = session.status === 'ERROR'
-  const wouldRead = session.files.filter(f =>
-    f.ocrStatus === 'PENDING' || (retrying && (f.ocrStatus === 'ERROR' || f.ocrStatus === 'PROCESSING')))
+  const storedReads = new Map(session.files.map(f => [f.id, parseStoredRead(f.ocrRawJson)]))
+  const retryPlan: RetryPlan | null = retrying
+    ? planRetryRead(session.files.map(f => ({ id: f.id, ocrStatus: f.ocrStatus, hasStoredRead: storedReads.get(f.id) != null })))
+    : null
+  const wouldRead = retryPlan
+    ? session.files.filter(f => retryPlan.read.includes(f.id))
+    : session.files.filter(f => f.ocrStatus === 'PENDING')
   if (wouldRead.some(f => !f.ocrRawJson) && !hasAnthropicKey()) {
     await prisma.invoiceSession.update({
       where: { id: params.id },
@@ -107,14 +116,20 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
         data: { status: 'PROCESSING', ...(retrying ? { errorMessage: null } : {}) },
       })
       if (won.count === 0) throw new ClaimLost()
-      if (retrying) {
+      if (retryPlan) {
+        // Retry claims EVERY file of the invoice (read above) — COMPLETE ones
+        // included, so a run that failed after its pages were read (matching,
+        // saving, a timeout) is recoverable. Covers PROCESSING too: a serverless
+        // kill can strand files there with no other reclaim path — the
+        // stale-session sweeper flips the session to ERROR after 7 min, then
+        // this runs. Files are marked mid-read in the same transaction as the
+        // session claim, so a second start still sees 'running' → 409.
+        const ids = session.files.map(f => f.id)
         await tx.invoiceFile.updateMany({
-          // Include PROCESSING: a serverless kill can strand files there with no
-          // other reclaim path — the stale-session sweeper in the sessions list
-          // route flips the session to ERROR after 7 min, then this reset runs.
-          where: { sessionId: params.id, ocrStatus: { in: ['ERROR', 'PENDING', 'PROCESSING'] } },
-          data: { ocrStatus: 'PENDING' },
+          where: { sessionId: params.id, id: { in: ids } },
+          data: { ocrStatus: 'PROCESSING' },
         })
+        return ids
       }
       const pending = await tx.invoiceFile.findMany({
         where: { sessionId: params.id, ocrStatus: 'PENDING' },
@@ -128,7 +143,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       return pending.map(f => f.id)
     })
   } catch (e) {
-    if (e instanceof ClaimLost) return NextResponse.json({ error: SCAN_ALREADY_RUNNING }, { status: 409 })
+    if (e instanceof ClaimLost) return NextResponse.json({ error: SCAN_ALREADY_RUNNING, code: SCAN_ALREADY_READING_CODE }, { status: 409 })
     if (e instanceof NothingPending) return NextResponse.json({ error: 'No pending files to process' }, { status: 400 })
     throw e
   }
@@ -218,9 +233,17 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
 
     // loadBuffer imported from src/lib/invoice-files
 
-    const imageFiles  = filesToProcess.filter(f => !f.ocrRawJson && isImage(f.fileType, f.fileName))
-    const nonImgFiles = filesToProcess.filter(f => !f.ocrRawJson && !isImage(f.fileType, f.fileName))
-    const cachedFiles = filesToProcess.filter(f =>  f.ocrRawJson)
+    // First time: a claimed file with a stored read reuses it, the rest are
+    // read. Retry: the plan decides (reuse / covered by a sibling's read / read).
+    const toRead = (f: { id: string; ocrRawJson: string | null }) =>
+      retryPlan ? retryPlan.read.includes(f.id) : !f.ocrRawJson
+    const imageFiles  = filesToProcess.filter(f => toRead(f) && isImage(f.fileType, f.fileName))
+    const nonImgFiles = filesToProcess.filter(f => toRead(f) && !isImage(f.fileType, f.fileName))
+    const cachedFiles = filesToProcess.filter(f => retryPlan ? retryPlan.reuse.includes(f.id) : !!f.ocrRawJson)
+
+    if (retryPlan && retryPlan.covered.length > 0) {
+      await prisma.invoiceFile.updateMany({ where: { id: { in: retryPlan.covered } }, data: { ocrStatus: 'COMPLETE' } })
+    }
 
     for (const file of cachedFiles) {
       try {
@@ -228,6 +251,11 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
         if (!Array.isArray(result.lineItems)) result.lineItems = []
         mergeResult(result, sessionMeta)
         allOcrItems = [...allOcrItems, ...result.lineItems]
+        // A reused PDF read still names the pages it lost.
+        if (retryPlan) {
+          const lost = unreadPagesNote(result.unreadPages ?? [], session.files.length > 1 ? file.fileName : 'the PDF')
+          if (lost) scanNotes.push(lost)
+        }
         await prisma.invoiceFile.update({ where: { id: file.id }, data: { ocrStatus: 'COMPLETE' } })
       } catch (err) {
         console.error(`[process] Cached OCR JSON corrupt for ${file.fileName}:`, err)
@@ -249,6 +277,15 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       try {
         console.log(`[process] Sending ${imageFiles.length} image(s) in one Claude call`)
         const result = await extractInvoiceFromImages(imagePayloads, scanSupplierName, isLearning, savedFormatNotes)
+        if (retryPlan) {
+          // A retry may read only some of the photos: bbox.page indexes this
+          // call's photos, the viewer indexes the whole invoice — re-index.
+          const pageIndexById = new Map(session.files.map((f, idx) => [f.id, idx]))
+          for (const li of result.lineItems) {
+            const f = li.bbox ? imageFiles[li.bbox.page] : undefined
+            if (li.bbox && f) li.bbox.page = pageIndexById.get(f.id) ?? li.bbox.page
+          }
+        }
         mergeResult(result, sessionMeta)
         allOcrItems = [...allOcrItems, ...result.lineItems]
         // Persist each page's upright rotation (index = position in imageFiles,
@@ -566,6 +603,18 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     if (!(err instanceof ScanFailure)) console.error('[process] Unhandled error:', msg)
+    // A retry's reused and covered files keep their stored read: put them back
+    // to COMPLETE so the next Retry reuses them again instead of re-reading a
+    // covered photo on its own (which would double its lines).
+    if (retryPlan) {
+      const keep = [...retryPlan.reuse, ...retryPlan.covered]
+      if (keep.length > 0) {
+        await prisma.invoiceFile.updateMany({
+          where: { id: { in: keep }, ocrStatus: 'PROCESSING' },
+          data: { ocrStatus: 'COMPLETE' },
+        }).catch(() => {})
+      }
+    }
     await prisma.invoiceFile.updateMany({
       where: { sessionId: params.id, ocrStatus: 'PROCESSING' },
       data: { ocrStatus: 'ERROR' },

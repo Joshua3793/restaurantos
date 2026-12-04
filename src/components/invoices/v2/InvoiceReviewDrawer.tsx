@@ -35,6 +35,7 @@ import type { BlockedLine } from '@/lib/invoice/approve-outcome'
 import { aggregateSaveResult } from '@/lib/invoice/save-status'
 import { isBridgeable } from '@/lib/invoice/classify'
 import { formatCurrency } from '@/lib/invoice/formatters'
+import { undecidedApproveMessage } from '@/lib/invoice/credit-line'
 import { checkInvoiceDate, describeInvoiceDateIssue } from '@/lib/invoice-date-check'
 import { formatPricePerBase } from '@/lib/utils'
 import {
@@ -1158,21 +1159,11 @@ export function InvoiceReviewDrawer({
     // just-matched line as still PENDING — the false "won't be added to inventory"
     // warning that only cleared after a page refresh.
     if (!force && !totalsAcknowledged) {
-      const untracked = effectiveLines.filter(
-        i => i.action === 'PENDING' && Number(i.rawLineTotal ?? 0) > 0,
-      )
-      if (untracked.length > 0) {
-        const total = untracked.reduce((s, i) => s + Number(i.rawLineTotal ?? 0), 0)
-        const list = untracked
-          .slice(0, 8)
-          .map(i => `• ${formatCurrency(Number(i.rawLineTotal ?? 0))}  ${(i.rawDescription ?? '').slice(0, 42)}`)
-          .join('\n')
-        const more = untracked.length > 8 ? `\n…and ${untracked.length - 8} more` : ''
-        const ok = window.confirm(
-          `${untracked.length} unmatched line${untracked.length > 1 ? 's' : ''} (${formatCurrency(total)}) ` +
-            `won't be tracked in stock — the purchase won't add to inventory:\n\n${list}${more}\n\n` +
-            `Match them first, or approve anyway?`,
-        )
+      // Credit / return lines left undecided are named too — a line below $0
+      // must not slip past this check unseen (src/lib/invoice/credit-line.ts).
+      const message = undecidedApproveMessage(effectiveLines, formatCurrency)
+      if (message) {
+        const ok = window.confirm(message)
         if (!ok) return
       }
     }

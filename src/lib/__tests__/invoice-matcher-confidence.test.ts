@@ -157,3 +157,48 @@ describe('task 4 — supplier codes normalised on both sides', () => {
     expect(r).toMatchObject({ matchedItemId: 'grapes', matchConfidence: 'HIGH', matchScore: 100 })
   })
 })
+
+describe('identity numbers — products that differ only by a number', () => {
+  it('keeps %, count/lean grades and "00" as significant; drops real pack tokens', () => {
+    expect(significantWords('MILK 2% 4L')).toEqual(['milk', '2%'])
+    expect(significantWords('SHRIMP 16/20CT')).toEqual(['shrimp', '16/20'])
+    expect(significantWords('BEEF GROUND 85/15')).toEqual(['beef', 'ground', '85/15'])
+    expect(significantWords('FLOUR TIPO 00 25KG')).toEqual(['flour', 'tipo', '00'])
+    for (const pack of ['SUGAR 4L', 'SUGAR 1KG', 'SUGAR 454G', 'SUGAR 50LB', 'SUGAR 12X1L', 'SUGAR 30CT', 'SUGAR 2/5KG', 'SUGAR 2/5 KG', 'SUGAR 12/1', 'SUGAR 4/1GAL', 'SUGAR 12', 'SUGAR $0.00']) {
+      expect(significantWords(pack)).toEqual(['sugar'])
+    }
+  })
+
+  it.each([
+    ['MILK 1% 4L', 'Milk 2%'],
+    ['CREAM 18%', 'Cream 35%'],
+    ['SHRIMP 16/20', 'Shrimp 21/25'],
+    ['BEEF GROUND 85/15', 'Ground Beef 80/20'],
+    ['MILK 1%', 'Milk 2%'],
+  ])('"%s" vs "%s" is never HIGH', async (desc, name) => {
+    const r = await match1(desc, [['x', name]])
+    expect(r.matchConfidence).not.toBe('HIGH')
+    expect(r.action).toBe('PENDING')
+  })
+
+  it.each([
+    ['MILK 1% 4L', 'm1', [['m2', 'Milk 2%'], ['m1', 'Milk 1%']]],
+    ['CREAM 35% 1L', 'c35', [['c18', 'Cream 18%'], ['c35', 'Cream 35%']]],
+    ['SHRIMP 21/25 CT', 's21', [['s16', 'Shrimp 16/20'], ['s21', 'Shrimp 21/25']]],
+    ['BEEF GROUND 80/20 10LB', 'b80', [['b85', 'Ground Beef 85/15'], ['b80', 'Ground Beef 80/20']]],
+    ['MILK 2% 4L', 'm2', [['a', 'Milk'], ['m2', 'Milk 2%']]],
+  ] as [string, string, [string, string][]][])('"%s" picks the item with the same number (%s), HIGH', async (desc, want, items) => {
+    const r = await match1(desc, items)
+    expect(r).toMatchObject({ matchedItemId: want, matchConfidence: 'HIGH' })
+  })
+
+  it('"MILK 2% 4L" → "Milk 2%" is HIGH', async () => {
+    const r = await match1('MILK 2% 4L', [['m2', 'Milk 2%']])
+    expect(r).toMatchObject({ matchedItemId: 'm2', matchConfidence: 'HIGH' })
+  })
+
+  it('a grade only one side states does not block a match', () => {
+    expect(scoreWords(significantWords('MILK 4L'), significantWords('Milk 2%'))).toBeGreaterThanOrEqual(65)
+    expect(scoreWords(significantWords('MILK 2% 4L'), significantWords('Milk'))).toBeGreaterThanOrEqual(65)
+  })
+})

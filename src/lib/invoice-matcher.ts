@@ -6,7 +6,7 @@ import { listedPrice, type ChainRow } from '@/lib/cost-basis'
 import { offerListedPrice } from '@/lib/offer-price'
 import { ALIAS_SELECT, aliasState, type UndoCollector } from '@/lib/invoice/approve-undo'
 import { normaliseAliasText } from '@/lib/alias-text'
-import { normItemCode } from '@/lib/invoice/line-format'
+import { normItemCode, skuKey } from '@/lib/invoice/line-format'
 
 // Normalises common OCR abbreviations to the canonical purchaseUnit strings used in inventory
 const UOM_ALIASES: Record<string, string> = {
@@ -184,6 +184,49 @@ export function isPackToken(w: string): boolean {
   return /\d/.test(w) || PACK_WORDS.has(w)
 }
 
+// ── Identity numbers ─────────────────────────────────────────────────────────
+// Some numbers say WHICH product it is, not how it is packed: a fat % ("MILK 2%",
+// "CREAM 35%"), a count or lean grade ("SHRIMP 16/20", "BEEF GROUND 85/15"),
+// "00" flour. They are kept as significant words (tagged by shape, so "2%" never
+// meets "16/20"), and two DIFFERENT ones of the same kind keep a match below HIGH.
+// Real pack/size tokens (4L, 1KG, 454G, 50LB, 12X1L, 30CT, 2/5KG) still drop.
+
+/** "2%", "16/20", "00" — the identity tokens significantWords emits. */
+export function isIdentityToken(w: string): boolean {
+  return /^\d+(?:\.\d+)?%$/.test(w) || /^\d{1,3}\/\d{1,3}$/.test(w) || /^0{1,3}$/.test(w)
+}
+
+/** The kind of an identity token: a percentage, a grade/ratio, or a zero grade. */
+function identityKind(w: string): 'pct' | 'grade' | 'zero' {
+  return w.endsWith('%') ? 'pct' : w.includes('/') ? 'grade' : 'zero'
+}
+
+/** Pull the identity numbers out of raw text (before punctuation is stripped).
+ *  Returns them, plus the text with them blanked so their digits never reach
+ *  the word list as bare quantities. */
+function extractIdentityNumbers(s: string): { tokens: string[]; rest: string } {
+  const tokens: string[] = []
+  let rest = s.replace(/(\d+(?:\.\d+)?)\s*%/g, (_m, n: string) => {
+    tokens.push(`${Number(n)}%`)
+    return ' '
+  })
+  // A count / lean grade: "16/20", "21/25" (a range: second > first) or
+  // "85/15", "80/20" (a ratio: sums to 100); a trailing "CT" is fine ("16/20CT").
+  // Never a pack format: "2/5KG", "2/5 KG", "4/1GAL" (a weight/volume unit
+  // follows) and "12/1" (neither shape) stay pack tokens.
+  rest = rest.replace(/(^|[^\d/.])(\d{1,3})\s*\/\s*(\d{1,3})(?![\d/.])(?!\s*(?:kgs?|g|grs?|gms?|lbs?|l|lt|ltrs?|ml|oz|gal|qt|pt|ea|pk|pkg|x|#)(?![a-z]))/gi, (m, pre: string, a: string, b: string) => {
+    const x = Number(a), y = Number(b)
+    if (y > x || x + y === 100) { tokens.push(`${x}/${y}`); return `${pre} ` }
+    return m
+  })
+  // "00" / "0" flour (a bare zero grade — never a quantity).
+  rest = rest.replace(/(^|[^\d.])(0{1,3})(?![\d.])/g, (_m, pre: string, z: string) => {
+    tokens.push(z)
+    return `${pre} `
+  })
+  return { tokens, rest }
+}
+
 /** Light plural folding so "goats" meets "goat", "tomatoes" meets "tomato",
  *  "berries" meets "berry". Leaves -ss / -us / -is words alone (swiss, hummus). */
 function stem(w: string): string {
@@ -197,15 +240,42 @@ function stem(w: string): string {
 /** The words that say what the product IS: normalised, minus generic
  *  descriptors (colours kept), minus pack/size tokens, plural-folded, unique. */
 export function significantWords(s: string): string[] {
+  const { tokens, rest } = extractIdentityNumbers(s)
   const out: string[] = []
-  for (const w of normalize(s)) {
+  for (const w of normalize(rest)) {
     if (STOP_WORDS.has(w) && !COLOUR_WORDS.has(w)) continue
     if (isPackToken(w)) continue
     const st = stem(w)
     if (!out.includes(st)) out.push(st)
   }
+  // Identity numbers go last, so the leading-word nudge still reads a word.
+  for (const t of tokens) if (!out.includes(t)) out.push(t)
   return out
 }
+
+/**
+ * Compare identity numbers only where BOTH sides state one of that kind (a
+ * line "MILK 4L" says nothing about the fat, so it neither helps nor hurts
+ * "Milk 2%"). Returns the sigs with one-sided identity tokens dropped, and
+ * whether a kind both sides state disagrees ("1%" vs "2%").
+ */
+function alignIdentity(descSig: string[], nameSig: string[]): { desc: string[]; name: string[]; conflict: boolean; oneSided: boolean } {
+  const kindsOf = (sig: string[]) => new Set(sig.filter(isIdentityToken).map(identityKind))
+  const dk = kindsOf(descSig), nk = kindsOf(nameSig)
+  const keep = (w: string) => !isIdentityToken(w) || (dk.has(identityKind(w)) && nk.has(identityKind(w)))
+  const desc = descSig.filter(keep), name = nameSig.filter(keep)
+  const oneSided = desc.length !== descSig.length || name.length !== nameSig.length
+  let conflict = false
+  for (const k of Array.from(dk)) {
+    if (!nk.has(k)) continue
+    const d = new Set(desc.filter(w => isIdentityToken(w) && identityKind(w) === k))
+    if (!name.some(w => isIdentityToken(w) && identityKind(w) === k && d.has(w))) conflict = true
+  }
+  return { desc, name, conflict, oneSided }
+}
+
+/** The identity numbers in a sig, as one comparable key ("2%|16/20"). */
+const identityKey = (sig: string[]) => sig.filter(isIdentityToken).sort().join('|')
 
 /** Highest score a fuzzy match may reach while it is still only a MEDIUM
  *  suggestion (HIGH starts at 65). */
@@ -222,7 +292,8 @@ const MEDIUM_CEILING = 60
  * essentially just that word plus pack/size tokens ("CILANTRO 30CT").
  * Exported for tests; `descSig` / `nameSig` may be passed pre-computed.
  */
-export function scoreWords(descSig: string[], nameSig: string[]): number {
+export function scoreWords(descSigIn: string[], nameSigIn: string[]): number {
+  const { desc: descSig, name: nameSig, conflict, oneSided } = alignIdentity(descSigIn, nameSigIn)
   if (descSig.length === 0 || nameSig.length === 0) return 0
   const descSet = new Set(descSig)
   const nameSet = new Set(nameSig)
@@ -241,6 +312,13 @@ export function scoreWords(descSig: string[], nameSig: string[]): number {
   // One-word item name: HIGH only when the line says nothing else.
   if (nameSig.length === 1 && descSig.length > 1) score = Math.min(score, MEDIUM_CEILING)
 
+  // Same product, different grade ("MILK 1%" vs "Milk 2%", "SHRIMP 16/20" vs
+  // "Shrimp 21/25"): a suggestion at most, never HIGH.
+  if (conflict) score = Math.min(score, MEDIUM_CEILING)
+  // A grade only one side states ("MILK 2% 4L" vs plain "Milk") costs a point,
+  // so the item that names the same grade wins when both exist.
+  else if (oneSided) score = Math.min(score, 98)
+
   return Math.round(score)
 }
 
@@ -248,9 +326,12 @@ export function scoreWords(descSig: string[], nameSig: string[]): number {
 // Uses pre-normalized name arrays when available (set by matchLineItems for efficiency)
 function scoreMatch(item: InventoryItem, descNorm: string[], descSig: string[]): number {
   const nameNorm = item._normName ?? normalize(item.itemName)
+  const nameSig = item._sigName ?? significantWords(item.itemName)
   // ── Exact match ──────────────────────────────────────────────────────────
-  if (descNorm.join(' ') === nameNorm.join(' ')) return 100
-  return scoreWords(descSig, item._sigName ?? significantWords(item.itemName))
+  // normalize drops "%" and one-digit words, so "MILK 1%" and "Milk 2%" both
+  // read "milk" — exact only when the identity numbers agree too.
+  if (descNorm.join(' ') === nameNorm.join(' ') && identityKey(descSig) === identityKey(nameSig)) return 100
+  return scoreWords(descSig, nameSig)
 }
 
 function confidenceFromScore(score: number): MatchConfidence {
@@ -335,12 +416,8 @@ export function groupAliases(
   return result
 }
 
-/** The comparison key for a supplier item code: normItemCode (trim + upper)
- *  minus leading zeros — so "0123456", " 123456" and "123456" are one code.
- *  Keys only; the stored code is never rewritten. */
-export function skuKey(code: string | null | undefined): string {
-  return normItemCode(code).replace(/^0+(?=.)/, '')
-}
+/** Re-exported: the SKU comparison key lives in line-format (shared with approve's pickOffer). */
+export { skuKey }
 
 /** (supplier, SKU) → item, from one supplier's offer rows (already scoped —
  *  loaded by supplierId). A stale code can survive on an old item's offer after a
