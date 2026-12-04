@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react'
 import { Upload, Camera, Inbox as InboxIcon, Truck } from 'lucide-react'
 import type { SessionSummary, SessionStatus } from '@/components/invoices/types'
-import { Signal, toInboxItems, inboxCounts, filterByChip, fmtAge, ChipId, InboxItem, DEFAULT_CHIP, todaysDeliveries } from '@/lib/invoices/inbox-items'
+import { Signal, toInboxItems, inboxCounts, filterByChip, fmtAge, ChipId, InboxItem, DEFAULT_CHIP, todaysDeliveries, oldestCreatedAt } from '@/lib/invoices/inbox-items'
 import { useUser } from '@/contexts/UserContext'
 import { atLeast } from '@/lib/roles'
 import { formatCurrency } from '@/lib/invoice/formatters'
@@ -81,7 +81,10 @@ export function MobileInbox({ sessions, signals, onSelectSession, onUploadClick,
   const items = useMemo(() => toInboxItems(sessions, signals), [sessions, signals])
   const counts = useMemo(() => inboxCounts(items), [items])
   const visible = useMemo(() => filterByChip(items, chip), [items, chip])
-  const oldest = items.length ? fmtAge((items[items.length - 1].raw as { createdAt: string }).createdAt) : null
+  // The oldest row anywhere in the feed — the feed is sorted needs-action
+  // first, so its last row is NOT the oldest.
+  const oldestAt = useMemo(() => oldestCreatedAt(items), [items])
+  const oldest = oldestAt ? fmtAge(oldestAt) : null
 
   return (
     <div className="space-y-3">

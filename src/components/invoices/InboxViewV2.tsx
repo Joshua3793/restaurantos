@@ -6,7 +6,8 @@ import {
   Upload, Clock, CheckCircle2, AlertTriangle, X, Loader2, Layers, Trash2,
 } from 'lucide-react'
 import { SessionSummary, SessionStatus } from './types'
-import { batchSummary, batchTitle, batchNoun, canDiscardFromInbox, UPLOAD_NEVER_FINISHED } from '@/lib/invoices/inbox-items'
+import { batchSummary, batchTitle, batchNoun, canDiscardFromInbox, UPLOAD_NEVER_FINISHED, queueOrder } from '@/lib/invoices/inbox-items'
+import { formatInvoiceDay } from '@/lib/invoices/format-day'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -63,9 +64,9 @@ const STATUS_TINT: Partial<Record<SessionStatus, { bg: string; text: string; dot
   ERROR:      { bg: 'bg-red-soft',   text: 'text-red-text',  dot: 'bg-red' },
 }
 
+// Invoice dates are calendar days — formatted in UTC so Dec 3 never reads Dec 2.
 function fmtDate(d: string | null) {
-  if (!d) return null
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return formatInvoiceDay(d)
 }
 
 function fmtAge(createdAt: string) {
@@ -113,13 +114,8 @@ export function InboxViewV2({ sessions, onSelectSession, onUploadClick, onScanCl
     return () => clearInterval(t)
   }, [fetchAlerts])
 
-  // Queue: non-approved, non-rejected sessions, sorted by urgency
-  const queue = sessions
-    .filter(s => !['APPROVED', 'REJECTED'].includes(s.status))
-    .sort((a, b) => {
-      const order: Partial<Record<SessionStatus, number>> = { REVIEW: 0, GROUPING: 0, ERROR: 1, APPROVING: 2, PROCESSING: 3, UPLOADING: 4 }
-      return (order[a.status] ?? 9) - (order[b.status] ?? 9)
-    })
+  // Queue: open sessions by urgency, oldest first inside each tier.
+  const queue = queueOrder(sessions)
 
   // Recent approved — last 5
   const recent = sessions.filter(s => s.status === 'APPROVED').slice(0, 5)
