@@ -371,6 +371,19 @@ export const CHARGE_PATCH: Partial<ScanItem> = {
   action: 'CHARGE', matchedItemId: null, matchedItem: null, rcSplit: null,
 }
 
+/** A person confirmed the scanner's suggested item: it becomes a real link, the
+ *  same as picking it from the search (HIGH/100 — what the picker writes), so the
+ *  supplier's wording is learned at approve. */
+export const CONFIRM_SUGGESTION_PATCH: Partial<ScanItem> = {
+  action: 'UPDATE_PRICE', matchConfidence: 'HIGH', matchScore: 100,
+}
+
+function isCreditScanLine(item: ScanItem): boolean {
+  const qty = Number(item.rawQty)
+  const total = Number(item.rawLineTotal)
+  return (Number.isFinite(qty) && qty < 0) || (Number.isFinite(total) && total < 0)
+}
+
 export function NewSkuIssue({ item, lineId }: { item: ScanItem; lineId: string }) {
   const ctx = useDrawerContext()
   const chargeLike = looksLikeCharge(item)
@@ -379,6 +392,34 @@ export function NewSkuIssue({ item, lineId }: { item: ScanItem; lineId: string }
       It&rsquo;s a charge
     </ActButton>
   )
+  // The matcher found a likely item but wasn't sure enough to link it (MEDIUM/LOW
+  // arrive PENDING). One tap confirms it; otherwise search, create, charge or skip.
+  const suggested = item.action === 'PENDING' && item.matchedItemId && item.matchedItem && !isCreditScanLine(item)
+    ? item.matchedItem.itemName
+    : null
+  if (suggested) {
+    return (
+      <IssueShell
+        kind="sku"
+        label="Is this the right item?"
+        actions={
+          <>
+            <ActButton variant="primary" onClick={() => ctx.updateLine(lineId, CONFIRM_SUGGESTION_PATCH)}>
+              Yes, it&rsquo;s {suggested}
+            </ActButton>
+            <ActButton onClick={() => ctx.startLinkPicker(lineId)}>Pick another item</ActButton>
+            <ActButton onClick={() => ctx.openCreateNew(item)}>Create new</ActButton>
+            {chargeBtn}
+            <ActButton variant="danger" onClick={() => ctx.updateLine(lineId, { action: 'SKIP' })}>
+              Skip
+            </ActButton>
+          </>
+        }
+      >
+        The scanner thinks &ldquo;{item.rawDescription}&rdquo; is <b className="font-semibold text-ink">{suggested}</b>, but isn&rsquo;t sure. Confirm it before its price goes to inventory.
+      </IssueShell>
+    )
+  }
   return (
     <IssueShell
       kind="sku"

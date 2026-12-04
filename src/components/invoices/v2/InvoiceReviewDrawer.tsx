@@ -240,6 +240,16 @@ function InvoiceIdentityFields({
           Use {issue.suggestion.slice(0, 4)}
         </button>
       )}
+      {issue?.swapSuggestion && (
+        <button
+          type="button"
+          onClick={() => onChange({ invoiceDate: issue.swapSuggestion! })}
+          title="Day and month may be the wrong way round"
+          className="px-1.5 py-[2px] rounded border border-gold text-ink-2 bg-gold/10 hover:bg-gold/20 whitespace-nowrap"
+        >
+          Day/month swapped? Use {formatInvoiceDay(issue.swapSuggestion)}
+        </button>
+      )}
     </div>
   )
 }
