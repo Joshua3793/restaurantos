@@ -391,3 +391,26 @@ describe('UndoCollector.seed — a re-approve keeps the original before-state', 
     expect(updated).toEqual([])
   })
 })
+
+describe('UndoCollector — a product this invoice created', () => {
+  it('a later price write to it refreshes ITEM_CREATED, never adds a separate ITEM record', async () => {
+    const created: any[] = []
+    const updated: any[] = []
+    const db = {
+      inventorySupplierPrice: { findMany: async () => [] },
+      inventoryItem: { findMany: async () => [{ id: 'x', packChain: [], pricing: { mode: 'PACK', purchasePrice: 72.4 }, densityGPerMl: null }] },
+      itemSupplierAlias: { findMany: async () => [] },
+      invoiceApproveUndo: {
+        createMany: async ({ data }: any) => { created.push(...data); return { count: data.length } },
+        updateMany: async (args: any) => { updated.push(args); return { count: 1 } },
+      },
+    } as any
+    const c = new UndoCollector('s1', db)
+    c.seed([{ kind: 'ITEM_CREATED', targetId: 'x', prev: null, next: { pricing: { mode: 'PACK', purchasePrice: 724 } } }])
+    c.before('ITEM', 'x', { pricing: { mode: 'PACK', purchasePrice: 724 } } as any)
+    await c.flush()
+    expect(created).toEqual([])
+    expect(updated).toHaveLength(1)
+    expect(updated[0].where.kind).toBe('ITEM_CREATED')
+  })
+})

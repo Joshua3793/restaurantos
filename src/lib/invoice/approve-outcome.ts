@@ -495,6 +495,16 @@ export function decideLinePrice(a: {
   }
 }
 
+/**
+ * A CREATE_NEW line an earlier approve already turned into a product (Review
+ * again, or a run cut off part-way). It is now an ordinary priced line on that
+ * product: approve treats it as UPDATE_PRICE (running CREATE_NEW again would
+ * make a second copy), and the drawer must judge it the same way.
+ */
+export function alreadyCreated(line: { action: string; approved?: boolean | null; matchedItemId: string | null }): boolean {
+  return line.action === 'CREATE_NEW' && !!line.approved && !!line.matchedItemId
+}
+
 // ── CREATE_NEW ───────────────────────────────────────────────────────────────
 
 /**

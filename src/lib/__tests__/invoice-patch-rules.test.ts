@@ -29,3 +29,9 @@ describe('checkInvoicePatch — who may change an invoice, and when', () => {
     expect(checkInvoicePatch('APPROVING', 'OWNER', { invoiceNumber: '123' })?.status).toBe(409)
   })
 })
+
+describe('checkInvoicePatch — same status is a no-op', () => {
+  it('Review again on an invoice already back in review (approve failed in the background) is allowed', () => {
+    expect(checkInvoicePatch('REVIEW', 'MANAGER', { status: 'REVIEW' })).toBeNull()
+  })
+})

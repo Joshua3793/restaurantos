@@ -7,7 +7,7 @@
 
 import type { InventoryMatch, ScanItem } from '@/components/invoices/types'
 import {
-  decideLinePrice, createNewRefusal, itemChainOf, lineQtyOf,
+  decideLinePrice, createNewRefusal, alreadyCreated, itemChainOf, lineQtyOf,
   type ApproveItemInput, type ApproveLineInput, type BlockReason, type LineDecision,
 } from '@/lib/invoice/approve-outcome'
 import { pickOffer, resolveLineFormat, type OfferFormat, type SupplierRef } from '@/lib/invoice/line-format'
@@ -74,7 +74,7 @@ const supplierNameOf = (ref: SupplierRef) => ref.canonicalName ?? ref.supplierNa
  * reasons cover those).
  */
 export function decisionForScanItem(item: ScanItem, ref: SupplierRef): LineDecision | null {
-  if (item.action !== 'UPDATE_PRICE' && item.action !== 'ADD_SUPPLIER') return null
+  if (item.action !== 'UPDATE_PRICE' && item.action !== 'ADD_SUPPLIER' && !alreadyCreated(item)) return null
   const m = item.matchedItem
   if (!m || !item.matchedItemId) return null
   return decideLinePrice({
@@ -89,7 +89,7 @@ export function decisionForScanItem(item: ScanItem, ref: SupplierRef): LineDecis
 
 /** A configured new product that approve would still refuse (a shouty name, a contradictory shape). */
 export function createNewRefusalFor(item: ScanItem): { reason: BlockReason; message: string } | null {
-  if (item.action !== 'CREATE_NEW' || !item.newItemData) return null
+  if (item.action !== 'CREATE_NEW' || !item.newItemData || alreadyCreated(item)) return null
   return createNewRefusal(lineInputOf(item))
 }
 

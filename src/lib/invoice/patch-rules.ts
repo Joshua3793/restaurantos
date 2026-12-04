@@ -17,7 +17,9 @@ import { atLeast } from '@/lib/roles'
  *       REVIEW / ERROR / GROUPING → REJECTED   (Reject)
  *       REJECTED → REVIEW                       (un-reject)
  *       APPROVED → REVIEW, manager only         (Review again)
- *     APPROVED is only ever set by the approve route.
+ *     APPROVED is only ever set by the approve route. Asking for the status it
+ *     already has is a harmless no-op (the drawer's "Review again" after an
+ *     approve that failed in the background and is already back in REVIEW).
  */
 
 export type PatchRefusal = { status: 400 | 403 | 409; error: string }
@@ -37,7 +39,7 @@ export function checkInvoicePatch(
     return { status: 409, error: 'This invoice is being approved right now — try again in a minute.' }
   }
 
-  if (has('status')) {
+  if (has('status') && body.status !== sessionStatus) {
     const to = body.status
     const from = sessionStatus
     if (to === 'REJECTED') {

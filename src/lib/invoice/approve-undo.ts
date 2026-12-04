@@ -156,6 +156,18 @@ export class UndoCollector {
 
   /** Call BEFORE the first write to a target. Later calls for the same target are ignored. */
   before(kind: UndoKind, targetId: string, prev: Canon): void {
+    // An item this approval CREATED (this run or an earlier one) is already
+    // covered by its ITEM_CREATED record: delete removes it outright. A separate
+    // ITEM record would restore it to a stale state while the ITEM_CREATED one,
+    // never refreshed, was skipped as "changed since" — leaving the product
+    // behind after its invoice was deleted. Refresh the ITEM_CREATED record instead.
+    if (kind === 'ITEM') {
+      const createdEntry = this.entries.get(`ITEM_CREATED|${targetId}`)
+      if (createdEntry) {
+        if (createdEntry.seeded) createdEntry.touched = true
+        return
+      }
+    }
     const k = `${kind}|${targetId}`
     const e = this.entries.get(k)
     if (!e) this.entries.set(k, { kind, targetId, prev, flushed: false })

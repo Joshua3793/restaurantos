@@ -109,14 +109,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   // Update scan item action/match
   if (body.scanItemId) {
-    // The line must belong to THIS invoice — the id alone is not enough.
-    const owned = await prisma.invoiceScanItem.findFirst({
-      where: { id: body.scanItemId, sessionId: params.id },
-      select: { id: true },
-    })
-    if (!owned) return NextResponse.json({ error: 'Line not found on this invoice' }, { status: 404 })
-    const item = await prisma.invoiceScanItem.update({
-      where: { id: body.scanItemId },
+    // The line must belong to THIS invoice — the id alone is not enough — and the
+    // invoice must STILL be in review at the moment of the write: an approve that
+    // claimed it since the check above has already read its lines.
+    const { count } = await prisma.invoiceScanItem.updateMany({
+      where: { id: body.scanItemId, sessionId: params.id, session: { status: 'REVIEW' } },
       data: {
         action:             body.action,
         matchedItemId:      body.matchedItemId,
@@ -158,6 +155,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         matchScore:         body.matchScore        !== undefined ? body.matchScore        : undefined,
       },
     })
+    if (count === 0) {
+      const onThis = await prisma.invoiceScanItem.findFirst({ where: { id: body.scanItemId, sessionId: params.id }, select: { id: true } })
+      return onThis
+        ? NextResponse.json({ error: 'This invoice is no longer in review — reopen it to change a line.' }, { status: 409 })
+        : NextResponse.json({ error: 'Line not found on this invoice' }, { status: 404 })
+    }
+    const item = await prisma.invoiceScanItem.findUnique({ where: { id: body.scanItemId } })
     return NextResponse.json(item)
   }
 
@@ -169,10 +173,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     })
     if (!session) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-    const updated = await prisma.invoiceSession.update({
-      where: { id: params.id },
+    const { count } = await prisma.invoiceSession.updateMany({
+      where: { id: params.id, status: 'REVIEW' },
       data: { supplierId: body.supplierId },
     })
+    if (count === 0) return NextResponse.json({ error: 'This invoice is no longer in review.' }, { status: 409 })
+    const updated = await prisma.invoiceSession.findUnique({ where: { id: params.id } })
 
     // Learn alias: associate this OCR name with the chosen supplier
     if (body.supplierId && session.supplierName) {
@@ -234,9 +240,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     await redateSession(prisma, params.id, body.invoiceDate)
   }
 
-  // Update session header
-  const session = await prisma.invoiceSession.update({
-    where: { id: params.id },
+  // Update session header — only while the status is still the one the rules
+  // were checked against (an approve may have claimed it in between).
+  const { count: headerCount } = await prisma.invoiceSession.updateMany({
+    where: { id: params.id, status: current.status },
     data: {
       supplierName:    body.supplierName,
       invoiceNumber:   body.invoiceNumber,
@@ -247,6 +254,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       revenueCenterId: body.revenueCenterId !== undefined ? body.revenueCenterId : undefined,
     },
   })
+  if (headerCount === 0) return NextResponse.json({ error: 'This invoice changed while you were editing — reopen it and try again.' }, { status: 409 })
+  const session = await prisma.invoiceSession.findUnique({ where: { id: params.id } })
   return NextResponse.json(session)
 }
 

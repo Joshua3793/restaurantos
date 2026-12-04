@@ -18,7 +18,7 @@ import { pickOffer, supplierOffers, type OfferFormat } from '@/lib/invoice/line-
 import { packIsTheQuantity, nonEmptyOfferChain, offerPackSize } from '@/lib/invoice/approve-format'
 import { canonicalUom } from '@/lib/uom'
 import { createNewName } from '@/lib/invoice/create-new-seed'
-import { decideLinePrice, approveBlocks, createNewRefusal, createNewChain, implausibleMessage, type ApproveLineInput, type ApproveItemInput, type BlockedLine } from '@/lib/invoice/approve-outcome'
+import { decideLinePrice, approveBlocks, createNewRefusal, alreadyCreated, createNewChain, implausibleMessage, type ApproveLineInput, type ApproveItemInput, type BlockedLine } from '@/lib/invoice/approve-outcome'
 import { buildApproveNote, type NoteLine } from '@/lib/invoice/approve-note'
 import { learnAlias } from '@/lib/supplier-matcher'
 import { UndoCollector, OFFER_SELECT, offerState, itemState, offerCaptureFor } from '@/lib/invoice/approve-undo'
@@ -136,6 +136,22 @@ async function doApprove(
   // Pre-approval ppb per item we reprice — captured BEFORE the spine write so
   // recipe-cost alerts can compute the real cost change (old → new) on the fly.
   const priorPpbByItem = new Map<string, number>()
+  // Set once the success path starts its own re-cost, so a failure INSIDE that
+  // re-cost is not followed by a second one in the catch (duplicate RecipeAlerts).
+  let recostStarted = false
+  // Every PREP output's ppb before its cost is propagated — the "old" side of a
+  // prep recipe's cost change. Shared by the success path and the catch.
+  const snapshotPrepPriors = async () => {
+    const prepOutputs = await prisma.recipe.findMany({
+      where: { type: 'PREP', inventoryItemId: { not: null } },
+      select: { inventoryItem: { select: { id: true, ...PRICING_SELECT } } },
+    })
+    for (const p of prepOutputs) {
+      if (p.inventoryItem && !priorPpbByItem.has(p.inventoryItem.id)) {
+        priorPpbByItem.set(p.inventoryItem.id, lastCost(p.inventoryItem))
+      }
+    }
+  }
   try {
     // ── Undo records ────────────────────────────────────────────────────────
     // What this approval overwrites, captured per row BEFORE its first write and
@@ -1097,15 +1113,8 @@ async function doApprove(
       // Snapshot every PREP output item's ppb BEFORE the cascade recomputes it —
       // that's its pre-approval (old) cost, needed for an accurate recipe-cost
       // change. Raw items repriced in the loop are already in priorPpbByItem.
-      const prepOutputs = await prisma.recipe.findMany({
-        where: { type: 'PREP', inventoryItemId: { not: null } },
-        select: { inventoryItem: { select: { id: true, ...PRICING_SELECT } } },
-      })
-      for (const p of prepOutputs) {
-        if (p.inventoryItem && !priorPpbByItem.has(p.inventoryItem.id)) {
-          priorPpbByItem.set(p.inventoryItem.id, lastCost(p.inventoryItem))
-        }
-      }
+      recostStarted = true
+      await snapshotPrepPriors()
 
       const movedPrepItemIds = await propagatePrepCostChanges(updatedItemIds)
       // Alerts should cover recipes using a changed raw item OR a prep whose cost
@@ -1133,8 +1142,9 @@ async function doApprove(
     })
     // Lines before the failure are committed with their new prices. Without
     // this, every recipe using them kept the old cost until someone edited it.
-    if (updatedItemIds.length > 0) {
+    if (updatedItemIds.length > 0 && !recostStarted) {
       try {
+        await snapshotPrepPriors()
         const moved = await propagatePrepCostChanges(updatedItemIds)
         await recalculateRecipeCosts([...new Set([...updatedItemIds, ...moved])], sessionId, priorPpbByItem)
       } catch (e) {
@@ -1178,7 +1188,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   // Running CREATE_NEW again would make a second "Goats Cheese Log 1kg" and split
   // its stock between the two. In memory only: the stored line keeps its history.
   for (const si of session.scanItems) {
-    if (si.action === 'CREATE_NEW' && si.approved && si.matchedItemId && si.matchedItem) {
+    if (alreadyCreated(si) && si.matchedItem) {
       si.action = 'UPDATE_PRICE'
     }
   }
