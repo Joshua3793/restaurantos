@@ -444,15 +444,9 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       },
     })
 
-    // Persist learning-mode layout discovery for next time. autoSupplierId is
-    // resolved just above; prefer it over the session's original supplierId.
-    const formatNotesSupplierId = autoSupplierId ?? session.supplierId
-    if (isLearning && sessionMeta.formatNotes && formatNotesSupplierId) {
-      await prisma.supplier.update({
-        where: { id: formatNotesSupplierId },
-        data:  { ocrFormatNotes: sessionMeta.formatNotes.slice(0, 1000) },
-      }).catch(() => {}) // non-critical
-    }
+    // Learning-mode layout notes stay in the files' stored OCR results
+    // (ocrRawJson); approve saves them for the supplier once a person has
+    // reviewed the invoice and it needed few corrections.
 
     const updatedFiles = await prisma.invoiceFile.findMany({
       where: { sessionId: params.id },

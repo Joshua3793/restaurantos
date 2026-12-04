@@ -72,7 +72,7 @@ interface InventoryItem {
   countUnit?: string | null
   // Pre-computed at load time for efficiency
   _normName?: string[]
-  _keyName?: string[]
+  _sigName?: string[]
 }
 
 /**
@@ -164,57 +164,93 @@ function normalize(s: string): string[] {
     .filter(w => w.length >= 2)
 }
 
-// Key words: normalize then remove stop words (what the product actually is)
-function keyWords(s: string): string[] {
-  return normalize(s).filter(w => !STOP_WORDS.has(w))
+// Colour words are stop words for the legacy key-word list, but they tell two
+// products apart ("Onion Yellow" vs "Onion Red"), so the significant-word
+// comparison below keeps them.
+const COLOUR_WORDS = new Set(['white', 'black', 'red', 'green', 'yellow'])
+
+// Pack / size / unit words: they describe the box, never the product, so they
+// never count as an "extra" word on the line ("CILANTRO 30CT" is just cilantro).
+const PACK_WORDS = new Set([
+  'kg', 'kgs', 'gr', 'gm', 'gms', 'grm', 'lb', 'lbs', 'oz', 'ml', 'lt', 'ltr', 'litre', 'liter', 'litres', 'liters',
+  'ct', 'cnt', 'count', 'cs', 'case', 'cases', 'ea', 'each', 'pk', 'pkg', 'pack', 'packs', 'bag', 'bags', 'bg',
+  'box', 'bx', 'ctn', 'carton', 'dz', 'doz', 'dozen', 'gal', 'qt', 'pt', 'tub', 'pail', 'jar', 'can', 'cans', 'tin',
+  'btl', 'bottle', 'per', 'avg', 'approx', 'unit', 'units', 'pc', 'pcs',
+])
+
+/** A token that only describes the pack or size: anything with a digit
+ *  ("454g", "50lb", "30ct", "2x5", "12") or a bare unit word. */
+export function isPackToken(w: string): boolean {
+  return /\d/.test(w) || PACK_WORDS.has(w)
+}
+
+/** Light plural folding so "goats" meets "goat", "tomatoes" meets "tomato",
+ *  "berries" meets "berry". Leaves -ss / -us / -is words alone (swiss, hummus). */
+function stem(w: string): string {
+  if (w.length <= 3) return w
+  if (w.endsWith('ies')) return w.slice(0, -3) + 'y'
+  if (w.endsWith('oes')) return w.slice(0, -2)
+  if (w.endsWith('s') && !/(ss|us|is)$/.test(w)) return w.slice(0, -1)
+  return w
+}
+
+/** The words that say what the product IS: normalised, minus generic
+ *  descriptors (colours kept), minus pack/size tokens, plural-folded, unique. */
+export function significantWords(s: string): string[] {
+  const out: string[] = []
+  for (const w of normalize(s)) {
+    if (STOP_WORDS.has(w) && !COLOUR_WORDS.has(w)) continue
+    if (isPackToken(w)) continue
+    const st = stem(w)
+    if (!out.includes(st)) out.push(st)
+  }
+  return out
+}
+
+/** Highest score a fuzzy match may reach while it is still only a MEDIUM
+ *  suggestion (HIGH starts at 65). */
+const MEDIUM_CEILING = 60
+
+/**
+ * Fuzzy score (0–99, 100 only for an exact name) between an invoice line and an
+ * item name, from significant words counted in BOTH directions:
+ *   nameCov — how much of the item's name the line covers;
+ *   lineCov — how much of the line the item's name explains.
+ * A line full of words the name lacks ("ICE CREAM VANILLA" for "Cream") is
+ * probably a different product, so lineCov pulls the score down. A one-word
+ * item name ("Butter", "Lemon") is capped at MEDIUM unless the line is
+ * essentially just that word plus pack/size tokens ("CILANTRO 30CT").
+ * Exported for tests; `descSig` / `nameSig` may be passed pre-computed.
+ */
+export function scoreWords(descSig: string[], nameSig: string[]): number {
+  if (descSig.length === 0 || nameSig.length === 0) return 0
+  const descSet = new Set(descSig)
+  const nameSet = new Set(nameSig)
+  const nameHit = nameSig.filter(w => descSet.has(w)).length
+  if (nameHit === 0) return 0
+  const lineHit = descSig.filter(w => nameSet.has(w)).length
+  const nameCov = nameHit / nameSig.length
+  const lineCov = lineHit / descSig.length
+
+  let score = 100 * nameCov * (0.6 + 0.4 * lineCov)
+  // Whole name covered and the same leading word → same kind of product: a
+  // small nudge, never a jump (and never for a half-covered name).
+  if (nameCov === 1 && descSig[0] === nameSig[0]) score += 5
+  score = Math.min(score, 99)
+
+  // One-word item name: HIGH only when the line says nothing else.
+  if (nameSig.length === 1 && descSig.length > 1) score = Math.min(score, MEDIUM_CEILING)
+
+  return Math.round(score)
 }
 
 // Compute a match score (0–100) between an invoice description and an inventory item
 // Uses pre-normalized name arrays when available (set by matchLineItems for efficiency)
-function scoreMatch(description: string, item: InventoryItem, descNorm: string[], descKey: string[]): number {
+function scoreMatch(item: InventoryItem, descNorm: string[], descSig: string[]): number {
   const nameNorm = item._normName ?? normalize(item.itemName)
-  const nameKey  = item._keyName  ?? keyWords(item.itemName)
-
   // ── Exact match ──────────────────────────────────────────────────────────
   if (descNorm.join(' ') === nameNorm.join(' ')) return 100
-
-  // ── Key word overlap (the core signal) ───────────────────────────────────
-  if (descKey.length === 0 || nameKey.length === 0) return 0
-
-  const descKeySet = new Set(descKey)
-  const nameKeySet = new Set(nameKey)
-
-  const overlapCount = nameKey.filter(w => descKeySet.has(w)).length
-
-  // Hard requirement: at least one key word must overlap
-  if (overlapCount === 0) return 0
-
-  // Jaccard-style ratio over key words
-  const union = new Set([...descKey, ...nameKey]).size
-  const jaccardScore = (overlapCount / union) * 100
-
-  // Coverage: what fraction of the inventory name's key words appear in the description
-  const nameCoverage = overlapCount / nameKey.length
-
-  let score = Math.max(jaccardScore, nameCoverage * 75)
-
-  // Bonus: all inventory key words are in the description (full name covered)
-  if (nameKey.every(w => descKeySet.has(w))) {
-    score = Math.max(score, 70)
-    // Extra bonus if name key words appear in order at the start
-    if (descKey.slice(0, nameKey.length).join(' ') === nameKey.join(' ')) score = Math.max(score, 85)
-  }
-
-  // Bonus: first key word of both sides matches (same product type)
-  if (descKey[0] && nameKey[0] && descKey[0] === nameKey[0]) score += 12
-
-  // Strong penalty: first key words are completely different product types
-  if (descKey[0] && nameKey[0] && descKey[0] !== nameKey[0]
-      && !nameKeySet.has(descKey[0]) && !descKeySet.has(nameKey[0])) {
-    score *= 0.4
-  }
-
-  return Math.min(Math.round(score), 99)
+  return scoreWords(descSig, item._sigName ?? significantWords(item.itemName))
 }
 
 function confidenceFromScore(score: number): MatchConfidence {
@@ -299,12 +335,20 @@ export function groupAliases(
   return result
 }
 
+/** The comparison key for a supplier item code: normItemCode (trim + upper)
+ *  minus leading zeros — so "0123456", " 123456" and "123456" are one code.
+ *  Keys only; the stored code is never rewritten. */
+export function skuKey(code: string | null | undefined): string {
+  return normItemCode(code).replace(/^0+(?=.)/, '')
+}
+
 /** (supplier, SKU) → item, from one supplier's offer rows (already scoped —
  *  loaded by supplierId). A stale code can survive on an old item's offer after a
  *  line gets re-matched elsewhere, so a code MAY still name more than one distinct
  *  item. That is ambiguous — there is no signal here for which one is current — so
  *  the code is omitted from the index entirely rather than guessed; the line falls
- *  through to tier 1/2 where a human confirms it. */
+ *  through to tier 1/2 where a human confirms it. Keyed by `skuKey`, so look it
+ *  up with `skuKey(lineCode)`. */
 export function buildOfferSkuIndex(
   offerRows: { supplierId: string; supplierItemCode: string | null; inventoryItemId: string }[]
 ): Map<string, string> {
@@ -312,10 +356,11 @@ export function buildOfferSkuIndex(
   // every row's SKU is indexed — no one-SKU-per-item collapse.
   const itemsBySku = new Map<string, Set<string>>()
   for (const o of offerRows) {
-    if (!o.supplierItemCode) continue
-    const set = itemsBySku.get(o.supplierItemCode) ?? new Set<string>()
+    const key = skuKey(o.supplierItemCode)
+    if (!key) continue
+    const set = itemsBySku.get(key) ?? new Set<string>()
     set.add(o.inventoryItemId)
-    itemsBySku.set(o.supplierItemCode, set)
+    itemsBySku.set(key, set)
   }
 
   const index = new Map<string, string>()
@@ -335,6 +380,28 @@ export function buildOfferSkuIndex(
 export function previousPriceFor(offer: { pricing?: unknown } | null | undefined, item: ChainRow): number {
   const offerLast = offer ? offerListedPrice(offer) : 0
   return offerLast > 0 ? offerLast : listedPrice(item)
+}
+
+/** A credit / return line: a negative quantity or a negative line total. */
+export function isCreditLine(l: { qtyShipped?: number | null; qtyOrdered?: number | null; lineTotal?: number | null }): boolean {
+  const qty = l.qtyShipped ?? l.qtyOrdered ?? null
+  return (qty != null && Number(qty) < 0) || (l.lineTotal != null && Number(l.lineTotal) < 0)
+}
+
+/**
+ * The action a matched line arrives with. Only a HIGH match is pre-set
+ * (UPDATE_PRICE when the price moved, else ADD_SUPPLIER); MEDIUM and LOW arrive
+ * as a suggested item with action PENDING, so a person confirms the link before
+ * it can write a price. A credit line (negative qty or total) is never pre-set:
+ * its "price" is a refund, not what the item costs.
+ */
+export function presetAction(
+  confidence: MatchConfidence,
+  priceDiffPct: number | null,
+  line: { qtyShipped?: number | null; qtyOrdered?: number | null; lineTotal?: number | null },
+): LineItemAction {
+  if (confidence !== 'HIGH' || isCreditLine(line)) return 'PENDING'
+  return (priceDiffPct !== null && Math.abs(priceDiffPct) > 0.1) ? 'UPDATE_PRICE' : 'ADD_SUPPLIER'
 }
 
 function buildMatchResult(
@@ -426,10 +493,7 @@ function buildMatchResult(
     newPrice = rawUnitPrice ?? null
   }
 
-  let action: LineItemAction = 'PENDING'
-  if (confidence === 'HIGH' || confidence === 'MEDIUM') {
-    action = (priceDiffPct !== null && Math.abs(priceDiffPct) > 0.1) ? 'UPDATE_PRICE' : 'ADD_SUPPLIER'
-  }
+  const action = presetAction(confidence, priceDiffPct, ocrItem)
 
   return {
     ...ocrItem,
@@ -587,7 +651,7 @@ export async function matchLineItems(
     aliasesByItem.set(itemId, aliases.map(a => ({
       itemName: a,
       _normName: normalize(a),
-      _keyName: keyWords(a),
+      _sigName: significantWords(a),
     } as unknown as InventoryItem)))
   }
 
@@ -619,7 +683,7 @@ export async function matchLineItems(
   const normalizedItems = inventoryItems.map(item => ({
     ...item,
     _normName: normalize(item.itemName),
-    _keyName:  keyWords(item.itemName),
+    _sigName:  significantWords(item.itemName),
   })) as unknown as InventoryItem[]
 
   return ocrItems.map((ocrItem) => {
@@ -643,8 +707,9 @@ export async function matchLineItems(
     // old item's box is stale, and the human-taught wording is the fresher fact.
     // An alias that agrees with the SKU, or none at all, leaves 0b in charge.
     const byText = aliasByText.get(normaliseAliasText(ocrItem.description))
-    const skuItem = ocrItem.supplierItemCode
-      ? itemById.get(offerBySku.get(ocrItem.supplierItemCode) ?? '')
+    const lineSku = skuKey(ocrItem.supplierItemCode)
+    const skuItem = lineSku
+      ? itemById.get(offerBySku.get(lineSku) ?? '')
       : undefined
     if (skuItem && !(byText && byText.inventoryItem.id !== skuItem.id)) {
       const ocrPack = (ocrItem.packQty || ocrItem.packSize)
@@ -667,7 +732,7 @@ export async function matchLineItems(
 
     // ── 2 + 3. Fuzzy: item names, and this supplier's own wordings ─────────
     const descNorm = normalize(ocrItem.description)
-    const descKey  = keyWords(ocrItem.description)
+    const descSig  = significantWords(ocrItem.description)
     // Running best under pickBestFuzzy's total order (higher score; on a tie,
     // an own-name match beats an alias match; remaining ties break on id) — so
     // the winner never depends on the order normalizedItems happens to be in,
@@ -677,10 +742,10 @@ export async function matchLineItems(
     let bestItem: InventoryItem | null = null
 
     for (const item of normalizedItems) {
-      let score = scoreMatch(ocrItem.description, item, descNorm, descKey)
+      let score = scoreMatch(item, descNorm, descSig)
       let viaAlias = false
       for (const alias of aliasesByItem.get(item.id) ?? []) {
-        const s = scoreMatch(ocrItem.description, alias, descNorm, descKey)
+        const s = scoreMatch(alias, descNorm, descSig)
         if (s > score) { score = s; viaAlias = true }
       }
       const candidate: FuzzyCandidate = { id: item.id, score, viaAlias }
@@ -824,4 +889,76 @@ export async function saveAlias(a: {
     select: { id: true },
   })
   if (undo && !existing && !existingReadFailed) undo.created('ALIAS', row.id)
+}
+
+/** Score every link a person confirmed carries, and every deterministic tier
+ *  (0 alias code, 0b offer SKU, 1 alias wording, exact item name). The fuzzy
+ *  tiers top out at 99, so 100 never comes from a guess. */
+export const CONFIRMED_LINK_SCORE = 100
+
+/**
+ * Whether approving this line may teach the supplier's wording as an alias
+ * (which reads back as a tier-1 HIGH 100 match on every later invoice).
+ *
+ * Learn only a link that is a fact, never a fuzzy guess that slipped through:
+ *   - HIGH with score ≥ 100 — tier 0 / 0b / 1 / exact name, OR a link a person
+ *     made or changed in the review drawer (the link picker writes
+ *     matchConfidence 'HIGH' + matchScore 100 — matchPatchFromResult).
+ * A fuzzy auto-link (HIGH ≤ 99, or MEDIUM/LOW) is not learned, even when
+ * approved: one wrong auto-link approved once must not become permanent.
+ * ("Looks right" on a MEDIUM line is drawer-only state and is not persisted,
+ * so it cannot count; re-linking through the picker does.)
+ */
+export function shouldLearnAlias(line: { matchConfidence: unknown; matchScore: unknown }): boolean {
+  return line.matchConfidence === 'HIGH' && Number(line.matchScore) >= CONFIRMED_LINK_SCORE
+}
+
+/** The layout notes a learning-mode scan produced, read back from the files'
+ *  stored OCR results (InvoiceFile.ocrRawJson): the first non-empty
+ *  `formatNotes`, trimmed to 1000 chars — exactly what the scan used to save. */
+export function formatNotesFromOcrJson(rawJsons: (string | null | undefined)[]): string | null {
+  for (const raw of rawJsons) {
+    if (!raw) continue
+    try {
+      const notes = (JSON.parse(raw) as { formatNotes?: unknown }).formatNotes
+      if (typeof notes === 'string' && notes.trim()) return notes.slice(0, 1000)
+    } catch { /* unreadable result — skip it */ }
+  }
+  return null
+}
+
+type ReadLine = { description: string; qty: unknown; unitPrice: unknown; lineTotal: unknown }
+const readKey = (l: ReadLine) => {
+  const n = (v: unknown) => (v == null || v === '' || !Number.isFinite(Number(v)) ? '' : Number(v).toFixed(2))
+  return [normaliseAliasText(l.description), n(l.qty), n(l.unitPrice), n(l.lineTotal)].join('|')
+}
+
+/**
+ * How many lines a person had to fix in what the scanner READ (wording, qty,
+ * unit price, total): scanned lines with no identical approved line are
+ * "missing", approved lines the scanner never produced are "added"; an edited
+ * line is one of each, so the count is the larger of the two (the fewest line
+ * edits that explain the difference). Re-linking a line to another item is
+ * not a reading fix.
+ */
+export function countReadCorrections(scanned: ReadLine[], approved: ReadLine[]): number {
+  const pool = new Map<string, number>()
+  for (const l of approved) pool.set(readKey(l), (pool.get(readKey(l)) ?? 0) + 1)
+  let missing = 0
+  for (const l of scanned) {
+    const k = readKey(l)
+    const left = pool.get(k) ?? 0
+    if (left > 0) pool.set(k, left - 1)
+    else missing++
+  }
+  let added = 0
+  for (const v of pool.values()) added += v
+  return Math.max(missing, added)
+}
+
+/** "Few corrections": at most 1 fixed line per 10 scanned lines (min 1 allowed).
+ *  Only then are the scan's layout notes trusted enough to save for the supplier. */
+export function fewReadCorrections(scanned: ReadLine[], approved: ReadLine[]): boolean {
+  if (scanned.length === 0) return false
+  return countReadCorrections(scanned, approved) <= Math.max(1, Math.floor(scanned.length / 10))
 }

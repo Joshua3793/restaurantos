@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { recalculateRecipeCosts } from '@/lib/recipe-costs'
 import { ensurePrimary } from '@/lib/primary-offer'
 import { propagatePrepCostChanges } from '@/lib/recipeCosts'
-import { saveAlias } from '@/lib/invoice-matcher'
+import { saveAlias, shouldLearnAlias, formatNotesFromOcrJson, fewReadCorrections } from '@/lib/invoice-matcher'
 import { normaliseAliasText } from '@/lib/alias-text'
 import { canonicalSupplierName } from '@/lib/supplier-offers'
 import { invalidateTheoreticalCache } from '@/lib/theoretical-cache'
@@ -1071,15 +1071,19 @@ async function doApprove(
     }
 
     // ── Learn this supplier's wordings (non-critical) ───────────────────
-    // Every matched, non-SKIP line upserts (session supplier, normalised wording)
-    // → item, with its code and pack. CREATE_NEW lines learned theirs in the
-    // loop above against the item they created. Lines that normalise to the same
-    // wording write the same alias row, so they run one after another (last line
-    // wins, exactly as sequential approval would); different wordings run in
-    // parallel.
+    // Every matched, non-SKIP line whose link is a FACT upserts (session
+    // supplier, normalised wording) → item, with its code and pack: a link a
+    // person made or changed, or a deterministic tier (code / SKU / learned
+    // wording / exact name) — see shouldLearnAlias. A fuzzy auto-link is never
+    // learned, so one wrong guess approved once cannot become a permanent
+    // HIGH match. CREATE_NEW lines learned theirs in the loop above against
+    // the item they created. Lines that normalise to the same wording write the
+    // same alias row, so they run one after another (last line wins, exactly
+    // as sequential approval would); different wordings run in parallel.
     const aliasGroups = new Map<string, typeof itemsToProcess>()
     for (const item of itemsToProcess) {
       if (!item.matchedItemId || item.action === 'SKIP' || item.action === 'CREATE_NEW') continue
+      if (!shouldLearnAlias(item)) continue
       const key = normaliseAliasText(item.rawDescription)
       aliasGroups.set(key, [...(aliasGroups.get(key) ?? []), item])
     }
@@ -1100,6 +1104,34 @@ async function doApprove(
         }
       })
     )
+    // ── Supplier layout notes (non-critical) ──────────────────────────────
+    // A learning-mode scan writes layout notes into its OCR result; they are
+    // saved for the supplier only now, once a person has reviewed the invoice,
+    // and only when the scan read it well — at most 1 line in 10 needed a fix
+    // to its wording / qty / price / total (fewReadCorrections). Not part of
+    // the undo record: it only steers future scans, never stock or prices.
+    if (session.supplierId) {
+      try {
+        const files = await prisma.invoiceFile.findMany({
+          where: { sessionId },
+          select: { ocrRawJson: true },
+          orderBy: { createdAt: 'asc' },
+        })
+        const notes = formatNotesFromOcrJson(files.map(f => f.ocrRawJson))
+        if (notes) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const scanned = files.flatMap(f => { try { return (JSON.parse(f.ocrRawJson ?? '{}').lineItems ?? []) as any[] } catch { return [] } })
+            .map(l => ({ description: String(l.description ?? ''), qty: l.qtyShipped ?? l.qtyOrdered, unitPrice: l.unitPrice, lineTotal: l.lineTotal }))
+          const approvedLines = session.scanItems.map(si => ({ description: si.rawDescription, qty: si.rawQty, unitPrice: si.rawUnitPrice, lineTotal: si.rawLineTotal }))
+          if (fewReadCorrections(scanned, approvedLines)) {
+            await prisma.supplier.update({ where: { id: session.supplierId }, data: { ocrFormatNotes: notes } })
+          }
+        }
+      } catch (e) {
+        console.error('[approve] supplier layout notes failed:', e)
+      }
+    }
+
     // Learned wordings are the last thing this approval writes.
     await flushUndo()
 
