@@ -935,7 +935,8 @@ export function InvoiceReviewDrawer({
     setPickingLinkForId(null)
     setServerBlocks(new Map())
     setMobileTab('review')
-    setReviewSegment('all')
+    // The paper-order view is a reading preference — it stays on for the next invoice.
+    setReviewSegment(s => s === 'paper' ? 'paper' : 'all')
     setSupplierSkipped(false)
     setBannerDismissed(false)
 
@@ -1077,7 +1078,13 @@ export function InvoiceReviewDrawer({
     orderedCharges.forEach((i, idx) => displayNo.set(i.id, ordered.length + idx + 1))
     const byId = new Map(ordered.map(i => [i.id, i]))
     const problemIds = new Set(problems.map(p => p.id))
+    // Every line — stock, charges, skipped — in the order printed on the paper.
+    const paper = [...effectiveLines].sort((a, b) => a.sortOrder - b.sortOrder)
+    const paperNo = new Map<string, number>()
+    paper.forEach((i, idx) => paperNo.set(i.id, idx + 1))
     return {
+      paper,
+      paperNo,
       attention: problems.map(p => byId.get(p.id)).filter((i): i is ScanItem => !!i),
       matched:   ordered.filter(i => !problemIds.has(i.id)),
       charges:   orderedCharges,
@@ -1134,7 +1141,7 @@ export function InvoiceReviewDrawer({
     },
   ]
 
-  const segmentCounts = { all: sections.activeCount, issues: sections.attention.length, matched: sections.matched.length }
+  const segmentCounts = { all: sections.activeCount, issues: sections.attention.length, matched: sections.matched.length, paper: sections.paper.length }
 
   // ── Review queue navigation (prev/next invoice in the inbox) ────────────────
   const reviewQueueIds = useMemo(
@@ -1633,6 +1640,10 @@ export function InvoiceReviewDrawer({
   // Keep the J/K navigation order in sync with what's actually rendered.
   useEffect(() => {
     const ids: string[] = []
+    if (reviewSegment === 'paper') {
+      visibleIdsRef.current = sections.paper.map(i => i.id)
+      return
+    }
     if (reviewSegment !== 'matched') ids.push(...sections.attention.map(i => i.id))
     if (reviewSegment !== 'issues')  ids.push(...sections.matched.map(i => i.id))
     if (reviewSegment === 'all')     ids.push(...sections.charges.map(i => i.id))
@@ -2018,6 +2029,35 @@ export function InvoiceReviewDrawer({
 
                 {/* Line item list — grouped by section */}
                 <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-[18px] pt-3 pb-10 scroll-pt-3 flex flex-col gap-1.5 [&>*]:shrink-0">
+                  {/* Invoice order — every line exactly as printed, top to bottom,
+                      so the reviewer can read along with the paper. Problem lines
+                      keep their one-tap answer; settled lines are compact rows. */}
+                  {reviewSegment === 'paper' && supplierNeedsLink && (
+                    <SupplierLinkCard
+                      supplierName={session.supplierName}
+                      comboOpen={supplierComboOpen}
+                      suppliers={allSuppliers}
+                      search={supplierSearch}
+                      onSearch={setSupplierSearch}
+                      onOpenCombo={() => { loadSuppliers(); setSupplierComboOpen(v => !v) }}
+                      onPick={handleLinkSupplier}
+                      onCreate={handleCreateSupplier}
+                      onSkip={() => { setSupplierSkipped(true); setSupplierComboOpen(false) }}
+                    />
+                  )}
+                  {reviewSegment === 'paper' && sections.paper.map(i => {
+                    const problem = sections.problemById.get(i.id) ?? null
+                    return (
+                      <LineItemCard
+                        key={i.id}
+                        lineId={i.id}
+                        displayNo={sections.paperNo.get(i.id) ?? 0}
+                        problem={problem}
+                        dense={!problem && !isCharge(i)}
+                      />
+                    )
+                  })}
+
                   {/* Problems — lines waiting for a decision, most urgent first,
                       each with its one-tap answer on the folded row. */}
                   {(reviewSegment === 'all' || reviewSegment === 'issues') && (sections.attention.length > 0 || supplierNeedsLink) && (
@@ -2093,7 +2133,7 @@ export function InvoiceReviewDrawer({
                     </>
                   )}
 
-                  {sections.attention.length === 0 && sections.matched.length === 0 && sections.charges.length === 0 && (
+                  {reviewSegment !== 'paper' && sections.attention.length === 0 && sections.matched.length === 0 && sections.charges.length === 0 && (
                     <div className="flex items-center justify-center h-32 text-[13px] text-ink-4">No line items.</div>
                   )}
                 </div>
