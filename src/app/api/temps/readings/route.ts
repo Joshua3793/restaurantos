@@ -47,6 +47,7 @@ export async function GET(req: NextRequest) {
         time: r.time,
         temp: Number(r.temp),
         recordedBy: r.recordedBy,
+        note: r.note,
         unit: {
           id: r.unit.id,
           name: r.unit.name,
@@ -65,7 +66,8 @@ export async function GET(req: NextRequest) {
 
 // ── POST /api/temps/readings ──────────────────────────────────────────────────
 // Log a reading. Any signed-in cook. Body:
-//   { unitId, temp, time?, logDate?, recordedBy?, takenAt?, clientId? }
+//   { unitId, temp, time?, logDate?, recordedBy?, takenAt?, clientId?, note? }
+// `note` is what the cook did about an out-of-range reading (≤ 200 chars).
 // `takenAt` (ISO) is when the cook took the reading — a phone that logged it
 // with no signal sends it later from its queue. It is believed only within the
 // last 24 h and not in the future: one taken more than 24 h ago is refused
@@ -78,11 +80,12 @@ const FUTURE_SLACK_MS = 5 * 60 * 1000   // a phone clock a little ahead is not "
 const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/
 const YMD = /^\d{4}-\d{2}-\d{2}$/
 const HM = /^\d{2}:\d{2}$/
+const NOTE_MAX = 200
 
 export async function POST(req: NextRequest) {
   try {
     const user = await requireSession()
-    const { unitId, temp, time, logDate, recordedBy, takenAt, clientId } = await req.json()
+    const { unitId, temp, time, logDate, recordedBy, takenAt, clientId, note } = await req.json()
 
     if (!unitId) return NextResponse.json({ error: 'unitId is required' }, { status: 400 })
     if (temp == null || temp === '' || Number.isNaN(Number(temp))) {
@@ -118,6 +121,7 @@ export async function POST(req: NextRequest) {
       temp: Number(temp),
       ...fields,
       recordedBy: recordedBy || user.name || user.email || null,
+      note: typeof note === 'string' && note.trim() ? note.trim().slice(0, NOTE_MAX) : null,
     }
     const id = typeof clientId === 'string' && CLIENT_ID.test(clientId) ? clientId : null
     // A replay of a save that already landed returns the row it made, unchanged.
@@ -126,7 +130,7 @@ export async function POST(req: NextRequest) {
       : await prisma.tempReading.create({ data })
 
     return NextResponse.json(
-      { id: reading.id, unitId: reading.unitId, logDate: reading.logDate, time: reading.time, temp: Number(reading.temp) },
+      { id: reading.id, unitId: reading.unitId, logDate: reading.logDate, time: reading.time, temp: Number(reading.temp), note: reading.note },
       { status: 201 },
     )
   } catch (err) {

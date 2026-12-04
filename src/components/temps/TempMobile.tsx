@@ -4,8 +4,10 @@ import {
   Plus, Minus, X, Trash2, Clock, Download, ArrowRight, AlertTriangle, Check, ChevronDown, ChevronRight, Wand2, CloudOff,
 } from 'lucide-react'
 import { Sheet } from './Sheet'
+import { ActionPicker } from './ActionPicker'
 import {
   TEMP_TYPES, TEMP_GROUPS, groupOf, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
+  latestReading, backInRange,
   type TempUnit, type TempType, type TempHandlers, type TempDayMetrics, type HistoryReading,
 } from './temp-utils'
 import { TempEquipmentView } from './TempEquipmentView'
@@ -26,6 +28,8 @@ export interface TempMobileProps {
   metrics: TempDayMetrics
   handlers: TempHandlers
   today: string
+  /** The last load failed: the page shows the error, so don't claim "No units yet". */
+  loadFailed?: boolean
   rcLabel: string
   history: HistoryReading[]
   histLoading: boolean
@@ -98,7 +102,7 @@ export function TempMobile(p: TempMobileProps) {
               <span className="font-mono text-[10px] text-ink-4">{us.length} unit{us.length === 1 ? '' : 's'}</span>
             </div>
             <div className="flex flex-col gap-2">
-              {us.length === 0 && <div className="font-mono text-[11px] text-ink-4 px-0.5 py-1">No units yet.</div>}
+              {us.length === 0 && !p.loadFailed && <div className="font-mono text-[11px] text-ink-4 px-0.5 py-1">No units yet.</div>}
               {us.map(u => (
                 <MobileUnitRow key={u.id} u={u} readings={u.readings ?? []} onTap={() => setSheet({ kind: 'log', uid: u.id })} />
               ))}
@@ -179,7 +183,9 @@ function RollItem({ label, value, tone }: { label: string; value: string; tone?:
 function MobileUnitRow({ u, readings, onTap }: { u: TempUnit; readings: TempUnit['readings']; onTap: () => void }) {
   const rs = readings ?? []
   const status = unitStatus(u, rs)
-  const last = rs.length ? rs[rs.length - 1] : null
+  const last = latestReading(rs)
+  // The latest reading is fine but an earlier one wasn't: keep the miss in sight.
+  const miss = backInRange(u, rs)
   const color = TEMP_TYPES[u.type].color
   return (
     <button
@@ -193,6 +199,11 @@ function MobileUnitRow({ u, readings, onTap }: { u: TempUnit; readings: TempUnit
         <div className="font-mono text-[10.5px] text-ink-3 mt-[3px]">
           safe {rangeText(u)}{last ? ` · last ${last.time} · ${fmtTemp(last.temp)}°` : ' · no reading yet'}
         </div>
+        {miss && (
+          <div className="font-mono text-[10.5px] text-gold-2 mt-[3px]">
+            back in range · was {fmtTemp(miss.temp)}° at {miss.time}
+          </div>
+        )}
       </div>
       {status === 'wait' ? (
         <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-gold bg-ink py-2 px-3 rounded-[10px] tracking-[0.02em]">
@@ -237,8 +248,9 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
   const mid = u.safeMin != null && u.safeMax != null ? (u.safeMin + u.safeMax) / 2 : u.safeMax != null ? u.safeMax - 1 : u.safeMin != null ? u.safeMin + 3 : 4
   // Where the stepper starts once the cook taps it — never pre-filled, so an
   // untouched sheet can't log yesterday's number by accident.
-  const seed = +(+(rs.length ? rs[rs.length - 1].temp : Math.round(mid))).toFixed(1)
+  const seed = +(+(latestReading(rs)?.temp ?? Math.round(mid))).toFixed(1)
   const [val, setVal] = useState<number | null>(null)
+  const [note, setNote] = useState('')
   const [time, setTime] = useState(nowHM())
   const [editTime, setEditTime] = useState(false)
   const [showRange, setShowRange] = useState(false)
@@ -261,7 +273,7 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
       ? { cls: 'bg-bg-2 text-ink-3', icon: <Clock size={17} />, txt: 'Enter a temperature' }
       : safe
       ? { cls: 'bg-green-soft text-green-text', icon: <Check size={17} />, txt: 'In range — safe' }
-      : { cls: 'bg-red-soft text-red-text', icon: <AlertTriangle size={17} />, txt: 'Out of range — re-check & escalate' }
+      : { cls: 'bg-red-soft text-red-text', icon: <AlertTriangle size={17} />, txt: 'Out of range — re-check in 30 min' }
 
   const step = (d: number) => {
     setError(null)
@@ -284,7 +296,7 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
     if (editing) { setVal(current); setEditing(false) }
     setSaving(true)
     setError(null)
-    const r = await handlers.logReading(u.id, current, time)
+    const r = await handlers.logReading(u.id, current, time, safe === false && note.trim() ? note.trim() : undefined)
     setSaving(false)
     if (r.status === 'error') setError(r.error)
     else onClose()
@@ -373,6 +385,8 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
         <button onClick={() => { setTime(nowHM()); setEditTime(false) }} className="font-mono text-[11px] font-semibold text-gold-2 tracking-[0.02em]">NOW</button>
       </div>
 
+      {safe === false && <ActionPicker value={note} onChange={setNote} />}
+
       {/* today's readings */}
       {rs.length > 0 && (
         <>
@@ -388,6 +402,7 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
                 >
                   <span style={{ color: ok ? '#16a34a' : '#dc2626' }}>{r.time}</span>
                   <b className="font-semibold">{fmtTemp(r.temp)}°</b>
+                  {r.note && <span className="font-sans text-[11.5px] opacity-80 max-w-[140px] truncate">{r.note}</span>}
                   {r.pending && <CloudOff size={11} aria-label="Waiting to send" />}
                   {canRemove && (
                     <button
@@ -698,7 +713,7 @@ function HistoryBody({
               </div>
               <div className="bg-paper border border-line rounded-xl overflow-hidden">
                 {rows.map((r, i) => (
-                  <div key={r.id} className={`flex items-center gap-2.5 px-3 py-[11px] ${i < rows.length - 1 ? 'border-b border-dashed border-line' : ''}`}>
+                  <div key={r.id} className={`flex flex-wrap items-center gap-x-2.5 px-3 py-[11px] ${i < rows.length - 1 ? 'border-b border-dashed border-line' : ''}`}>
                     <span className="w-[7px] h-[7px] rounded-full shrink-0" style={{ background: TEMP_TYPES[r.unit.type].color }} />
                     <span className="flex-1 text-[13.5px] font-medium tracking-[-0.01em] truncate">{r.unit.name}</span>
                     <span className="font-mono text-[11px] text-ink-3">{r.time}</span>
@@ -708,6 +723,7 @@ function HistoryBody({
                     <span className={`font-mono text-[10px] px-2 py-0.5 rounded-full font-medium uppercase ${isSafe(r.unit, r.temp) === false ? 'bg-red-soft text-red-text' : 'bg-green-soft text-green-text'}`}>
                       {isSafe(r.unit, r.temp) === false ? 'OUT' : 'OK'}
                     </span>
+                    {r.note && <span className="basis-full pl-[17px] mt-1 text-[12px] text-ink-3">Action: {r.note}</span>}
                   </div>
                 ))}
               </div>

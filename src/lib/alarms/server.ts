@@ -4,7 +4,7 @@ import 'server-only'
 import type { User } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { appliesOn, pacificDate, shiftBusinessDate, type Phase } from '@/lib/checklists/rules'
-import { checkAlarmFor, parseCheckTimes, tempSlots, type Alarm } from './rules'
+import { checkAlarmFor, parseCheckTimes, recheckAlarm, tempSlots, type Alarm } from './rules'
 
 /** Cooks and leads are on shift whenever they are signed in; managers and up only once they pick a station. */
 const ALWAYS_ON_SHIFT = new Set(['STAFF', 'LEAD'])
@@ -83,9 +83,20 @@ export async function loadMyAlarms(user: User, rcId: string, now: Date = new Dat
   const units = await prisma.tempUnit.findMany({
     where: { isActive: true, OR: [{ revenueCenterId: rcId }, { revenueCenterId: null }] },
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
-    select: { id: true, name: true, checkTimes: true, readings: { where: { logDate: date }, select: { time: true } } },
+    select: {
+      id: true, name: true, checkTimes: true, safeMin: true, safeMax: true,
+      readings: { where: { logDate: date }, select: { time: true, temp: true } },
+    },
   })
   for (const u of units) {
+    // Out of range on its latest reading: ring for a re-check 30 min later,
+    // whether or not the unit has set check times.
+    const re = recheckAlarm(
+      { id: u.id, name: u.name, safeMin: u.safeMin == null ? null : Number(u.safeMin), safeMax: u.safeMax == null ? null : Number(u.safeMax) },
+      u.readings.map(r => ({ time: r.time, temp: Number(r.temp) })),
+      date,
+    )
+    if (re) out.push(re)
     const checkTimes = parseCheckTimes(u.checkTimes) ?? []
     if (checkTimes.length === 0) continue
     out.push(...tempSlots({ id: u.id, name: u.name, checkTimes }, u.readings, date))

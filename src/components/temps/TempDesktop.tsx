@@ -5,10 +5,12 @@ import {
 } from 'lucide-react'
 import {
   TEMP_TYPES, TEMP_GROUPS, groupOf, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
+  latestReading, backInRange,
   type TempUnit, type TempType, type TempHandlers, type TempDayMetrics,
   type HistoryReading, type TempGroupKey,
 } from './temp-utils'
 import { TempEquipmentView } from './TempEquipmentView'
+import { ActionPicker } from './ActionPicker'
 import { useHydrated } from '@/lib/use-hydrated'
 
 const RING_C = 2 * Math.PI * 44 // 276.46
@@ -33,6 +35,8 @@ export interface TempDesktopProps {
   metrics: TempDayMetrics
   handlers: TempHandlers
   today: string
+  /** The last load failed: the page shows the error, so don't claim "No units yet". */
+  loadFailed?: boolean
   view: 'today' | 'history'
   setView: (v: 'today' | 'history') => void
   addOpen: boolean
@@ -126,7 +130,7 @@ export function TempDesktop(p: TempDesktopProps) {
       {p.canManage && p.addOpen && <AddUnitBar handlers={handlers} rcLabel={p.rcLabel} onDone={() => p.setAddOpen(false)} />}
 
       {view === 'today' ? (
-        <TodayView units={units} metrics={m} handlers={handlers} ringColor={ringColor} canManage={p.canManage} canRemove={p.canRemove} />
+        <TodayView units={units} metrics={m} handlers={handlers} ringColor={ringColor} canManage={p.canManage} canRemove={p.canRemove} loadFailed={p.loadFailed} />
       ) : (
         <HistoryView {...p} />
       )}
@@ -178,8 +182,8 @@ function SubToggle({ active, onClick, children }: { active: boolean; onClick: ()
 
 // ── today view ────────────────────────────────────────────────────────────────
 function TodayView({
-  units, metrics, handlers, ringColor, canManage, canRemove,
-}: { units: TempUnit[]; metrics: TempDayMetrics; handlers: TempHandlers; ringColor: string; canManage: boolean; canRemove: boolean }) {
+  units, metrics, handlers, ringColor, canManage, canRemove, loadFailed,
+}: { units: TempUnit[]; metrics: TempDayMetrics; handlers: TempHandlers; ringColor: string; canManage: boolean; canRemove: boolean; loadFailed?: boolean }) {
   const m = metrics
   return (
     <>
@@ -212,7 +216,7 @@ function TodayView({
                   <span className="font-mono text-[10.5px] text-ink-3">{us.length} unit{us.length === 1 ? '' : 's'}</span>
                 </div>
                 <div className="flex flex-col gap-2.5">
-                  {us.length === 0 ? (
+                  {us.length === 0 && loadFailed ? null : us.length === 0 ? (
                     <div className="bg-paper border border-line rounded-xl px-4 py-3.5 font-mono text-[12.5px] text-ink-3">
                       No units yet — add one to start logging.
                     </div>
@@ -253,7 +257,7 @@ function TodayView({
             ) : (
               m.flagItems.map(u => {
                 const rs = u.readings ?? []
-                const bad = rs.filter(r => isSafe(u, r.temp) === false).slice(-1)[0]
+                const bad = latestReading(rs)
                 return (
                   <div key={u.id} className="flex items-center gap-2.5 py-2.5 border-b border-dashed border-line last:border-0 text-[12.5px]">
                     <span className="w-[7px] h-[7px] rounded-full bg-red shrink-0" />
@@ -306,7 +310,7 @@ function SignoffMessage({ metrics }: { metrics: TempDayMetrics }) {
   let pillClass = 'bg-gold-soft text-gold-2'
   if (m.flagged) {
     title = 'Action needed'
-    sub = `${m.flagged} unit${m.flagged > 1 ? 's' : ''} reading outside the safe range — re-check & escalate.`
+    sub = `${m.flagged} unit${m.flagged > 1 ? 's' : ''} reading outside the safe range — re-check in 30 min.`
     pill = `${m.flagged} out of range`
     pillClass = 'bg-red-soft text-red-text'
   } else if (m.allClear) {
@@ -339,8 +343,14 @@ function RailCard({ title, count, children }: { title: string; count: number; ch
 function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; handlers: TempHandlers; canManage: boolean; canRemove: boolean }) {
   const readings = u.readings ?? []
   const st = unitStatus(u, readings)
+  const miss = backInRange(u, readings)
   const [temp, setTemp] = useState('')
+  const [note, setNote] = useState('')
+  // The clock follows "now" (restaurant time) until the cook changes it, so a
+  // screen left open all afternoon never stamps a 3pm reading as 9am.
   const [time, setTime] = useState(nowHM())
+  const [timeTouched, setTimeTouched] = useState(false)
+  const typedOut = temp.trim() !== '' && !Number.isNaN(Number(temp)) && isSafe(u, Number(temp)) === false
   const [name, setName] = useState(u.name)
   const [min, setMin] = useState(u.safeMin == null ? '' : String(u.safeMin))
   const [max, setMax] = useState(u.safeMax == null ? '' : String(u.safeMax))
@@ -359,11 +369,13 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
     const raw = temp.trim()
     if (saving || raw === '' || Number.isNaN(Number(raw))) return
     setSaving(true)
-    const r = await handlers.logReading(u.id, Number(raw), time || nowHM())
+    const r = await handlers.logReading(u.id, Number(raw), timeTouched && time ? time : nowHM(), typedOut && note.trim() ? note.trim() : undefined)
     setSaving(false)
     if (r.status === 'error') return   // the page toasts why; keep the number to fix
     setTemp('')
+    setNote('')
     setTime(nowHM())
+    setTimeTouched(false)
   }
   const commitName = () => {
     const n = name.trim()
@@ -461,6 +473,7 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
                 <span className={`w-1.5 h-1.5 rounded-full ${ok ? 'bg-green' : 'bg-red'}`} />
                 <span className={ok ? 'text-green-text/70' : 'text-red-text/70'}>{r.time}</span>
                 <span className="font-semibold">{fmtTemp(r.temp)}°</span>
+                {r.note && <span className="font-sans text-[11px] opacity-80 max-w-[160px] truncate" title={r.note}>{r.note}</span>}
                 {r.pending && <span className="text-[9.5px] uppercase opacity-70" title="Saved on this device — sends when signal is back">waiting</span>}
                 {canRemove && (confirmId === r.id ? (
                   <>
@@ -486,13 +499,14 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
           <input
             value={temp} type="number" step="0.1" inputMode="decimal" placeholder="temp" aria-label="New temperature"
             onChange={e => setTemp(e.target.value)}
+            onFocus={() => { if (!timeTouched) setTime(nowHM()) }}
             onKeyDown={e => { if (e.key === 'Enter') doLog() }}
             className="font-mono text-[13px] font-semibold bg-transparent w-[52px] text-right text-ink outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
           />
           <span className="font-mono text-[11px] text-ink-4">°C</span>
           <input
             value={time} type="time" aria-label="Reading time"
-            onChange={e => setTime(e.target.value)}
+            onChange={e => { setTime(e.target.value); setTimeTouched(true) }}
             className="font-mono text-[11px] text-ink-3 bg-transparent outline-none w-[82px] border-l border-line pl-[7px]"
           />
           <button onClick={doLog} disabled={saving} className="disabled:opacity-60 font-mono text-[11px] font-semibold bg-ink text-paper rounded-[7px] py-1.5 px-[11px] inline-flex items-center gap-1.5 hover:bg-ink-2">
@@ -500,6 +514,16 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
           </button>
         </span>
       </div>
+      {miss && st === 'ok' && (
+        <div className="mt-2 font-mono text-[11px] text-gold-2">
+          Back in range · was {fmtTemp(miss.temp)}° at {miss.time}
+        </div>
+      )}
+      {typedOut && (
+        <div className="mt-3 pt-3 border-t border-dashed border-line">
+          <ActionPicker value={note} onChange={setNote} compact />
+        </div>
+      )}
     </div>
   )
 }
@@ -649,6 +673,9 @@ function HistoryView(p: TempDesktopProps) {
                           {safe === false ? 'OUT' : 'OK'}
                         </span>
                       </span>
+                      {r.note && (
+                        <span className="col-span-full -mt-1 text-[12px] text-ink-3">Action: {r.note}</span>
+                      )}
                     </div>
                   )
                 })}

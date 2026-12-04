@@ -14,13 +14,15 @@ export const RING_CAP_MIN = 60
 export const EARLY_WINDOW_MIN = 30
 /** A checklist alarm's banner stays this long after the due time. */
 export const CHECK_END_MIN = 180
+/** After an out-of-range temp, phones ring for a re-check this long later. */
+export const RECHECK_MIN = 30
 
 const MIN = 60_000
 
 export type AlarmKind = 'TEMP' | 'CHECK'
 
 export interface Alarm {
-  /** Stable per job per day: 'temp:<unitId>:<date>:<HH:MM>' / 'check:<linkId | itemId>'. */
+  /** Stable per job per day: 'temp:<unitId>:<date>:<HH:MM>' / 'recheck:<unitId>:<date>:<HH:MM>' / 'check:<linkId | itemId>'. */
   key: string
   kind: AlarmKind
   title: string
@@ -100,6 +102,43 @@ export function tempSlots(
     if (slot) slot.done = true
   }
   return slots
+}
+
+/**
+ * The re-check alarm for a unit whose LATEST reading today is out of range:
+ * due 30 min after that reading (no early reminder — the cook just saw it).
+ * Any newer reading answers it, so it never shows as an open alarm; null when
+ * the latest reading is fine or there is none.
+ */
+export function recheckAlarm(
+  unit: { id: string; name: string; safeMin: number | null; safeMax: number | null },
+  readings: { time: string; temp: number }[],
+  date: string,
+): Alarm | null {
+  let last: { time: string; temp: number } | null = null
+  for (const r of readings) if (!last || r.time >= last.time) last = r
+  if (!last) return null
+  const out = (unit.safeMin != null && last.temp < unit.safeMin) || (unit.safeMax != null && last.temp > unit.safeMax)
+  if (!out) return null
+  const dueMs = pacificMs(date, last.time) + RECHECK_MIN * MIN
+  const deg = Number.isInteger(last.temp) ? String(last.temp) : last.temp.toFixed(1)
+  return {
+    key: `recheck:${unit.id}:${date}:${last.time}`,
+    kind: 'TEMP',
+    title: `${unit.name} re-check — was ${deg}°`,
+    at: hhmmAt(dueMs),
+    remindMs: dueMs,
+    dueMs,
+    endMs: dueMs + CHECK_END_MIN * MIN,
+    done: false,
+    href: '/temps',
+  }
+}
+
+/** 'HH:MM' restaurant time of an epoch ms. */
+function hhmmAt(ms: number): string {
+  const d = new Date(ms + RESTAURANT_UTC_OFFSET_HOURS * 60 * MIN)
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
 }
 
 /** The earliest not-done slot whose window holds a reading taken at `atMs`, or null. */

@@ -25,6 +25,8 @@ export interface QueuedReading {
   /** 'YYYY-MM-DD' the reading belongs to. */
   logDate: string
   recordedBy: string | null
+  /** What the cook did about an out-of-range reading. */
+  note?: string
   /** ISO moment the cook tapped Log. */
   takenAt: string
   /** The server refused it as taken more than 24 h ago: kept to show, never resent. */
