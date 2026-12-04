@@ -1153,6 +1153,8 @@ model TempUnit {
   sortOrder       Int            @default(0)
   // 'HH:MM' Pacific times a cook must check this unit; phones remind + ring. [] = no alarms.
   checkTimes      Json           @default("[]")
+  // Minutes after an out-of-range reading that phones ring for a re-check. null = off.
+  recheckMin      Int?           @default(30)
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
   readings        TempReading[]

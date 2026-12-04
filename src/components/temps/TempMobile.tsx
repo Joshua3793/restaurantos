@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { Sheet } from './Sheet'
 import { ActionPicker } from './ActionPicker'
+import { RecheckControl } from './RecheckControl'
 import {
   TEMP_TYPES, TEMP_GROUPS, groupOf, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
   latestReading, backInRange,
@@ -273,7 +274,7 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
       ? { cls: 'bg-bg-2 text-ink-3', icon: <Clock size={17} />, txt: 'Enter a temperature' }
       : safe
       ? { cls: 'bg-green-soft text-green-text', icon: <Check size={17} />, txt: 'In range — safe' }
-      : { cls: 'bg-red-soft text-red-text', icon: <AlertTriangle size={17} />, txt: 'Out of range — re-check in 30 min' }
+      : { cls: 'bg-red-soft text-red-text', icon: <AlertTriangle size={17} />, txt: u.recheckMin === null ? 'Out of range — re-check it' : `Out of range — re-check in ${u.recheckMin ?? 30} min` }
 
   const step = (d: number) => {
     setError(null)
@@ -494,6 +495,14 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
                 onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
                 className="w-full h-11 mb-3 px-3 font-mono text-[15px] font-semibold text-ink bg-paper border border-line rounded-[10px] outline-none"
               />
+              <div className="font-mono text-[10.5px] text-ink-3 mb-1.5 uppercase tracking-[0.02em]">Re-check alarm after an out-of-range reading</div>
+              <div className="mb-3">
+                <RecheckControl
+                  size="lg"
+                  value={u.recheckMin === undefined ? 30 : u.recheckMin}
+                  onChange={v => handlers.updateUnit(u.id, { recheckMin: v })}
+                />
+              </div>
               {confirmUnit ? (
                 <div className="flex flex-col gap-2">
                   <span className="text-[13.5px] font-semibold text-red-text">Delete &ldquo;{u.name}&rdquo;? Its readings stay in History.</span>

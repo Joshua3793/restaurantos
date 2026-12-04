@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  parseCheckTimes, pacificMs, shiftMs, tempSlots, checkAlarmFor, alarmState, soundFor, recheckAlarm,
+  parseCheckTimes, pacificMs, shiftMs, tempSlots, checkAlarmFor, alarmState, soundFor, recheckAlarm, parseRecheckMin,
 } from '../alarms/rules'
 
 const MIN = 60_000
@@ -98,7 +98,7 @@ describe('alarmState + soundFor', () => {
 })
 
 describe('recheckAlarm (out-of-range temp → re-check in 30 min)', () => {
-  const fridge = { id: 'u1', name: 'Walk-in', safeMin: 0, safeMax: 4 }
+  const fridge = { id: 'u1', name: 'Walk-in', safeMin: 0, safeMax: 4, recheckMin: 30 }
   it('no readings, or the latest is fine: no alarm', () => {
     expect(recheckAlarm(fridge, [], '2026-12-03')).toBeNull()
     expect(recheckAlarm(fridge, [{ time: '10:00', temp: 6 }, { time: '10:25', temp: 3.5 }], '2026-12-03')).toBeNull()
@@ -114,8 +114,25 @@ describe('recheckAlarm (out-of-range temp → re-check in 30 min)', () => {
     expect(soundFor(a, null, pacificMs('2026-12-03', '11:53'))).toBe('ring')
   })
   it('a freezer reading too warm counts too', () => {
-    const freezer = { id: 'u2', name: 'Freezer', safeMin: null, safeMax: -18 }
+    const freezer = { id: 'u2', name: 'Freezer', safeMin: null, safeMax: -18, recheckMin: 30 }
     expect(recheckAlarm(freezer, [{ time: '09:00', temp: -15 }], '2026-12-03')).not.toBeNull()
     expect(recheckAlarm(freezer, [{ time: '09:00', temp: -19 }], '2026-12-03')).toBeNull()
+  })
+  it('each unit sets its own minutes, or switches it off', () => {
+    const bad = [{ time: '11:23', temp: 6 }]
+    expect(recheckAlarm({ ...fridge, recheckMin: 15 }, bad, '2026-12-03')!.at).toBe('11:38')
+    expect(recheckAlarm({ ...fridge, recheckMin: null }, bad, '2026-12-03')).toBeNull()
+  })
+})
+
+describe('parseRecheckMin', () => {
+  it('off, minutes, or invalid', () => {
+    expect(parseRecheckMin(null)).toBeNull()
+    expect(parseRecheckMin(false)).toBeNull()
+    expect(parseRecheckMin(45)).toBe(45)
+    expect(parseRecheckMin('30')).toBe(30)
+    expect(parseRecheckMin(2)).toBeUndefined()
+    expect(parseRecheckMin(12.5)).toBeUndefined()
+    expect(parseRecheckMin('soon')).toBeUndefined()
   })
 })

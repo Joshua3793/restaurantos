@@ -296,6 +296,8 @@ export default function TempChartsPage() {
         body: JSON.stringify(patch),
       })
       await load()
+      // Check times or the re-check setting may have changed what phones ring for.
+      if (patch.checkTimes !== undefined || patch.recheckMin !== undefined) markAlarmDone({ kind: 'REFRESH' })
     },
     deleteUnit: async (id) => {
       if (await send(`/api/temps/units/${id}`, { method: 'DELETE' })) await load()

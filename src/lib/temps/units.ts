@@ -2,7 +2,7 @@
 // readings. Shared by GET /api/temps/units and the Inbox system sync.
 import 'server-only'
 import { prisma } from '@/lib/prisma'
-import { parseCheckTimes } from '@/lib/alarms/rules'
+import { parseCheckTimes, RECHECK_MIN } from '@/lib/alarms/rules'
 
 const num = (v: unknown) => (v == null ? null : Number(v))
 
@@ -12,6 +12,7 @@ export function serializeUnit(u: {
   safeMin: unknown; safeMax: unknown
   revenueCenterId: string | null; sortOrder: number
   checkTimes?: unknown
+  recheckMin?: number | null
   readings?: { id: string; time: string; temp: unknown; note?: string | null }[]
 }) {
   return {
@@ -23,6 +24,7 @@ export function serializeUnit(u: {
     revenueCenterId: u.revenueCenterId,
     sortOrder: u.sortOrder,
     checkTimes: parseCheckTimes(u.checkTimes) ?? [],
+    recheckMin: u.recheckMin === undefined ? RECHECK_MIN : u.recheckMin,
     ...(u.readings
       ? { readings: u.readings.map(r => ({ id: r.id, time: r.time, temp: Number(r.temp), note: r.note ?? null })) }
       : {}),
