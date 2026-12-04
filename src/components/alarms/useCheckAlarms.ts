@@ -45,7 +45,8 @@ function plan(alarms: Alarm[]): Planned[] {
     if (a.done) continue
     const what = a.kind === 'TEMP' ? 'Log the temp' : 'Open the checklist'
     const moments: [number, string][] = [
-      [a.remindMs, `${a.title} at ${clockText(a.at)}`],
+      // A re-check has no early reminder (remindMs === dueMs).
+      ...(a.remindMs < a.dueMs ? [[a.remindMs, `${a.title} at ${clockText(a.at)}`] as [number, string]] : []),
       [a.dueMs, `${a.title} — due now`],
       [a.dueMs + REPEAT_MIN * MIN, `${a.title} — still not done`],
       [a.dueMs + 2 * REPEAT_MIN * MIN, `${a.title} — still not done`],
@@ -129,7 +130,12 @@ export function useCheckAlarms(rcId: string | null, enabled: boolean): CheckAlar
         const date = mine[0]?.key.split(':')[2]
         if (date) hit = slotForReading(mine, pacificMs(date, d.time))
       }
-      if (hit) { const k = hit.key; setDoneHere(prev => new Set([...prev, k])) }
+      // Any new reading on the unit answers its re-check (the server re-judges the new one).
+      const rechecks = d.kind === 'TEMP'
+        ? alarmsRef.current.filter(a => a.key.startsWith(`recheck:${d.unitId}:`)).map(a => a.key)
+        : []
+      const marks = [...(hit ? [hit.key] : []), ...rechecks]
+      if (marks.length) setDoneHere(prev => new Set([...prev, ...marks]))
       void load()
     }
     window.addEventListener(ALARM_DONE_EVENT, onDone)

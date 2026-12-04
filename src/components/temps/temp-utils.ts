@@ -3,6 +3,7 @@
 // Postgres-backed API. Numbers here are already JS numbers (the API coerces
 // Prisma Decimals before sending), so callers never touch raw Decimals.
 import { shareOrDownload } from '@/lib/share-file'
+import { pacificDate, pacificHHMM } from '@/lib/checklists/rules'
 
 export type TempType = 'FRIDGE' | 'FREEZER' | 'HOT'
 
@@ -10,6 +11,8 @@ export interface TempReading {
   id: string
   time: string // 'HH:MM'
   temp: number
+  /** What the cook did about an out-of-range reading, or null. */
+  note?: string | null
   /** Logged on this phone with no signal; still waiting to send (temp-queue.ts). */
   pending?: boolean
 }
@@ -34,6 +37,7 @@ export interface HistoryReading {
   time: string
   temp: number
   recordedBy: string | null
+  note?: string | null
   unit: { id: string; name: string; type: TempType; safeMin: number | null; safeMax: number | null }
 }
 
@@ -61,10 +65,20 @@ export const groupOf = (type: TempType): TempGroupKey => TEMP_TYPES[type]?.group
 // ── date / number helpers ────────────────────────────────────────────────────
 export const ymd = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-export const nowHM = () => {
-  const d = new Date()
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
+/** 'HH:MM' on the restaurant clock (fixed UTC-7) — never the phone's own time zone. */
+/** One-tap answers to "what did you do?" on an out-of-range reading. */
+export const TEMP_ACTIONS = [
+  'Will re-check',
+  'Door was open',
+  'Moved the food',
+  'Turned it colder',
+  'Called repair',
+  'Threw food out',
+]
+
+export const nowHM = () => pacificHHMM(new Date())
+/** Today's 'YYYY-MM-DD' on the restaurant clock — the day a reading is filed under. */
+export const todayKey = () => pacificDate(new Date())
 // Format a temperature: whole numbers show no decimal, otherwise one place.
 export const fmtTemp = (n: number | null): string =>
   n == null ? '' : n % 1 === 0 ? n.toFixed(0) : n.toFixed(1)
@@ -88,11 +102,28 @@ export function rangeText(u: { safeMin: number | null; safeMax: number | null })
   return 'no limit set'
 }
 
-// Today status for a unit given its readings: no readings → wait, any
-// out-of-range reading → bad, otherwise ok.
+/** The reading taken last today (by its time), or null. */
+export function latestReading<R extends { time: string }>(readings: R[]): R | null {
+  let last: R | null = null
+  for (const r of readings) if (!last || r.time >= last.time) last = r
+  return last
+}
+
+// Today status for a unit follows its LATEST reading: none → wait, latest out
+// of range → bad, otherwise ok. A fridge that read a few degrees high and then
+// read fine on the re-check is back to ok (backInRange() keeps the earlier miss
+// visible). Same rule as the Pass, the Inbox and the end-of-day gate.
 export function unitStatus(u: TempUnit, readings: TempReading[]): UnitStatus {
-  if (!readings.length) return 'wait'
-  return readings.some(r => isSafe(u, r.temp) === false) ? 'bad' : 'ok'
+  const last = latestReading(readings)
+  if (!last) return 'wait'
+  return isSafe(u, last.temp) === false ? 'bad' : 'ok'
+}
+
+/** When the latest reading is fine but an earlier one today was out: that earlier miss (the latest such). */
+export function backInRange(u: TempUnit, readings: TempReading[]): TempReading | null {
+  const last = latestReading(readings)
+  if (!last || isSafe(u, last.temp) === false) return null
+  return latestReading(readings.filter(r => r !== last && isSafe(u, r.temp) === false))
 }
 
 // Pretty day label for History (e.g. "Mon, 2 Jun").
@@ -157,7 +188,7 @@ export type LogResult =
   | { status: 'error'; error: string }
 
 export interface TempHandlers {
-  logReading: (uid: string, temp: number, time: string) => Promise<LogResult>
+  logReading: (uid: string, temp: number, time: string, note?: string) => Promise<LogResult>
   removeReading: (id: string, uid: string) => void | Promise<void>
   addUnit: (u: { name: string; type: TempType; safeMin: number | null; safeMax: number | null }) => void | Promise<void>
   updateUnit: (id: string, patch: { name?: string; safeMin?: number | null; safeMax?: number | null; checkTimes?: string }) => void | Promise<void>
@@ -186,7 +217,7 @@ function downloadCSV(rows: (string | number)[][], filename: string) {
 // a download. UTF-8 BOM so Excel opens it cleanly; columns mirror the prototype.
 export function exportTempCSV(readings: HistoryReading[], filename?: string) {
   const rows: (string | number)[][] = [
-    ['Date', 'Unit', 'Type', 'Safe min (°C)', 'Safe max (°C)', 'Time', 'Temp (°C)', 'Status'],
+    ['Date', 'Unit', 'Type', 'Safe min (°C)', 'Safe max (°C)', 'Time', 'Temp (°C)', 'Status', 'Action taken', 'Logged by'],
   ]
   const sorted = [...readings].sort((a, b) =>
     a.logDate === b.logDate ? a.time.localeCompare(b.time) : a.logDate.localeCompare(b.logDate),
@@ -202,9 +233,11 @@ export function exportTempCSV(readings: HistoryReading[], filename?: string) {
       r.time,
       fmtTemp(r.temp),
       safe === false ? 'OUT OF RANGE' : 'OK',
+      r.note ?? '',
+      r.recordedBy ?? '',
     ])
   })
-  downloadCSV(rows, filename || `temp-charts-${ymd(new Date())}.csv`)
+  downloadCSV(rows, filename || `temp-charts-${todayKey()}.csv`)
 }
 
 // ── per-unit chart series (By equipment view) ────────────────────────────────
@@ -306,7 +339,7 @@ export function exportTempByEquipmentCSV(history: HistoryReading[], filename?: s
 
   rows.push([])
   rows.push(['DETAIL'])
-  rows.push(['Unit', 'Type', 'Date', 'Time', 'Temp (°C)', 'Status'])
+  rows.push(['Unit', 'Type', 'Date', 'Time', 'Temp (°C)', 'Status', 'Action taken'])
   units.forEach(({ unit, rows: r }) => {
     ;[...r]
       .sort((a, b) => (a.logDate === b.logDate ? a.time.localeCompare(b.time) : a.logDate.localeCompare(b.logDate)))
@@ -319,9 +352,10 @@ export function exportTempByEquipmentCSV(history: HistoryReading[], filename?: s
           rd.time,
           fmtTemp(rd.temp),
           safe === false ? 'OUT OF RANGE' : 'OK',
+          rd.note ?? '',
         ])
       })
   })
 
-  downloadCSV(rows, filename || `temp-by-equipment-${ymd(new Date())}.csv`)
+  downloadCSV(rows, filename || `temp-by-equipment-${todayKey()}.csv`)
 }

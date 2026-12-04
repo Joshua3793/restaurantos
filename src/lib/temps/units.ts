@@ -12,7 +12,7 @@ export function serializeUnit(u: {
   safeMin: unknown; safeMax: unknown
   revenueCenterId: string | null; sortOrder: number
   checkTimes?: unknown
-  readings?: { id: string; time: string; temp: unknown }[]
+  readings?: { id: string; time: string; temp: unknown; note?: string | null }[]
 }) {
   return {
     id: u.id,
@@ -24,7 +24,7 @@ export function serializeUnit(u: {
     sortOrder: u.sortOrder,
     checkTimes: parseCheckTimes(u.checkTimes) ?? [],
     ...(u.readings
-      ? { readings: u.readings.map(r => ({ id: r.id, time: r.time, temp: Number(r.temp) })) }
+      ? { readings: u.readings.map(r => ({ id: r.id, time: r.time, temp: Number(r.temp), note: r.note ?? null })) }
       : {}),
   }
 }

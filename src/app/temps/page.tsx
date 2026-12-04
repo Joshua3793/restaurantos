@@ -11,7 +11,7 @@ import { TempDesktop } from '@/components/temps/TempDesktop'
 import { TempMobile } from '@/components/temps/TempMobile'
 import { useAppRefresh } from '@/lib/app-refresh'
 import {
-  computeDayMetrics, exportTempCSV, exportTempByEquipmentCSV, ymd,
+  computeDayMetrics, exportTempCSV, exportTempByEquipmentCSV, ymd, todayKey,
   type TempUnit, type TempHandlers, type HistoryReading,
 } from '@/components/temps/temp-utils'
 import {
@@ -63,10 +63,13 @@ export default function TempChartsPage() {
   // Surface that in the add-unit form so the assignment is visible, never silent.
   const rcLabel = activeRc?.name ?? 'All centers (shared)'
   const recordedBy = user?.name || user?.email || null
-  const TODAY = ymd(new Date())
+  // The restaurant's day (fixed UTC-7), never the phone's own clock.
+  const TODAY = todayKey()
 
   const [units, setUnits] = useState<TempUnit[]>([])
   const [, setLoading] = useState(true)
+  // The last load failed: keep showing the last good list, and say so.
+  const [loadError, setLoadError] = useState(false)
   const [view, setView] = useState<'today' | 'history'>('today')
   const [addOpen, setAddOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
@@ -92,10 +95,13 @@ export default function TempChartsPage() {
       // no-store: the route sends max-age=5, which let a reload right after
       // logging or Read serve the pre-write response (0/13 after 378 inserts).
       const res = await fetch(`/api/temps/units?${p.toString()}`, { cache: 'no-store' })
-      const data = await res.json()
-      setUnits(Array.isArray(data) ? data : [])
+      const data = res.ok ? await res.json().catch(() => null) : null
+      // A failed load never empties the page — "No units yet" would be a lie.
+      if (!Array.isArray(data)) { setLoadError(true); return }
+      setUnits(data)
+      setLoadError(false)
     } catch {
-      /* keep last good state */
+      setLoadError(true)   // keep last good state
     } finally {
       setLoading(false)
     }
@@ -149,7 +155,7 @@ export default function TempChartsPage() {
       if (extra.length === 0) return u
       const readings = [
         ...(u.readings ?? []),
-        ...extra.map(q => ({ id: `${QUEUED_PREFIX}${q.clientId}`, time: q.time, temp: q.temp, pending: true })),
+        ...extra.map(q => ({ id: `${QUEUED_PREFIX}${q.clientId}`, time: q.time, temp: q.temp, note: q.note ?? null, pending: true })),
       ].sort((a, b) => a.time.localeCompare(b.time))
       return { ...u, readings }
     })
@@ -173,13 +179,12 @@ export default function TempChartsPage() {
     } else {
       const days = Number(range)
       if (days > 0) {
-        const c = new Date()
-        c.setDate(c.getDate() - days + 1)
-        qs.set('from', ymd(c))
+        const [y, m, d] = TODAY.split('-').map(Number)
+        qs.set('from', ymd(new Date(y, m - 1, d - days + 1)))
       }
     }
     return qs
-  }, [activeKind, activeRcId, activeRc, activeLocationId, histRange, histFrom, histTo])
+  }, [activeKind, activeRcId, activeRc, activeLocationId, histRange, histFrom, histTo, TODAY])
 
   const loadHistory = useCallback(async (o?: HistWindow) => {
     if (!scopeReady) return   // wait for the scope, or this fires an unscoped load first
@@ -235,11 +240,12 @@ export default function TempChartsPage() {
   const handlers: TempHandlers = {
     // Awaited end to end: the sheet closes only once the reading is on the
     // server or safely queued on this phone. A refusal keeps it open.
-    logReading: async (uid, temp, time) => {
+    logReading: async (uid, temp, time, note) => {
       const u = units.find(x => x.id === uid)
       const reading: QueuedReading = {
         clientId: newClientId(),
         unitId: uid, temp, time, logDate: TODAY, recordedBy,
+        ...(note ? { note } : {}),
         takenAt: new Date().toISOString(),
       }
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false
@@ -351,6 +357,21 @@ export default function TempChartsPage() {
 
   return (
     <div className="space-y-3 md:space-y-5">
+      {loadError && (
+        <div role="alert" className="flex items-center gap-2 rounded-xl bg-red-soft text-red-text px-3.5 py-2.5 text-[13px] font-medium">
+          <CloudOff size={15} className="shrink-0" />
+          <span className="flex-1">
+            {units.length ? "Couldn't refresh temps — showing the last list." : "Couldn't load temps."}
+          </span>
+          <button
+            type="button"
+            onClick={() => { void load() }}
+            className="rounded-lg bg-white/70 px-3 py-1.5 text-[13px] font-semibold"
+          >
+            Try again
+          </button>
+        </div>
+      )}
       {waitingCount > 0 && (
         <div className="flex items-center gap-2 rounded-xl bg-gold-soft text-gold-2 px-3.5 py-2.5 text-[13px] font-medium">
           <CloudOff size={15} className="shrink-0" />
@@ -374,6 +395,7 @@ export default function TempChartsPage() {
         metrics={metrics}
         handlers={handlers}
         today={TODAY}
+        loadFailed={loadError}
         view={view}
         setView={setView}
         addOpen={addOpen}
@@ -404,6 +426,7 @@ export default function TempChartsPage() {
         metrics={metrics}
         handlers={handlers}
         today={TODAY}
+        loadFailed={loadError}
         rcLabel={rcLabel}
         history={history}
         histLoading={histLoading}

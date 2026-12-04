@@ -3,11 +3,9 @@ import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { backfillTempReadings, type TempUnitType } from '@/lib/temps/backfill'
+import { pacificDate } from '@/lib/checklists/rules'
 
 export const dynamic = 'force-dynamic'
-
-const ymd = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 // ── POST /api/temps/readings/backfill ─────────────────────────────────────────
 // The Temp page's "Read" button. Fills two random readings per active unit per
@@ -38,7 +36,7 @@ export async function POST(req: NextRequest) {
     if (!unitRows.length) return NextResponse.json({ error: 'No active temp units in scope' }, { status: 400 })
     const units = unitRows.map(u => ({ id: u.id, name: u.name, type: u.type as TempUnitType }))
 
-    const today = ymd(new Date())
+    const today = pacificDate(new Date())   // the restaurant's day, not the server's UTC one
     const to: string = typeof body?.to === 'string' && body.to ? body.to : today
 
     let from: string | null = typeof body?.from === 'string' && body.from ? body.from : null

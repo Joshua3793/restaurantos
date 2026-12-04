@@ -9,7 +9,7 @@ import { setScopeParams } from '@/lib/scope-params'
 import { serviceStatus, type RcService } from '@/lib/service-hours'
 import { planDayContext, withLadderTimes, PLAN_URG_META } from '@/lib/prep-plan'
 import { useNowMinute } from '@/components/prep/runsheet/useNowMinute'
-import { ymd } from '@/components/temps/temp-utils'
+import { todayKey } from '@/components/temps/temp-utils'
 import type { PrepItemRich } from '@/components/prep/types'
 import { clockText, tempNeeds, fmtTimeOfDay, type StartTempUnit, type NeedItem } from '@/lib/start-page'
 import { defaultPhase } from '@/lib/checklists/rules'
@@ -59,7 +59,7 @@ export function CookStart() {
     setScopeParams(scope, { activeKind, activeRcId, activeRc, activeLocationId })
     const qs = scope.toString() ? `?${scope}` : ''
     const tempQs = new URLSearchParams(scope)
-    tempQs.set('date', ymd(new Date()))
+    tempQs.set('date', todayKey())
     const load = () => {
       getJson('/api/prep/me').then(v => { if (!cancelled) setMe(v?.cook ?? null) })
       getJson(`/api/prep/items${qs}`).then(v => {

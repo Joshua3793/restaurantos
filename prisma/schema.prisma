@@ -1169,6 +1169,8 @@ model TempReading {
   time       String // 'HH:MM' local clock time of the reading
   temp       Decimal
   recordedBy String? // user name/email at log time
+  /// What the cook did about an out-of-range reading ("Moved food", "Called repair"…).
+  note       String?
   createdAt  DateTime @default(now())
   unit       TempUnit @relation(fields: [unitId], references: [id], onDelete: Cascade)
 

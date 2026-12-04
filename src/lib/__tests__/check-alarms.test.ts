@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  parseCheckTimes, pacificMs, shiftMs, tempSlots, checkAlarmFor, alarmState, soundFor,
+  parseCheckTimes, pacificMs, shiftMs, tempSlots, checkAlarmFor, alarmState, soundFor, recheckAlarm,
 } from '../alarms/rules'
 
 const MIN = 60_000
@@ -94,5 +94,28 @@ describe('alarmState + soundFor', () => {
   it('stops ringing an hour after due, and never once done', () => {
     expect(soundFor(a, 1070 * MIN, 1076 * MIN)).toBeNull()
     expect(soundFor({ ...a, done: true }, null, 1020 * MIN)).toBeNull()
+  })
+})
+
+describe('recheckAlarm (out-of-range temp → re-check in 30 min)', () => {
+  const fridge = { id: 'u1', name: 'Walk-in', safeMin: 0, safeMax: 4 }
+  it('no readings, or the latest is fine: no alarm', () => {
+    expect(recheckAlarm(fridge, [], '2026-12-03')).toBeNull()
+    expect(recheckAlarm(fridge, [{ time: '10:00', temp: 6 }, { time: '10:25', temp: 3.5 }], '2026-12-03')).toBeNull()
+  })
+  it('latest reading out of range: due 30 min later, no early chime', () => {
+    const a = recheckAlarm(fridge, [{ time: '10:00', temp: 3 }, { time: '11:23', temp: 6.2 }], '2026-12-03')!
+    expect(a.key).toBe('recheck:u1:2026-12-03:11:23')
+    expect(a.dueMs).toBe(pacificMs('2026-12-03', '11:53'))
+    expect(a.remindMs).toBe(a.dueMs)
+    expect(a.at).toBe('11:53')
+    expect(a.title).toBe('Walk-in re-check — was 6.2°')
+    expect(alarmState(a, pacificMs('2026-12-03', '11:40'))).toBe('later')
+    expect(soundFor(a, null, pacificMs('2026-12-03', '11:53'))).toBe('ring')
+  })
+  it('a freezer reading too warm counts too', () => {
+    const freezer = { id: 'u2', name: 'Freezer', safeMin: null, safeMax: -18 }
+    expect(recheckAlarm(freezer, [{ time: '09:00', temp: -15 }], '2026-12-03')).not.toBeNull()
+    expect(recheckAlarm(freezer, [{ time: '09:00', temp: -19 }], '2026-12-03')).toBeNull()
   })
 })
