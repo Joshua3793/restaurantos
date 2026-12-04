@@ -76,9 +76,11 @@ export function shiftMs(businessDate: string, hhmm: string): number {
 
 /**
  * One alarm per check time of a unit on calendar date `date`. A slot runs from
- * its reminder to the next slot's reminder (or midnight). Each reading of the
- * day answers ONE check, in order, however early it was taken: two check
- * times need two readings. So a 7:35 reading answers the 9:00 check.
+ * its reminder to the next slot's reminder (or midnight). Each reading answers
+ * ONE check: the earliest open one it belongs to. A check owns every reading
+ * from the previous check time on (the first owns the whole morning), so two
+ * readings before 9:00 answer only the 9:00 check, and the 16:00 check needs a
+ * reading taken after 9:00. A late reading still answers its own open check first.
  */
 export function tempSlots(
   unit: { id: string; name: string; checkTimes: string[] },
@@ -103,7 +105,10 @@ export function tempSlots(
       href: '/temps',
     }
   })
-  slots.forEach((s, i) => { s.done = i < readings.length })
+  for (const r of [...readings].sort((a, b) => a.time.localeCompare(b.time))) {
+    const slot = slotForReading(slots, pacificMs(date, r.time))
+    if (slot) slot.done = true
+  }
   return slots
 }
 
@@ -145,9 +150,14 @@ function hhmmAt(ms: number): string {
   return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
 }
 
-/** The check a new reading answers: the earliest one not yet done, or null when all are. */
-export function nextOpenSlot<T extends Pick<Alarm, 'dueMs' | 'done'>>(slots: T[]): T | null {
-  return [...slots].sort((a, b) => a.dueMs - b.dueMs).find(s => !s.done) ?? null
+/**
+ * The check a reading taken at `atMs` answers: the earliest open check whose
+ * window holds it — from the previous check's time (any time for the first)
+ * to the check's end. null when none is open.
+ */
+export function slotForReading<T extends Pick<Alarm, 'dueMs' | 'endMs' | 'done'>>(slots: T[], atMs: number): T | null {
+  const sorted = [...slots].sort((a, b) => a.dueMs - b.dueMs)
+  return sorted.find((s, i) => !s.done && (i === 0 || atMs >= sorted[i - 1].dueMs) && atMs < s.endMs) ?? null
 }
 
 /** The alarm for one checklist line, or null when it has no due time. */

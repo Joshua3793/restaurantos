@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  parseCheckTimes, pacificMs, shiftMs, tempSlots, checkAlarmFor, alarmState, soundFor, recheckAlarm, parseRecheckMin, nextOpenSlot,
+  parseCheckTimes, pacificMs, shiftMs, tempSlots, checkAlarmFor, alarmState, soundFor, recheckAlarm, parseRecheckMin, slotForReading,
 } from '../alarms/rules'
 
 const MIN = 60_000
@@ -41,23 +41,30 @@ describe('tempSlots', () => {
     expect(c.endMs).toBe(pacificMs('2026-12-04', '00:00'))
     expect(a.title).toBe('Walk-in temp check')
   })
-  it('each reading answers one check, in order, however early', () => {
+  it('an early reading answers the first check', () => {
     const [a, b, c] = tempSlots(walkIn, [{ time: '07:35' }], '2026-12-03')
     expect([a.done, b.done, c.done]).toEqual([true, false, false])
   })
-  it('two checks need two readings', () => {
+  it('two readings before 9:00 answer only the 9:00 check', () => {
     const two = { ...walkIn, checkTimes: ['09:00', '16:00'] }
-    expect(tempSlots(two, [{ time: '07:35' }, { time: '07:58' }], '2026-12-03').map(s => s.done)).toEqual([true, true])
-    expect(tempSlots(two, [{ time: '10:20' }], '2026-12-03').map(s => s.done)).toEqual([true, false])
-    expect(tempSlots(two, [], '2026-12-03').map(s => s.done)).toEqual([false, false])
+    expect(tempSlots(two, [{ time: '07:35' }, { time: '07:58' }], '2026-12-03').map(s => s.done)).toEqual([true, false])
+  })
+  it('a reading after 9:00 answers the 16:00 check once 9:00 is done', () => {
+    const two = { ...walkIn, checkTimes: ['09:00', '16:00'] }
+    expect(tempSlots(two, [{ time: '07:35' }, { time: '10:20' }], '2026-12-03').map(s => s.done)).toEqual([true, true])
+  })
+  it('a late reading answers its own open check first', () => {
+    const two = { ...walkIn, checkTimes: ['09:00', '16:00'] }
+    expect(tempSlots(two, [{ time: '09:20' }], '2026-12-03').map(s => s.done)).toEqual([true, false])
+    expect(tempSlots(two, [{ time: '15:50' }], '2026-12-03').map(s => s.done)).toEqual([false, true])
   })
 })
 
-describe('nextOpenSlot', () => {
-  it('a new reading answers the earliest open check', () => {
+describe('slotForReading', () => {
+  it('a new reading goes to the open check it belongs to', () => {
     const slots = tempSlots(walkIn, [{ time: '08:00' }], '2026-12-03')
-    expect(nextOpenSlot(slots)!.at).toBe('15:00')
-    expect(nextOpenSlot(slots.map(s => ({ ...s, done: true })))).toBeNull()
+    expect(slotForReading(slots, pacificMs('2026-12-03', '08:30'))).toBeNull()
+    expect(slotForReading(slots, pacificMs('2026-12-03', '11:00'))!.at).toBe('15:00')
   })
 })
 
