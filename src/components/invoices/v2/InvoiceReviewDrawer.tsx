@@ -550,6 +550,11 @@ export function InvoiceReviewDrawer({
   const [supplierComboOpen, setSupplierComboOpen] = useState(false)
   const [supplierSearch,    setSupplierSearch]    = useState('')
   const [allSuppliers, setAllSuppliers] = useState<Array<{ id: string; name: string }>>([])
+  // Read inside the supplier PATCH reply, where a just-created supplier is
+  // already in the list but not yet in this render's closure.
+  const allSuppliersRef = useRef(allSuppliers)
+  allSuppliersRef.current = allSuppliers
+  const refreshSessionRef = useRef<((id: string) => Promise<boolean>) | null>(null)
 
   const loadSuppliers = useCallback(async () => {
     if (allSuppliers.length > 0) return
@@ -559,32 +564,43 @@ export function InvoiceReviewDrawer({
     } catch {}
   }, [allSuppliers.length])
 
-  const handleLinkSupplier = useCallback(async (supplierId: string) => {
+  // Link (or clear) the invoice's supplier. The header shows the choice at once;
+  // the PATCH reply then becomes the session's own supplier, so every offer
+  // lookup, the reprice count and "vs last Sysco invoice" follow the pick
+  // straight away. A refusal puts the old supplier back. Clearing sends null so
+  // the server drops the learned alias too — the OCR name stops resolving to the
+  // wrong supplier next time, and the SupplierLinkCard comes back.
+  const setSessionSupplier = useCallback(async (supplierId: string | null) => {
     if (!session) return
+    const prevId = linkedSupplierId
+    const prevSupplier = session.supplier ?? null
+    const prevSessionId = session.supplierId
     setLinkedSupplierId(supplierId)
     setSupplierComboOpen(false)
     setSupplierSearch('')
-    await fetch(`/api/invoices/sessions/${session.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ supplierId }),
-    })
-  }, [session])
+    try {
+      const res = await fetch(`/api/invoices/sessions/${session.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supplierId }),
+      })
+      if (!res.ok) throw new Error()
+      const updated = await res.json().catch(() => null) as { supplierId?: string | null } | null
+      const nextId = updated && 'supplierId' in updated ? (updated.supplierId ?? null) : supplierId
+      const name = nextId ? allSuppliersRef.current.find(x => x.id === nextId)?.name ?? null : null
+      setLinkedSupplierId(nextId)
+      setSession(prev => (prev ? { ...prev, supplierId: nextId, supplier: nextId && name ? { name } : null } : prev))
+      // Pull the last prices from the newly linked supplier (and its offers).
+      void refreshSessionRef.current?.(session.id)
+    } catch {
+      setLinkedSupplierId(prevId)
+      setSession(prev => (prev ? { ...prev, supplierId: prevSessionId, supplier: prevSupplier } : prev))
+      setSaveStatus('error')
+    }
+  }, [session, linkedSupplierId])
 
-  // Clear an (often wrong auto-) linked supplier. Sends supplierId:null so the
-  // server drops the learned alias too — the OCR name stops resolving to the
-  // wrong supplier next time. Unlinking re-surfaces the SupplierLinkCard.
-  const handleClearSupplier = useCallback(async () => {
-    if (!session) return
-    setLinkedSupplierId(null)
-    setSupplierComboOpen(false)
-    setSupplierSearch('')
-    await fetch(`/api/invoices/sessions/${session.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ supplierId: null }),
-    })
-  }, [session])
+  const handleLinkSupplier  = useCallback((supplierId: string) => setSessionSupplier(supplierId), [setSessionSupplier])
+  const handleClearSupplier = useCallback(() => setSessionSupplier(null), [setSessionSupplier])
 
   const handleSessionRcChange = useCallback(async (rcId: string) => {
     if (!session) return
@@ -645,6 +661,7 @@ export function InvoiceReviewDrawer({
     if (!res.ok) throw new Error('Could not create supplier')
     const created = await res.json()
     setAllSuppliers(prev => [...prev, { id: created.id, name: created.name }])
+    allSuppliersRef.current = [...allSuppliersRef.current, { id: created.id, name: created.name }]
     await handleLinkSupplier(created.id)
   }, [session, handleLinkSupplier])
 
@@ -677,6 +694,7 @@ export function InvoiceReviewDrawer({
       return false /* ignore — stale session data stays on screen */
     }
   }, [])
+  refreshSessionRef.current = refreshSession
 
   useEffect(() => {
     if (!sessionId) { setSession(null); return }
