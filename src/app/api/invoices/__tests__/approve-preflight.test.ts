@@ -35,6 +35,8 @@ const cilLine = () => line({
   id: 'cil-line', rawDescription: 'CILANTRO CLEAN WASH FRES', matchedItemId: 'cil', matchedItem: cilantro,
   rawQty: '1', rawUnit: 'CS', rawUnitPrice: '9.5', rawLineTotal: '9.5', pricingMode: 'per_case',
   invoicePackQty: '1', invoicePackSize: '1', invoicePackUOM: 'LB',
+  // a confirmed link (tier 1 / hand-linked) — only those teach an alias
+  matchConfidence: 'HIGH', matchScore: 100,
 })
 
 // Cleveland Meats' bison: "15.775 @ $25", no unit anywhere on the line.
@@ -121,7 +123,10 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/rc-scope', () => ({ assertRcWritable: async () => {} }))
 vi.mock('@/lib/supplier-matcher', () => ({ learnAlias: async () => {} }))
 const saveAliasCalls: Row[] = []
-vi.mock('@/lib/invoice-matcher', () => ({ saveAlias: async (a: Row) => { saveAliasCalls.push(a) } }))
+vi.mock('@/lib/invoice-matcher', async (importActual) => ({
+  ...(await importActual<typeof import('@/lib/invoice-matcher')>()),
+  saveAlias: async (a: Row) => { saveAliasCalls.push(a) },
+}))
 vi.mock('@/lib/recipeCosts', () => ({ propagatePrepCostChanges: async () => [] }))
 vi.mock('@/lib/recipe-costs', () => ({ recalculateRecipeCosts: async () => [] }))
 vi.mock('@/lib/primary-offer', () => ({ ensurePrimary: async () => {} }))
