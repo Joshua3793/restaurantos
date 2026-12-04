@@ -121,7 +121,7 @@ export function ReviewProgress({
         onChange={onSegment}
         options={[
           { value: 'all',     label: `All ${counts.all}` },
-          { value: 'issues',  label: `Issues ${counts.issues}` },
+          { value: 'issues',  label: `Problems ${counts.issues}` },
           { value: 'matched', label: `Matched ${counts.matched}` },
         ]}
       />

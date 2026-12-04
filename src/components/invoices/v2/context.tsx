@@ -10,6 +10,7 @@ import type { InvoiceTieOut } from '@/lib/invoice/calculations'
 import type { FilterKey, SortMode } from '@/lib/invoice/filters'
 import type { ResolveOpts } from '@/lib/invoice/resolution'
 import type { BlockedLine } from '@/lib/invoice/approve-outcome'
+import type { DefaultAction } from '@/lib/invoice/problems'
 
 export interface DrawerContextValue {
   // ── Server-sourced data ────────────────────────────────────────────────────
@@ -112,6 +113,9 @@ export interface DrawerContextValue {
 
   // ── "Keep the printed total" on a line whose qty × price disagrees ─────────
   acceptLineMath: (id: string) => void
+
+  // ── A problem row's one-tap answer ("Yes, it's Goats Cheese", "Accept new price") ──
+  runDefaultAction: (id: string, action: DefaultAction) => void
 
   // ── Active bbox for image highlight ────────────────────────────────────────
   activeBboxItemId: string | null     // which line card is expanded + has a bbox

@@ -9,7 +9,7 @@ import { X, Check, Loader2, AlertTriangle, ChevronUp, ChevronDown, ChevronLeft, 
 import { DrawerContext, type DrawerContextValue } from './context'
 import { LineItemCard } from './card'
 import { type InventorySearchResult, matchPatchFromResult, TieOutStrip, type HeaderMoneyPatch } from './composites'
-import { ActButton, IssueBadge } from './atoms'
+import { ActButton, IssueBadge, TOUCH_TARGET } from './atoms'
 import { ImpactStrip, ReviewProgress, SectionDivider, type ImpactMetric, type ReviewSegment } from './chrome'
 import { ImageViewerV2, type BBox } from './ImageViewer'
 import { useRc } from '@/contexts/RevenueCenterContext'
@@ -28,7 +28,7 @@ import {
   isUnlinked, hasMathCheck, hasDimensionConflict, needsTrustCheck,
 } from '@/lib/invoice/predicates'
 import {
-  lineUnresolved, isCharge, isBigPriceChange, hasInvalidRcSplit, approveBlockOf, unitCheckOf, hasApproveDecision,
+  lineUnresolved, isCharge, isBigPriceChange, approveBlockOf, unitCheckOf, hasApproveDecision,
   type SupplierRef, type ResolveOpts,
 } from '@/lib/invoice/resolution'
 import type { BlockedLine } from '@/lib/invoice/approve-outcome'
@@ -51,7 +51,14 @@ import { isShoutyName, SHOUTY_HINT } from '@/lib/alias-text'
 import {
   parseReviewState, serialiseReviewState, decisionSetsOf, reviewStateKey, type ReviewState,
 } from '@/lib/invoice/review-state'
-import { reviewSaveVerdict, REVIEW_SAVE_DEBOUNCE_MS } from '@/lib/invoice/review-ui'
+import {
+  reviewSaveVerdict, REVIEW_SAVE_DEBOUNCE_MS, tapEffectOf, bulkEffectOf, enterMeansNextProblem, matchedStartsFolded,
+  type TapEffect,
+} from '@/lib/invoice/review-ui'
+import {
+  problemLines, nextOpenProblem, bulkActions, bulkNeedsConfirm,
+  type BulkAction, type DefaultAction, type ProblemLine,
+} from '@/lib/invoice/problems'
 
 // ─── InvoiceHeader ─────────────────────────────────────────────────────────────
 
@@ -414,6 +421,67 @@ function toggleIn(set: Set<string>, id: string): Set<string> {
   return next
 }
 
+// ─── ProblemsHeader ────────────────────────────────────────────────────────────
+// "Problems (n)" with "Next problem ↵" and the bulk actions that apply right now,
+// each with its count. A bulk action over more than three lines asks one plain
+// question first, in place (never a browser pop-up).
+
+function ProblemsHeader({
+  open,
+  total,
+  bulk,
+  pendingBulk,
+  onBulk,
+  onConfirmBulk,
+  onCancelBulk,
+  onNext,
+}: {
+  open: number
+  total: number
+  bulk: BulkAction[]
+  pendingBulk: BulkAction | null
+  onBulk: (a: BulkAction) => void
+  onConfirmBulk: () => void
+  onCancelBulk: () => void
+  onNext?: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-2 pt-2 pb-1">
+      <div className="flex items-center gap-2.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-3">
+        <span className={`w-1.5 h-1.5 rounded-full ${open > 0 ? 'bg-red' : 'bg-green'}`} />
+        <span>Problems ({total})</span>
+        <span className="text-ink-4 font-medium normal-case tracking-normal">
+          · {open > 0 ? `${open} to decide` : 'all decided'}
+        </span>
+        <span className="flex-1 h-px bg-line" />
+        {onNext && (
+          <button
+            type="button"
+            onClick={onNext}
+            className={`normal-case tracking-normal inline-flex items-center gap-1.5 px-3 py-[6px] text-[12px] font-medium rounded-[7px] bg-ink text-paper hover:bg-ink-2 transition-colors ${TOUCH_TARGET}`}
+          >
+            Next problem
+            <span className="hidden lg:inline font-mono text-[9.5px] px-[5px] py-[1px] rounded bg-paper/15 text-bg">⏎</span>
+          </button>
+        )}
+      </div>
+      {pendingBulk ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gold bg-gold-soft px-3 py-2 text-[12.5px] text-ink-2" role="alert">
+          <span className="flex-1 min-w-[200px]">{pendingBulk.confirm}</span>
+          <ActButton variant="primary" onClick={onConfirmBulk}>Yes, do all {pendingBulk.ids.length}</ActButton>
+          <ActButton onClick={onCancelBulk}>Cancel</ActButton>
+        </div>
+      ) : bulk.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {bulk.map(a => (
+            <ActButton key={a.kind} onClick={() => onBulk(a)}>{a.label}</ActButton>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── DrawerFooter ──────────────────────────────────────────────────────────────
 // Commits, doesn't decide (mock §4). Left = a plain-English summary of exactly
 // what approving writes; right = Reject + the one ink-on-gold Approve & post.
@@ -732,6 +800,9 @@ export function InvoiceReviewDrawer({
   const [reviewSegment,      setReviewSegment]      = useState<ReviewSegment>('all')
   const [supplierSkipped,    setSupplierSkipped]    = useState(false)
   const [bannerDismissed,    setBannerDismissed]    = useState(false)
+  const [matchedFolded,      setMatchedFolded]      = useState(false)
+  // A bulk action over more than three lines waits for one plain "Yes".
+  const [pendingBulk,        setPendingBulk]        = useState<BulkAction | null>(null)
   // Snapshot of which lines needed attention at load — the stable denominator
   // for the "X of N resolved" progress bar.
   const [initialAttention,   setInitialAttention]   = useState<{ lineIds: Set<string>; supplier: boolean }>({ lineIds: new Set(), supplier: false })
@@ -809,18 +880,11 @@ export function InvoiceReviewDrawer({
     if (initializedSessionRef.current === session.id) return // refetch — keep progress
     initializedSessionRef.current = session.id
     const loadRef: SupplierRef = { supplierId: session.supplierId, supplierName: session.supplierName, canonicalName: session.supplier?.name ?? null }
-    const toExpand = new Set(
-      session.scanItems
-        .filter(i => !isCharge(i) && (isUnlinked(i) || hasMathCheck(i) || hasDimensionConflict(i) || isBridgeable(i) || hasApproveDecision(i, {}, loadRef)))
-        .map(i => i.id),
-    )
-    setExpandedLineIds(toExpand)
     setEditedLines(new Map())
     setActiveFilters(new Set())
     setSortMode('invoice')
     setPickingLinkForId(null)
     setServerBlocks(new Map())
-    setActiveBboxItemId(null)
     setMobileTab('review')
     setReviewSegment('all')
     setSupplierSkipped(false)
@@ -842,6 +906,20 @@ export function InvoiceReviewDrawer({
     reviewSaveStoppedRef.current = false
     pendingReviewRef.current = null
     setReviewSeededFor(session.id)
+
+    // Problems first: every problem row carries its one-tap answer folded, and
+    // only the first open problem starts open. Matched lines fold away on a
+    // tablet in portrait (below 1024 px) and stay listed on a desktop.
+    const seededOpts = (id: string): ResolveOpts => ({
+      priceAck: seeded.priceAck.has(id), confAck: seeded.confAck.has(id), receiveOnly: seeded.receiveOnly.has(id),
+      unitConfirmed: seeded.unitConfirmed.has(id), mathAccepted: seeded.mathAccepted.has(id), serverBlock: null,
+    })
+    const firstOpen = nextOpenProblem(problemLines(session.scanItems, seededOpts, loadRef), null)
+    setExpandedLineIds(firstOpen ? new Set([firstOpen]) : new Set())
+    if (firstOpen) setActiveBboxItemId(firstOpen)
+    focusedIdRef.current = firstOpen
+    setMatchedFolded(typeof window !== 'undefined' && matchedStartsFolded(window.innerWidth))
+    setPendingBulk(null)
     // Load the directory so the header supplier chip can show the linked
     // supplier's real name (not just the OCR text) and offer re-assignment.
     void loadSuppliers()
@@ -917,13 +995,21 @@ export function InvoiceReviewDrawer({
   const openSessionId = session?.id ?? null
   useEffect(() => () => { if (openSessionId) flushReviewProgress() }, [openSessionId, flushReviewProgress])
 
-  const lineIsAttention = useCallback((i: ScanItem) =>
-    isUnlinked(i) || hasDimensionConflict(i) || isBridgeable(i) || hasMathCheck(i) || isBigPriceChange(i, sessionSupplierRef) || needsTrustCheck(i) || hasInvalidRcSplit(i, sessionSupplierRef)
-    // A line approve would refuse, or a price ~1,000× off — the same decision the preflight runs.
-    || hasApproveDecision(i, optsFor(i.id), sessionSupplierRef),
-  [sessionSupplierRef, optsFor])
+  // Problems first (problems.ts): the lines lineReasons lists anything for — the
+  // same reasons the card, the progress bar and the Approve gate read — most
+  // urgent first, each with its one-tap answer. A settled line stays where it was,
+  // ticked green.
+  const problems = useMemo<ProblemLine[]>(
+    () => problemLines(effectiveLines, optsFor, sessionSupplierRef),
+    [effectiveLines, optsFor, sessionSupplierRef],
+  )
+  const bulk = useMemo<BulkAction[]>(
+    () => bulkActions(effectiveLines, optsFor, sessionSupplierRef),
+    [effectiveLines, optsFor, sessionSupplierRef],
+  )
 
-  // Group lines into the mock's three sections + per-line invoice numbering.
+  // Group lines: problems (in problem order), matched, and other (skipped/charges),
+  // with per-line invoice numbering.
   const sections = useMemo(() => {
     const active  = effectiveLines.filter(i => !isCharge(i))
     const charges = effectiveLines.filter(i => isCharge(i))
@@ -932,14 +1018,17 @@ export function InvoiceReviewDrawer({
     const displayNo = new Map<string, number>()
     ordered.forEach((i, idx) => displayNo.set(i.id, idx + 1))
     orderedCharges.forEach((i, idx) => displayNo.set(i.id, ordered.length + idx + 1))
+    const byId = new Map(ordered.map(i => [i.id, i]))
+    const problemIds = new Set(problems.map(p => p.id))
     return {
-      attention: ordered.filter(lineIsAttention),
-      matched:   ordered.filter(i => !lineIsAttention(i)),
+      attention: problems.map(p => byId.get(p.id)).filter((i): i is ScanItem => !!i),
+      matched:   ordered.filter(i => !problemIds.has(i.id)),
       charges:   orderedCharges,
       displayNo,
       activeCount: active.length,
+      problemById: new Map(problems.map(p => [p.id, p])),
     }
-  }, [effectiveLines, lineIsAttention])
+  }, [effectiveLines, problems])
 
   const supplierNeedsLink = !linkedSupplierId && !supplierSkipped
 
@@ -957,9 +1046,8 @@ export function InvoiceReviewDrawer({
 
   // Approve gate — computed over CURRENT state so edits that introduce a new
   // issue re-block approval (the snapshot above only fixes the progress total).
-  const currentlyUnresolved =
-    sections.attention.filter(i => lineUnresolved(i, optsFor(i.id), sessionSupplierRef)).length +
-    (supplierNeedsLink && initialAttention.supplier ? 1 : 0)
+  const openProblemCount = problems.filter(p => p.open).length
+  const currentlyUnresolved = openProblemCount + (supplierNeedsLink && initialAttention.supplier ? 1 : 0)
   const canApprove = currentlyUnresolved === 0
   // Lines the approve preflight refused that still need the reviewer's decision.
   const serverBlockedOpen = [...serverBlocks.keys()].filter(id => {
@@ -1181,6 +1269,44 @@ export function InvoiceReviewDrawer({
     setMathAcceptedLines(prev => new Set(prev).add(id))
   }, [])
 
+  // ── One-tap answers and bulk actions (review-ui.ts) ─────────────────────────
+  // Both make exactly the change the line's own buttons make.
+  const applyEffect = useCallback((id: string, eff: TapEffect) => {
+    switch (eff.type) {
+      case 'patch': updateLine(id, eff.patch); return
+      case 'decide': {
+        const add = (prev: Set<string>) => (prev.has(id) ? prev : new Set(prev).add(id))
+        if (eff.decision === 'price') setAcknowledgedPriceLines(add)
+        else if (eff.decision === 'conf') setAcknowledgedConfLines(add)
+        else if (eff.decision === 'math') setMathAcceptedLines(add)
+        else setReceiveOnlyLines(add)
+        return
+      }
+      case 'link':
+        setPickingLinkForId(id)
+        toggleExpand(id, true)
+        return
+      default:
+        toggleExpand(id, true)
+    }
+  }, [updateLine, toggleExpand])
+
+  const runDefaultAction = useCallback((id: string, action: DefaultAction) => {
+    const line = effectiveLines.find(l => l.id === id)
+    if (line) applyEffect(id, tapEffectOf(action, line))
+  }, [effectiveLines, applyEffect])
+
+  const runBulk = useCallback((action: BulkAction) => {
+    const eff = bulkEffectOf(action.kind)
+    for (const id of action.ids) applyEffect(id, eff)
+    setPendingBulk(null)
+  }, [applyEffect])
+
+  const requestBulk = useCallback((action: BulkAction) => {
+    if (bulkNeedsConfirm(action.ids.length)) setPendingBulk(action)
+    else runBulk(action)
+  }, [runBulk])
+
   // ── Printed header money (the "does it add up" strip) ────────────────────────
   // Optimistic, reverted if the server says no. Saved straight away (not with the
   // line debounce) — approve re-reads the session to check the totals.
@@ -1352,11 +1478,34 @@ export function InvoiceReviewDrawer({
   const visibleIdsRef = useRef<string[]>([])
   const focusedIdRef  = useRef<string | null>(null)
 
+  const problemIdsRef = useRef<Set<string>>(new Set())
+  problemIdsRef.current = new Set(problems.map(p => p.id))
+
   const focusLine = useCallback((id: string) => {
     focusedIdRef.current = id
     scrollPendingRef.current = id
+    // J/K walk every line: reaching a folded matched line opens the fold.
+    if (!problemIdsRef.current.has(id)) setMatchedFolded(false)
     toggleExpand(id, true)
   }, [toggleExpand])
+
+  // "Next problem": the next line still waiting for a decision (wrapping round),
+  // opened and scrolled to. The line you leave folds back if it is settled.
+  const goNextProblem = useCallback(() => {
+    const next = nextOpenProblem(problems, focusedIdRef.current)
+    if (!next) return
+    const leaving = focusedIdRef.current
+    if (leaving && leaving !== next && !problems.find(p => p.id === leaving)?.open) {
+      setExpandedLineIds(prev => {
+        if (!prev.has(leaving)) return prev
+        const n = new Set(prev)
+        n.delete(leaving)
+        return n
+      })
+    }
+    if (reviewSegment === 'matched') setReviewSegment('all')
+    focusLine(next)
+  }, [problems, reviewSegment, focusLine])
 
   useEffect(() => {
     const reviewing = !!session && !approved && !approving
@@ -1383,6 +1532,11 @@ export function InvoiceReviewDrawer({
         return
       }
       if (typing) return
+      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && enterMeansNextProblem(t ? { tagName: t.tagName, isContentEditable: t.isContentEditable, role: t.getAttribute('role') } : null)) {
+        e.preventDefault()
+        goNextProblem()
+        return
+      }
       if (e.key === 'r' || e.key === 'R') { e.preventDefault(); handleReject(); return }
       if (e.key === '[' && navPrev) { e.preventDefault(); navPrev(); return }
       if (e.key === ']' && navNext) { e.preventDefault(); navNext(); return }
@@ -1400,7 +1554,7 @@ export function InvoiceReviewDrawer({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, canApprove, mayApprove, navPrev, navNext, focusLine, onClose]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, canApprove, mayApprove, navPrev, navNext, focusLine, goNextProblem, onClose]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the J/K navigation order in sync with what's actually rendered.
   useEffect(() => {
@@ -1601,6 +1755,7 @@ export function InvoiceReviewDrawer({
     toggleReceiveOnly,
     toggleUnitConfirmed,
     acceptLineMath,
+    runDefaultAction,
     activeBboxItemId,
     showLineOnImage,
     toggleFilter,
@@ -1611,7 +1766,7 @@ export function InvoiceReviewDrawer({
     receiveOnlyLines, unitConfirmedLines, serverBlocks, mathAcceptedLines, optsFor, tieOut,
     getEffectiveLine, getItemRc, updateLine, clearLineEdits, linkExistingItem, toggleExpand,
     setLineRc, bridgeAndReceiveAsCount, setItemDensity, acknowledgePrice, acknowledgeConf,
-    toggleReceiveOnly, toggleUnitConfirmed, acceptLineMath, activeBboxItemId, showLineOnImage, toggleFilter,
+    toggleReceiveOnly, toggleUnitConfirmed, acceptLineMath, runDefaultAction, activeBboxItemId, showLineOnImage, toggleFilter,
   ])
 
   // ── Panel open/close animation ───────────────────────────────────────────────
@@ -1721,28 +1876,29 @@ export function InvoiceReviewDrawer({
               />
             )}
 
-            {/* Mobile tab bar — only shown on small screens when files exist */}
+            {/* Photo / lines tabs — below 1024 px (phones and an iPad in portrait)
+                the two take turns instead of squeezing side by side. */}
             {session.files.length > 0 && (
-              <div className="md:hidden flex border-b border-line shrink-0">
+              <div className="lg:hidden flex border-b border-line shrink-0">
                 <button
                   onClick={() => setMobileTab('review')}
-                  className={`flex-1 py-2.5 text-[13px] font-medium transition-colors ${
+                  className={`flex-1 py-2.5 min-h-[44px] text-[13px] font-medium transition-colors ${
                     mobileTab === 'review'
                       ? 'text-ink border-b-2 border-ink'
                       : 'text-ink-4'
                   }`}
                 >
-                  {creatingNewForItem ? 'New product' : 'Review items'}
+                  {creatingNewForItem ? 'New product' : `Lines${openProblemCount ? ` · ${openProblemCount} to decide` : ''}`}
                 </button>
                 <button
                   onClick={() => setMobileTab('image')}
-                  className={`flex-1 py-2.5 text-[13px] font-medium transition-colors ${
+                  className={`flex-1 py-2.5 min-h-[44px] text-[13px] font-medium transition-colors ${
                     mobileTab === 'image'
                       ? 'text-ink border-b-2 border-ink'
                       : 'text-ink-4'
                   }`}
                 >
-                  Invoice image
+                  Invoice photo
                 </button>
               </div>
             )}
@@ -1754,7 +1910,7 @@ export function InvoiceReviewDrawer({
               {/* ── Image viewer ───────────────────────────────────────────── */}
               {session.files.length > 0 && (
                 <>
-                  <div className={mobileTab === 'review' ? 'hidden md:contents' : 'contents'}>
+                  <div className={mobileTab === 'review' ? 'hidden lg:contents' : 'contents'}>
                     <ImageViewerV2
                       files={session.files}
                       activeBbox={activeBbox}
@@ -1769,13 +1925,13 @@ export function InvoiceReviewDrawer({
                       }
                     />
                   </div>
-                  <div className="hidden md:block w-px bg-line shrink-0" />
+                  <div className="hidden lg:block w-px bg-line shrink-0" />
                 </>
               )}
 
               {/* ── Review panel ───────────────────────────────────────────── */}
-              <div className={`relative flex flex-col flex-1 min-w-0 min-h-0 md:flex-none md:w-[680px] overflow-hidden ${
-                session.files.length > 0 && mobileTab === 'image' ? 'hidden md:flex' : 'flex'
+              <div className={`relative flex flex-col flex-1 min-w-0 min-h-0 lg:flex-none lg:w-[560px] xl:w-[680px] overflow-hidden ${
+                session.files.length > 0 && mobileTab === 'image' ? 'hidden lg:flex' : 'flex'
               }`}>
                 {/* Review progress + segmented filter */}
                 <ReviewProgress
@@ -1788,13 +1944,19 @@ export function InvoiceReviewDrawer({
 
                 {/* Line item list — grouped by section */}
                 <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-[18px] pt-3 pb-10 scroll-pt-3 flex flex-col gap-1.5 [&>*]:shrink-0">
-                  {/* Needs your attention */}
+                  {/* Problems — lines waiting for a decision, most urgent first,
+                      each with its one-tap answer on the folded row. */}
                   {(reviewSegment === 'all' || reviewSegment === 'issues') && (sections.attention.length > 0 || supplierNeedsLink) && (
                     <>
-                      <SectionDivider
-                        tone="red"
-                        label="Needs your attention"
-                        count={`${sections.attention.length + (supplierNeedsLink ? 1 : 0)} item${sections.attention.length + (supplierNeedsLink ? 1 : 0) !== 1 ? 's' : ''}`}
+                      <ProblemsHeader
+                        open={openProblemCount + (supplierNeedsLink ? 1 : 0)}
+                        total={sections.attention.length + (supplierNeedsLink ? 1 : 0)}
+                        bulk={bulk}
+                        pendingBulk={pendingBulk}
+                        onBulk={requestBulk}
+                        onConfirmBulk={() => { if (pendingBulk) runBulk(pendingBulk) }}
+                        onCancelBulk={() => setPendingBulk(null)}
+                        onNext={openProblemCount > 0 ? goNextProblem : undefined}
                       />
                       {supplierNeedsLink && (
                         <SupplierLinkCard
@@ -1810,18 +1972,40 @@ export function InvoiceReviewDrawer({
                         />
                       )}
                       {sections.attention.map(i => (
-                        <LineItemCard key={i.id} lineId={i.id} displayNo={sections.displayNo.get(i.id) ?? 0} />
+                        <LineItemCard
+                          key={i.id}
+                          lineId={i.id}
+                          displayNo={sections.displayNo.get(i.id) ?? 0}
+                          problem={sections.problemById.get(i.id) ?? null}
+                        />
                       ))}
                     </>
                   )}
 
-                  {/* Auto-matched */}
+                  {/* Matched — dense rows; folded by default on a tablet in portrait. */}
                   {(reviewSegment === 'all' || reviewSegment === 'matched') && sections.matched.length > 0 && (
                     <>
-                      <SectionDivider tone="green" label="Auto-matched" count={`${sections.matched.length} line${sections.matched.length !== 1 ? 's' : ''}`} />
-                      {sections.matched.map(i => (
-                        <LineItemCard key={i.id} lineId={i.id} displayNo={sections.displayNo.get(i.id) ?? 0} />
-                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setMatchedFolded(v => !v)}
+                        aria-expanded={reviewSegment === 'matched' || !matchedFolded}
+                        className={`flex items-center gap-2.5 pt-2 pb-1 w-full text-left font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-3 ${TOUCH_TARGET}`}
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-green" />
+                        <span>Matched ({sections.matched.length})</span>
+                        <span className="text-ink-4 font-medium normal-case tracking-normal">
+                          {reviewSegment !== 'matched' && matchedFolded ? '· tap to show' : '· nothing to decide'}
+                        </span>
+                        <span className="flex-1 h-px bg-line" />
+                        <ChevronDown size={13} className={`text-ink-4 transition-transform ${reviewSegment !== 'matched' && matchedFolded ? '' : 'rotate-180'}`} />
+                      </button>
+                      {(reviewSegment === 'matched' || !matchedFolded) && (
+                        <div className="flex flex-col gap-1">
+                          {sections.matched.map(i => (
+                            <LineItemCard key={i.id} lineId={i.id} displayNo={sections.displayNo.get(i.id) ?? 0} dense />
+                          ))}
+                        </div>
+                      )}
                     </>
                   )}
 
@@ -2471,7 +2655,7 @@ function InvoiceLineFacts({ item, hasImage, onShowOnInvoice }: {
           <button
             type="button"
             onClick={onShowOnInvoice}
-            className={`shrink-0 inline-flex items-center gap-1 text-[12px] font-medium text-gold-2 hover:text-gold transition-colors ${item.bbox ? '' : 'md:hidden'}`}
+            className={`shrink-0 inline-flex items-center gap-1 text-[12px] font-medium text-gold-2 hover:text-gold transition-colors ${item.bbox ? '' : 'lg:hidden'}`}
           >
             <Eye size={13} /> {item.bbox ? 'Show on invoice' : 'See invoice'}
           </button>
