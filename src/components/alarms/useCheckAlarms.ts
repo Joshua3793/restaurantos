@@ -52,7 +52,7 @@ function plan(alarms: Alarm[]): Planned[] {
     ]
     moments.forEach(([ms, title], n) => {
       if (ms >= a.endMs) return
-      out.push({ id: notificationId(a.key, n), title, body: `${what} to stop this alarm.`, at: new Date(ms), extra: { kind: NOTIFY_KIND, key: a.key }, sig: `${ms}|${title}` })
+      out.push({ id: notificationId(a.key, n), title, body: `${what} to stop this alarm.`, at: new Date(ms), extra: { kind: NOTIFY_KIND, key: a.key, href: a.href }, sig: `${ms}|${title}` })
     })
   }
   return out
