@@ -120,3 +120,36 @@ export function lastPriceText(c: LastPriceCompare, supplierName: string | null):
   if (c.direction === 'same') return `Same as ${tail}`
   return `${c.direction === 'up' ? '↑' : '↓'}${Math.abs(c.pct).toFixed(Math.abs(c.pct) < 10 ? 1 : 0)}% vs ${tail}`
 }
+
+// ── Lines approved as "receive, keep the old price" ──────────────────────────
+// Approve does not mark such a line on its scan row — it is approved and its
+// quantity frozen exactly like a priced line, only no offer, item price or
+// price alert is written. The one record of it is the approve note on the
+// session (buildApproveNote in approve-note.ts): "N line(s) was/were received
+// without a price change: <item> — <reason>; …. The stock is in; …". Its
+// printed price was never accepted, so it must not be "the last price from
+// this supplier" — the GET skips the line and falls back to the one before.
+
+const RECEIVED_WITHOUT_PRICE = /\b(?:was|were) received without a price change: (.+?)\. The stock is in;/
+
+/** The item names (lower-case) an approve note says were received with their
+ *  price left as it was. Empty when the note says nothing of the kind. */
+export function receivedWithoutPriceNames(note: string | null | undefined): Set<string> {
+  const out = new Set<string>()
+  const m = note ? RECEIVED_WITHOUT_PRICE.exec(note) : null
+  if (!m) return out
+  for (const entry of m[1].split('; ')) {
+    const name = entry.split(' — ')[0]?.trim().toLowerCase()
+    if (name) out.add(name)
+  }
+  return out
+}
+
+/** True when this approved line's price was NOT taken (receive, keep old price). */
+export function keptOldPrice(note: string | null | undefined, itemName: string | null | undefined, rawDescription?: string | null): boolean {
+  const names = receivedWithoutPriceNames(note)
+  if (names.size === 0) return false
+  const a = itemName?.trim().toLowerCase()
+  const b = rawDescription?.trim().toLowerCase()
+  return (!!a && names.has(a)) || (!!b && names.has(b))
+}

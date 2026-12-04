@@ -56,7 +56,7 @@ import {
   parseReviewState, serialiseReviewState, decisionSetsOf, reviewStateKey, type ReviewState,
 } from '@/lib/invoice/review-state'
 import {
-  reviewSaveVerdict, REVIEW_SAVE_DEBOUNCE_MS, tapEffectOf, bulkEffectOf, enterMeansNextProblem, matchedStartsFolded,
+  reviewSaveVerdict, reviewSaveRetryIn, REVIEW_NOT_SAVED_TEXT, REVIEW_SAVE_DEBOUNCE_MS, tapEffectOf, bulkEffectOf, enterMeansNextProblem, matchedStartsFolded,
   type TapEffect,
 } from '@/lib/invoice/review-ui'
 import {
@@ -472,7 +472,7 @@ function ProblemsHeader({
       {pendingBulk ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gold bg-gold-soft px-3 py-2 text-[12.5px] text-ink-2" role="alert">
           <span className="flex-1 min-w-[200px]">{pendingBulk.confirm}</span>
-          <ActButton variant="primary" onClick={onConfirmBulk}>Yes, do all {pendingBulk.ids.length}</ActButton>
+          <ActButton variant="primary" onClick={onConfirmBulk}>{pendingBulk.ids.length === 1 ? 'Yes' : `Yes, do all ${pendingBulk.ids.length}`}</ActButton>
           <ActButton onClick={onCancelBulk}>Cancel</ActButton>
         </div>
       ) : bulk.length > 0 && (
@@ -501,6 +501,7 @@ function DrawerFooter({
   onApprove,
   onReject,
   saveStatus,
+  reviewUnsaved,
 }: {
   priceWrites: number
   newItems: number
@@ -517,6 +518,8 @@ function DrawerFooter({
   onApprove: () => void
   onReject: () => void
   saveStatus: 'idle' | 'saving' | 'error'
+  /** Review decisions the server does not have yet. */
+  reviewUnsaved: boolean
 }) {
   const parts: string[] = []
   parts.push(`${priceWrites} price${priceWrites !== 1 ? 's' : ''} to inventory`)
@@ -546,6 +549,7 @@ function DrawerFooter({
           <span className="inline-flex items-center gap-1.5"><span className="w-[5px] h-[5px] rounded-full bg-gold" /> Reversible — re-open any time</span>
           {saveStatus === 'saving' && <span className="inline-flex items-center gap-1 text-ink-4"><Loader2 size={11} className="animate-spin" /> saving</span>}
           {saveStatus === 'error'  && <span className="inline-flex items-center gap-1 text-red"><AlertTriangle size={11} /> save failed</span>}
+          {reviewUnsaved && <span className="text-ink-4" role="status">{REVIEW_NOT_SAVED_TEXT}</span>}
         </div>
       </div>
       <div className="flex gap-2 w-full sm:w-auto sm:shrink-0">
@@ -847,9 +851,18 @@ export function InvoiceReviewDrawer({
   const reviewSaveStoppedRef  = useRef(false)
   const pendingReviewRef      = useRef<{ sid: string; state: ReviewState; key: string } | null>(null)
   const reviewTimerRef        = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const reviewRetryTimerRef   = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** Decisions made that the server does not have yet ("Not saved — will retry"). */
+  const [reviewUnsaved, setReviewUnsaved] = useState(false)
 
-  const flushReviewProgress = useCallback(() => {
+  // Not saved (dropped connection, server error) → the decisions stay pending:
+  // every later change sends them again, and a dropped connection is retried
+  // once on its own after ~3 s. No column yet (503) → memory only, quietly.
+  // Out of review (409) → stop.
+  const flushReviewProgressRef = useRef<(retried?: boolean) => void>(() => {})
+  const flushReviewProgress = useCallback((retried = false) => {
     if (reviewTimerRef.current) { clearTimeout(reviewTimerRef.current); reviewTimerRef.current = null }
+    if (reviewRetryTimerRef.current) { clearTimeout(reviewRetryTimerRef.current); reviewRetryTimerRef.current = null }
     const p = pendingReviewRef.current
     pendingReviewRef.current = null
     if (!p || reviewSaveStoppedRef.current) return
@@ -869,10 +882,26 @@ export function InvoiceReviewDrawer({
       // A late reply for an invoice that is no longer open changes nothing.
       if (initializedSessionRef.current !== p.sid) return
       const verdict = reviewSaveVerdict(status)
-      if (verdict === 'saved') lastSavedReviewKeyRef.current = p.key
-      else if (verdict === 'stop') reviewSaveStoppedRef.current = true
+      if (verdict === 'saved') {
+        lastSavedReviewKeyRef.current = p.key
+        if (!pendingReviewRef.current) setReviewUnsaved(false)
+        return
+      }
+      if (verdict === 'memory' || verdict === 'stop') {
+        reviewSaveStoppedRef.current = true
+        setReviewUnsaved(false)
+        return
+      }
+      setReviewUnsaved(true)
+      const wait = reviewSaveRetryIn(status, retried)
+      // A newer change already waiting will carry these decisions with it.
+      if (wait !== null && !pendingReviewRef.current) {
+        pendingReviewRef.current = p
+        reviewRetryTimerRef.current = setTimeout(() => flushReviewProgressRef.current(true), wait)
+      }
     })()
   }, [])
+  flushReviewProgressRef.current = flushReviewProgress
 
   // ── "Add as a supplier instead" lookup for the Create-New modal ─────────────
   // Fires once per line the moment the modal opens. `cancelled` covers both an
@@ -912,7 +941,7 @@ export function InvoiceReviewDrawer({
 
     // The decisions a reviewer already made on this invoice (saved as they were
     // made), so a lead's half-done review is still there when the manager opens it.
-    // A "Keep the printed total" only comes back while the line's numbers match.
+    // Each decision only comes back while its line (item, numbers, units) still matches.
     const byId = new Map(session.scanItems.map(i => [i.id, i]))
     const stored = parseReviewState(session.reviewState ?? null, new Set(byId.keys()))
     const seeded = decisionSetsOf(stored, id => byId.get(id))
@@ -925,6 +954,7 @@ export function InvoiceReviewDrawer({
     lastSavedReviewKeyRef.current = reviewStateKey(stored)
     reviewSaveStoppedRef.current = false
     pendingReviewRef.current = null
+    setReviewUnsaved(false)
     setReviewSeededFor(session.id)
 
     // Problems first: every problem row carries its one-tap answer folded, and
@@ -1006,9 +1036,14 @@ export function InvoiceReviewDrawer({
     }, id => byId.get(id))
     const key = reviewStateKey(state)
     if (reviewTimerRef.current) { clearTimeout(reviewTimerRef.current); reviewTimerRef.current = null }
-    if (key === lastSavedReviewKeyRef.current) { pendingReviewRef.current = null; return }
+    if (key === lastSavedReviewKeyRef.current) {
+      pendingReviewRef.current = null
+      if (reviewRetryTimerRef.current) { clearTimeout(reviewRetryTimerRef.current); reviewRetryTimerRef.current = null }
+      setReviewUnsaved(false)
+      return
+    }
     pendingReviewRef.current = { sid: session.id, state, key }
-    reviewTimerRef.current = setTimeout(flushReviewProgress, REVIEW_SAVE_DEBOUNCE_MS)
+    reviewTimerRef.current = setTimeout(() => flushReviewProgress(), REVIEW_SAVE_DEBOUNCE_MS)
   }, [
     session, reviewSeededFor, effectiveLines, acknowledgedPriceLines, acknowledgedConfLines, receiveOnlyLines,
     unitConfirmedLines, mathAcceptedLines, supplierSkipped, flushReviewProgress,
@@ -1108,9 +1143,15 @@ export function InvoiceReviewDrawer({
   )
   const queueIdx  = session ? reviewQueueIds.indexOf(session.id) : -1
   const queuePos  = { idx: queueIdx >= 0 ? queueIdx + 1 : 1, total: Math.max(reviewQueueIds.length, 1) }
-  const navPrev   = onNavigate && queueIdx > 0 ? () => onNavigate(reviewQueueIds[queueIdx - 1]) : undefined
-  const navNext   = onNavigate && queueIdx >= 0 && queueIdx < reviewQueueIds.length - 1
-    ? () => onNavigate(reviewQueueIds[queueIdx + 1]) : undefined
+  const navPrev   = useMemo(
+    () => (onNavigate && queueIdx > 0 ? () => onNavigate(reviewQueueIds[queueIdx - 1]) : undefined),
+    [onNavigate, queueIdx, reviewQueueIds],
+  )
+  const navNext   = useMemo(
+    () => (onNavigate && queueIdx >= 0 && queueIdx < reviewQueueIds.length - 1
+      ? () => onNavigate(reviewQueueIds[queueIdx + 1]) : undefined),
+    [onNavigate, queueIdx, reviewQueueIds],
+  )
 
   // ── Duplicate detection ─────────────────────────────────────────────────────
   const duplicateSessions = useMemo(() => {
@@ -1331,7 +1372,7 @@ export function InvoiceReviewDrawer({
   }, [applyEffect])
 
   const requestBulk = useCallback((action: BulkAction) => {
-    if (bulkNeedsConfirm(action.ids.length)) setPendingBulk(action)
+    if (bulkNeedsConfirm(action)) setPendingBulk(action)
     else runBulk(action)
   }, [runBulk])
 
@@ -1453,14 +1494,14 @@ export function InvoiceReviewDrawer({
       }
       if (res.status === 409 && (result.code === 'DUPLICATE' || result.duplicate) && !force) {
         setApproveSheet(mergeWarnings(accepted, [{
-          kind: 'duplicate', text: result.error ?? 'This invoice number was already scanned.',
+          kind: 'duplicate', text: result.error ?? 'This invoice number was already scanned.', source: 'server',
         }]))
         return
       }
       // The invoice doesn't add up to its printed total — the reviewer confirms it.
       if (res.status === 409 && result.code === 'TOTALS_OFF' && !totalsAcknowledged) {
         setApproveSheet(mergeWarnings(accepted, [{
-          kind: 'totals', text: result.error ?? 'This invoice does not add up to its printed total.',
+          kind: 'totals', text: result.error ?? 'This invoice does not add up to its printed total.', source: 'server',
         }]))
         return
       }
@@ -1500,6 +1541,14 @@ export function InvoiceReviewDrawer({
   }
 
   // ── Keyboard model (mock §6): Esc close · ⌘⏎ approve · R reject · J/K nav ────
+  // ⌘⏎ and R call through these refs, which always hold THIS render's handlers —
+  // the key listener is only re-attached when its own inputs change, so calling
+  // handleApprove directly would approve with the lines and decisions of an
+  // older render.
+  const handleApproveRef = useRef(handleApprove)
+  handleApproveRef.current = handleApprove
+  const handleRejectRef = useRef(handleReject)
+  handleRejectRef.current = handleReject
   const visibleIdsRef = useRef<string[]>([])
   const focusedIdRef  = useRef<string | null>(null)
 
@@ -1553,7 +1602,7 @@ export function InvoiceReviewDrawer({
       }
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault()
-        if (canApprove && mayApprove) handleApprove()
+        if (canApprove && mayApprove) void handleApproveRef.current()
         return
       }
       if (typing) return
@@ -1562,7 +1611,7 @@ export function InvoiceReviewDrawer({
         goNextProblem()
         return
       }
-      if (e.key === 'r' || e.key === 'R') { e.preventDefault(); handleReject(); return }
+      if (e.key === 'r' || e.key === 'R') { e.preventDefault(); void handleRejectRef.current(); return }
       if (e.key === '[' && navPrev) { e.preventDefault(); navPrev(); return }
       if (e.key === ']' && navNext) { e.preventDefault(); navNext(); return }
       if (e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1579,7 +1628,7 @@ export function InvoiceReviewDrawer({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, approveSheet, canApprove, mayApprove, navPrev, navNext, focusLine, goNextProblem, onClose]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, approveSheet, canApprove, mayApprove, navPrev, navNext, focusLine, goNextProblem, onClose])
 
   // Keep the J/K navigation order in sync with what's actually rendered.
   useEffect(() => {
@@ -2072,6 +2121,7 @@ export function InvoiceReviewDrawer({
                     onApprove={() => handleApprove()}
                     onReject={handleReject}
                     saveStatus={saveStatus}
+                    reviewUnsaved={reviewUnsaved}
                   />
                 ) : (
                   <div

@@ -59,17 +59,36 @@ export function bulkEffectOf(kind: BulkKind): TapEffect {
 }
 
 /**
- * What a reply to "save my review progress" means for the next save:
+ * What a reply to "save my review progress" means:
  *  - 'saved'  the server has it;
- *  - 'retry'  the network blinked — try again on the next change;
- *  - 'stop'   the server can't keep it (column not there yet, invoice no longer
- *             in review, refused) — carry on from memory, quietly.
+ *  - 'retry'  not saved (connection dropped, server error, refused for another
+ *             reason) — keep saving on every later change, and show "Not saved";
+ *  - 'memory' the column isn't there yet (503 REVIEW_STATE_UNAVAILABLE) — carry
+ *             on from memory, quietly, and stop sending;
+ *  - 'stop'   the invoice left review (409) — nothing left to save.
  */
-export function reviewSaveVerdict(status: number | 'network'): 'saved' | 'retry' | 'stop' {
+export type ReviewSaveVerdict = 'saved' | 'retry' | 'memory' | 'stop'
+
+export function reviewSaveVerdict(status: number | 'network'): ReviewSaveVerdict {
   if (status === 'network') return 'retry'
   if (status >= 200 && status < 300) return 'saved'
-  return 'stop'
+  if (status === 503) return 'memory'
+  if (status === 409) return 'stop'
+  return 'retry'
 }
+
+/** A save the network dropped is tried once more after this long, without
+ *  waiting for the next change. */
+export const REVIEW_SAVE_RETRY_MS = 3000
+
+/** When to send the same save again on its own (ms), or null to wait for the
+ *  next change. Only a dropped connection, and only once per save. */
+export function reviewSaveRetryIn(status: number | 'network', alreadyRetried: boolean): number | null {
+  return status === 'network' && !alreadyRetried ? REVIEW_SAVE_RETRY_MS : null
+}
+
+/** The small grey note by the footer while decisions are not on the server. */
+export const REVIEW_NOT_SAVED_TEXT = 'Not saved — will retry'
 
 /** How long decisions wait before they are saved (one save for a burst of taps). */
 export const REVIEW_SAVE_DEBOUNCE_MS = 500

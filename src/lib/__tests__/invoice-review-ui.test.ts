@@ -4,7 +4,8 @@
 import { describe, it, expect } from 'vitest'
 import type { ScanItem } from '@/components/invoices/types'
 import {
-  tapEffectOf, bulkEffectOf, reviewSaveVerdict, enterMeansNextProblem, matchedStartsFolded,
+  tapEffectOf, bulkEffectOf, reviewSaveVerdict, reviewSaveRetryIn, REVIEW_SAVE_RETRY_MS, REVIEW_NOT_SAVED_TEXT,
+  enterMeansNextProblem, matchedStartsFolded,
   CHARGE_PATCH, CONFIRM_SUGGESTION_PATCH, SKIP_PATCH,
 } from '@/lib/invoice/review-ui'
 
@@ -57,15 +58,22 @@ describe('bulk actions apply the same change as the one-tap answer', () => {
 })
 
 describe('saving review progress', () => {
-  it('2xx is saved; a dropped connection retries on the next change', () => {
-    expect(reviewSaveVerdict(200)).toBe('saved')
+  it('2xx is saved', () => expect(reviewSaveVerdict(200)).toBe('saved'))
+  it('a dropped connection or a server error keeps trying on later changes', () => {
     expect(reviewSaveVerdict('network')).toBe('retry')
+    expect(reviewSaveVerdict(500)).toBe('retry')
+    expect(reviewSaveVerdict(400)).toBe('retry')
   })
-  it('anything the server refuses — no column yet (503), out of review (409), bad shape (400) — falls back to memory', () => {
-    expect(reviewSaveVerdict(503)).toBe('stop')
+  it('no column yet (503) → memory only, quietly; out of review (409) → stop', () => {
+    expect(reviewSaveVerdict(503)).toBe('memory')
     expect(reviewSaveVerdict(409)).toBe('stop')
-    expect(reviewSaveVerdict(400)).toBe('stop')
-    expect(reviewSaveVerdict(500)).toBe('stop')
+  })
+  it('a dropped connection is sent again once after ~3 s; a server error waits for the next change', () => {
+    expect(reviewSaveRetryIn('network', false)).toBe(REVIEW_SAVE_RETRY_MS)
+    expect(REVIEW_SAVE_RETRY_MS).toBe(3000)
+    expect(reviewSaveRetryIn('network', true)).toBeNull()
+    expect(reviewSaveRetryIn(500, false)).toBeNull()
+    expect(REVIEW_NOT_SAVED_TEXT).toBe('Not saved — will retry')
   })
 })
 

@@ -86,6 +86,9 @@ export interface ApproveWarning {
   kind: ApproveWarningKind
   /** One plain sentence. */
   text: string
+  /** 'server' = the approve route itself refused with this (409). Only a
+   *  server-found duplicate may be overridden with `force`. */
+  source?: 'server'
 }
 
 const money = (n: number) => formatCurrency(n)
@@ -146,10 +149,15 @@ export function mergeWarnings(list: readonly ApproveWarning[], more: readonly Ap
   return out
 }
 
-/** The approve request flags a confirmed sheet sends. */
+/**
+ * The approve request flags a confirmed sheet sends. `force` skips the server's
+ * own duplicate check (same supplier + same number already APPROVED), so it is
+ * sent only after the SERVER answered 409 DUPLICATE and the reviewer accepted
+ * that warning — the drawer's own "already scanned" note is shown, never forced.
+ */
 export function approveFlagsFor(list: readonly ApproveWarning[]): { force: boolean; totalsAcknowledged: boolean } {
   return {
-    force: list.some(w => w.kind === 'duplicate'),
+    force: list.some(w => w.kind === 'duplicate' && w.source === 'server'),
     totalsAcknowledged: list.some(w => w.kind === 'totals'),
   }
 }

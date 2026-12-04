@@ -129,10 +129,21 @@ const NON_FOOD_WORDS = /\b(gloves?|nitrile|vinyl glove|detergent|bleach|sanitis\
 // Section names / category codes suppliers print for the same goods.
 const NON_FOOD_CATEGORY = /\b(chm|chem\w*|janitor\w*|dispos\w*|paper|supplies|smallwares?|equipment|cleaning)\b/i
 
-/** True when an unlinked line reads like a non-food supply (gloves, bleach, foil). */
+// Food words that can sit beside a non-food word: "STRAW MUSHROOM", "SPONGE
+// CAKE", "LADY FINGER SPONGE", "CLAM SHELLS" (seafood), "PASTA SHELLS", "TACO
+// SHELL", "FOIL-WRAPPED BUTTER". Any one of them means it might be food, and a
+// line that might be food is never offered for a blanket skip — a reviewer can
+// still skip it by hand.
+const FOOD_WORDS = /\b(mushrooms?|cakes?|sponge ?cakes?|lady ?fingers?|savoiardi|cheese\w*|clams?|mussels?|oysters?|scallops?|shrimps?|prawns?|crabs?|lobsters?|fish|salmon|tuna|cod|squid|octopus|pasta|shells? pasta|pasta shells?|conchiglie|taco|tortillas?|bread|buns?|biscuits?|cookies?|crackers?|chocolate|cocoa|cream|butter|milk|eggs?|flour|sugar|honey|syrup|jam|chicken|beef|pork|lamb|veal|duck|turkey|bacon|ham|sausages?|meat|fruit|berr(y|ies)|strawberr(y|ies)|apples?|lemons?|limes?|oranges?|tomato(es)?|potato(es)?|onions?|garlic|herbs?|basil|lettuce|greens|rice|noodles?|sauce|oil|vinegar|juice|nuts?|almonds?|peanuts?|beans?|corn|peppers?|salt|spices?|tea(?! ?towels?)|coffee|wine|beer|gelato|ice cream|yogh?urt|tofu|seaweed|nori|olives?)\b/i
+
+/** True when an unlinked line reads like a non-food supply (gloves, bleach, foil).
+ *  Never a line linked to an item (a suggestion included — a match to Goats
+ *  Cheese is food), and never one whose wording carries a food word. */
 export function looksNonFood(item: Pick<ScanItem, 'rawDescription' | 'matchedItemId' | 'action' | 'lineCategory'>): boolean {
   if (item.action === 'CHARGE' || item.action === 'SKIP') return false
-  if (item.matchedItemId && item.action !== 'PENDING') return false
+  if (item.matchedItemId) return false
+  const desc = item.rawDescription ?? ''
+  if (FOOD_WORDS.test(desc)) return false
   if (NON_FOOD_CATEGORY.test(item.lineCategory ?? '')) return true
-  return NON_FOOD_WORDS.test(item.rawDescription ?? '')
+  return NON_FOOD_WORDS.test(desc)
 }

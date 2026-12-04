@@ -13,7 +13,8 @@ import { deleteSession, RollbackRefused } from '@/lib/invoice/rollback-load'
 import { checkInvoicePatch } from '@/lib/invoice/patch-rules'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { parseReviewState, reviewStateShapeError, type ReviewState } from '@/lib/invoice/review-state'
-import { LAST_LINE_FIELDS, type LastSupplierLine } from '@/lib/invoice/last-supplier-price'
+import { clearReviewState, statusChangeClearsReview } from '@/lib/invoice/review-state-clear'
+import { LAST_LINE_FIELDS, keptOldPrice, type LastSupplierLine } from '@/lib/invoice/last-supplier-price'
 import { isIsoDay } from '@/lib/invoice-date-check'
 
 /** The reviewer's saved decisions, or null. Read on its own and forgiven: the
@@ -61,8 +62,10 @@ async function lastSupplierLines(session: {
       },
       select: {
         matchedItemId: true,
+        rawDescription: true,
+        matchedItem: { select: { itemName: true } },
         ...lastLineSelect,
-        session: { select: { id: true, invoiceDate: true, purchaseDate: true } },
+        session: { select: { id: true, invoiceDate: true, purchaseDate: true, errorMessage: true, parent: { select: { errorMessage: true } } } },
       },
       orderBy: [
         { session: { purchaseDate: { sort: 'desc', nulls: 'last' } } },
@@ -74,6 +77,11 @@ async function lastSupplierLines(session: {
     for (const r of rows) {
       if (!r.matchedItemId || out.has(r.matchedItemId)) continue
       if (r.rawUnitPrice == null && r.rate == null) continue
+      // "Receive the stock, keep the old price": its printed price was never
+      // taken, so it is not the last price — the one before it is.
+      // A kitchen copy (split clone) carries no note; its parent's says it.
+      const note = r.session.errorMessage ?? r.session.parent?.errorMessage ?? null
+      if (keptOldPrice(note, r.matchedItem?.itemName, r.rawDescription)) continue
       const rec = r as unknown as Record<string, unknown>
       const fields = Object.fromEntries(LAST_LINE_FIELDS.map(k => [k, str(rec[k])])) as Omit<LastSupplierLine, 'sessionId' | 'date'>
       out.set(r.matchedItemId, {
@@ -388,6 +396,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     },
   })
   if (headerCount === 0) return NextResponse.json({ error: 'This invoice changed while you were editing — reopen it and try again.' }, { status: 409 })
+  // Rejected, or back in review ("Review again" / un-reject): the decisions
+  // saved during the last review no longer apply. Its own guarded statement —
+  // a missing column must never fail the status change itself.
+  if (statusChangeClearsReview(current.status, body.status)) await clearReviewState(prisma, params.id)
   const session = await prisma.invoiceSession.findUnique({ where: { id: params.id } })
   return NextResponse.json(session)
 }

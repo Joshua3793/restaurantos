@@ -143,15 +143,26 @@ export interface BulkAction {
   kind: BulkKind
   ids: string[]
   label: string
-  /** The one plain sentence shown before acting on more than three lines. */
+  /** The one plain sentence shown before acting (see bulkNeedsConfirm). */
   confirm: string
 }
 
 /** Bulk acting on more than this many lines asks first. */
 export const BULK_CONFIRM_OVER = 3
 
-export function bulkNeedsConfirm(n: number): boolean {
-  return n > BULK_CONFIRM_OVER
+/** Whether a bulk action asks its one sentence first. "Skip all non-food"
+ *  always does, whatever the count: it is a guess from the wording, so the
+ *  reviewer reads the names before anything is skipped. */
+export function bulkNeedsConfirm(action: Pick<BulkAction, 'kind' | 'ids'>): boolean {
+  if (action.kind === 'skip-non-food') return true
+  return action.ids.length > BULK_CONFIRM_OVER
+}
+
+/** "GLOVE NITRILE LRG BLK, BLEACH 3.6L" — at most eight names, then "and N more". */
+export function lineNamesText(names: readonly string[], max = 8): string {
+  const clean = names.map(n => n.trim() || 'a line with no name')
+  if (clean.length <= max) return clean.join(', ')
+  return `${clean.slice(0, max).join(', ')} and ${clean.length - max} more`
 }
 
 const lines_ = (n: number) => `${n} line${n === 1 ? '' : 's'}`
@@ -166,14 +177,22 @@ export function bulkActions(
   const suggestions: string[] = []
   const nonFood: string[] = []
   const charges: string[] = []
+  const nonFoodNames: string[] = []
   for (const item of lines) {
     if (isCharge(item)) continue
     const reasons = lineReasons(item, optsFor(item.id), ref)
     if (reasons.some(r => r.kind === 'price' && !r.resolved)) prices.push(item.id)
-    if (isSuggestion(item)) suggestions.push(item.id)
-    else if (isUnlinked(item) && !isCreditScanLine(item)) {
+    // A credit or return line is never swept up by a bulk answer — each one is
+    // decided on its own line.
+    if (isCreditScanLine(item)) continue
+    if (isSuggestion(item)) {
+      // "BOTTLE DEPOSIT" suggested as an item is still a charge: it goes in the
+      // charges bucket, never confirmed as stock.
       if (looksLikeCharge(item)) charges.push(item.id)
-      else if (looksNonFood(item)) nonFood.push(item.id)
+      else suggestions.push(item.id)
+    } else if (isUnlinked(item)) {
+      if (looksLikeCharge(item)) charges.push(item.id)
+      else if (looksNonFood(item)) { nonFood.push(item.id); nonFoodNames.push(item.rawDescription ?? '') }
     }
   }
   const out: BulkAction[] = []
@@ -187,7 +206,7 @@ export function bulkActions(
   })
   if (nonFood.length) out.push({
     kind: 'skip-non-food', ids: nonFood, label: `Skip all non-food (${nonFood.length})`,
-    confirm: `Skip ${lines_(nonFood.length)} that look like cleaning or paper supplies? They stay on the bill but never go into stock.`,
+    confirm: `Skip ${nonFood.length === 1 ? 'this line' : `these ${nonFood.length} lines`} as non-food (on the bill, never into stock): ${lineNamesText(nonFoodNames)}?`,
   })
   if (charges.length) out.push({
     kind: 'mark-charges', ids: charges, label: `Mark all charges (${charges.length})`,

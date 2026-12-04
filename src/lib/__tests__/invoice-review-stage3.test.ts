@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest'
 import type { ScanItem } from '@/components/invoices/types'
 import type { ResolveOpts } from '@/lib/invoice/resolution'
 import {
-  parseReviewState, serialiseReviewState, decisionSetsOf, reviewStateShapeError, mathSignature, reviewStateKey,
+  parseReviewState, serialiseReviewState, decisionSetsOf, reviewStateShapeError, lineSignature, reviewStateKey,
   type DecisionSets,
 } from '@/lib/invoice/review-state'
 import { problemLines, nextOpenProblem, bulkActions, bulkNeedsConfirm } from '@/lib/invoice/problems'
@@ -69,38 +69,40 @@ describe('review state — the reviewer’s decisions, saved on the invoice', ()
     expect(back.supplierSkipped).toBe(true)
   })
 
-  it('"Keep the printed total" is dropped once the line’s numbers changed', () => {
+  it('every decision on a line is dropped once the line’s numbers changed', () => {
     const stored = serialiseReviewState(sets, id => lines.get(id))
     const back = decisionSetsOf(stored, id => (id === 'a' ? { rawQty: 3, rawUnitPrice: 9.5, rawLineTotal: 18 } : lines.get(id)))
     expect(back.mathAccepted.size).toBe(0)
-    expect(back.priceAck.has('a')).toBe(true)
+    expect(back.priceAck.has('a')).toBe(false)
+    expect(back.unitConfirmed.has('a')).toBe(false)
+    expect(back.confAck.has('b')).toBe(true)
   })
 
   it('ignores lines that are not on this invoice, and junk', () => {
-    const raw = { v: 1, lines: { a: { price: true }, zzz: { price: true }, b: 'yes', c: { price: 'yes' } }, supplierSkipped: 1 }
+    const raw = { v: 2, lines: { a: { price: 'sig' }, zzz: { price: 'sig' }, b: 'yes', c: { price: true } }, supplierSkipped: 1 }
     const parsed = parseReviewState(raw, new Set(['a', 'b', 'c']))
     expect(Object.keys(parsed.lines)).toEqual(['a'])
     expect(parsed.supplierSkipped).toBeUndefined()
-    expect(parseReviewState('nonsense')).toEqual({ v: 1, lines: {} })
+    expect(parseReviewState('nonsense')).toEqual({ v: 2, lines: {} })
     expect(parseReviewState(null).lines).toEqual({})
   })
 
   it('the server refuses a body that is not the shape', () => {
-    expect(reviewStateShapeError({ v: 1, lines: { a: { price: true, math: '1|2|3||' } } })).toBeNull()
+    expect(reviewStateShapeError({ v: 2, lines: { a: { price: 'x|1', math: '1|2|3||' } } })).toBeNull()
     expect(reviewStateShapeError(null)).toBeNull()
     expect(reviewStateShapeError([])).toMatch(/object/)
-    expect(reviewStateShapeError({ v: 2, lines: {} })).toMatch(/version/)
-    expect(reviewStateShapeError({ v: 1, lines: { a: { price: 'yes' } } })).toMatch(/Bad line/)
-    expect(reviewStateShapeError({ v: 1, lines: { a: { hack: true } } })).toMatch(/Bad line/)
+    expect(reviewStateShapeError({ v: 1, lines: {} })).toMatch(/version/)
+    expect(reviewStateShapeError({ v: 2, lines: { a: { price: true } } })).toMatch(/Bad line/)
+    expect(reviewStateShapeError({ v: 2, lines: { a: { hack: 'x' } } })).toMatch(/Bad line/)
   })
 
-  it('math signature reads numbers, not their spelling', () => {
-    expect(mathSignature({ rawQty: '2.0', rawUnitPrice: '9.50' })).toBe(mathSignature({ rawQty: 2, rawUnitPrice: 9.5 }))
+  it('line signature reads numbers, not their spelling', () => {
+    expect(lineSignature({ rawQty: '2.0', rawUnitPrice: '9.50', rawUnit: 'CS' })).toBe(lineSignature({ rawQty: 2, rawUnitPrice: 9.5, rawUnit: 'cs' }))
   })
 
   it('the change key ignores order', () => {
-    const a = parseReviewState({ v: 1, lines: { x: { price: true }, y: { conf: true } } })
-    const b = parseReviewState({ v: 1, lines: { y: { conf: true }, x: { price: true } } })
+    const a = parseReviewState({ v: 2, lines: { x: { price: 's' }, y: { conf: 's' } } })
+    const b = parseReviewState({ v: 2, lines: { y: { conf: 's' }, x: { price: 's' } } })
     expect(reviewStateKey(a)).toBe(reviewStateKey(b))
   })
 })
@@ -171,9 +173,10 @@ describe('bulk actions — shown only when they apply, with a count', () => {
   it('accepted prices no longer count', () => {
     expect(bulkActions(lines, () => ({ ...noOpts(), priceAck: true }), sysco).find(a => a.kind === 'accept-prices')).toBeUndefined()
   })
-  it('asks first only above three lines', () => {
-    expect(bulkNeedsConfirm(3)).toBe(false)
-    expect(bulkNeedsConfirm(4)).toBe(true)
+  it('asks first only above three lines (skip-non-food always asks)', () => {
+    expect(bulkNeedsConfirm({ kind: 'accept-prices', ids: ['1', '2', '3'] })).toBe(false)
+    expect(bulkNeedsConfirm({ kind: 'accept-prices', ids: ['1', '2', '3', '4'] })).toBe(true)
+    expect(bulkNeedsConfirm({ kind: 'skip-non-food', ids: ['1'] })).toBe(true)
   })
   it('a linked glove (tracked in stock) is never offered for skipping', () => {
     expect(looksNonFood({ rawDescription: 'GLOVE NITRILE', matchedItemId: 'x', action: 'UPDATE_PRICE', lineCategory: null })).toBe(false)
@@ -268,7 +271,7 @@ describe('one summary sheet before approve', () => {
     expect(ws.find(w => w.kind === 'undecided')?.text).toMatch(/^1 line \(\$12\.00\) not linked/)
   })
   it('a server warning replaces the same kind, adds a new one', () => {
-    const merged = mergeWarnings(ws, [{ kind: 'duplicate', text: 'dup' }, { kind: 'totals', text: 'server says off' }])
+    const merged = mergeWarnings(ws, [{ kind: 'duplicate', text: 'dup', source: 'server' }, { kind: 'totals', text: 'server says off', source: 'server' }])
     expect(merged.find(w => w.kind === 'totals')?.text).toBe('server says off')
     expect(merged.map(w => w.kind)).toContain('duplicate')
     expect(approveFlagsFor(merged)).toEqual({ force: true, totalsAcknowledged: true })
