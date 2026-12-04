@@ -35,3 +35,14 @@ describe('checkInvoicePatch — same status is a no-op', () => {
     expect(checkInvoicePatch('REVIEW', 'MANAGER', { status: 'REVIEW' })).toBeNull()
   })
 })
+
+describe('checkInvoicePatch — the reviewer’s saved decisions (reviewState)', () => {
+  it('a Lead saves decisions while the invoice is in review', () => {
+    expect(checkInvoicePatch('REVIEW', 'LEAD', { reviewState: { v: 1, lines: {} } })).toBeNull()
+  })
+  it('not on an approved, approving or scanning invoice', () => {
+    expect(checkInvoicePatch('APPROVED', 'OWNER', { reviewState: { v: 1, lines: {} } })?.status).toBe(409)
+    expect(checkInvoicePatch('APPROVING', 'OWNER', { reviewState: { v: 1, lines: {} } })?.status).toBe(409)
+    expect(checkInvoicePatch('PROCESSING', 'MANAGER', { reviewState: null })?.status).toBe(409)
+  })
+})

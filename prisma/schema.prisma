@@ -1,6 +1,6 @@
 generator client {
   provider        = "prisma-client-js"
-  previewFeatures = ["driverAdapters"]
+  previewFeatures = ["driverAdapters", "omitApi"]
 }
 
 datasource db {
@@ -540,6 +540,13 @@ model InvoiceSession {
   // Written by /peek and PUT /grouping, cleared by /split. Only meaningful
   // while status === 'GROUPING'.
   groupingDraft   Json?
+  // The reviewer's decisions while the invoice is in REVIEW ("Accept new price",
+  // "Looks right", "Keep the printed total" …), keyed by scan item id — so a
+  // lead's half-done review is still there when the manager opens it. Shape and
+  // rules: src/lib/invoice/review-state.ts. Never read by approve.
+  // OMITTED from every default query (src/lib/prisma.ts `omit`): it is read and
+  // written only by the session GET/PATCH, which tolerate the column being absent.
+  reviewState     Json?
   parentSessionId String?
   revenueCenterId String?
   files           InvoiceFile[]

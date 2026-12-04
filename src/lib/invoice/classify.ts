@@ -119,3 +119,20 @@ export function looksLikeCharge(item: Pick<ScanItem, 'rawDescription' | 'matched
   if (item.matchedItemId && item.action !== 'PENDING') return false
   return CHARGE_WORDS.test(item.rawDescription ?? '')
 }
+
+// ── Non-food lines (cleaning, paper, disposables) ────────────────────────────
+// Wording for supplies a kitchen buys on the same invoice as its food but never
+// counts as food stock. Used only to OFFER "Skip all non-food" on lines nobody
+// has linked yet — a cleaning product you DO track (gloves on the count) is
+// linked, so it is never touched.
+const NON_FOOD_WORDS = /\b(gloves?|nitrile|vinyl glove|detergent|bleach|sanitis\w*|sanitiz\w*|degreas\w*|soap|cleaner|chemical|janitor\w*|disinfect\w*|towels?|napkins?|serviettes?|tissue|toilet|foil|cling ?film|film wrap|plastic wrap|garbage|trash|bin liners?|can liners?|garbage bags?|sponges?|scrubbers?|scour\w*|rinse aid|dish ?wash\w*|hair ?nets?|aprons?|straws?|cutlery|stir sticks?|clam ?shells?|take ?out|to[- ]go|deli cont\w*|portion cups? lids?|day dots?)\b/i
+// Section names / category codes suppliers print for the same goods.
+const NON_FOOD_CATEGORY = /\b(chm|chem\w*|janitor\w*|dispos\w*|paper|supplies|smallwares?|equipment|cleaning)\b/i
+
+/** True when an unlinked line reads like a non-food supply (gloves, bleach, foil). */
+export function looksNonFood(item: Pick<ScanItem, 'rawDescription' | 'matchedItemId' | 'action' | 'lineCategory'>): boolean {
+  if (item.action === 'CHARGE' || item.action === 'SKIP') return false
+  if (item.matchedItemId && item.action !== 'PENDING') return false
+  if (NON_FOOD_CATEGORY.test(item.lineCategory ?? '')) return true
+  return NON_FOOD_WORDS.test(item.rawDescription ?? '')
+}

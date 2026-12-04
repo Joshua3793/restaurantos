@@ -8,7 +8,8 @@ import { atLeast } from '@/lib/roles'
  * user and let line money change on an approved invoice. These rules are the
  * one gate it now runs every request through. Pure, so it is unit-tested.
  *
- *   - Lines, supplier link, kitchen and printed totals: only while the invoice
+ *   - Lines, supplier link, kitchen, printed totals and the reviewer's saved
+ *     decisions (reviewState): only while the invoice
  *     is in REVIEW (before approve snapshots it).
  *   - Invoice number / date / supplier wording: in REVIEW, or by a manager on
  *     an approved invoice (a misread date is fixed after the fact; the redate
@@ -29,7 +30,11 @@ export const HEADER_MONEY_KEYS = [
   'subtotal', 'tax', 'gst', 'pst', 'hst', 'fuelSurcharge', 'freight', 'discount', 'minimumOrderFee', 'otherCharges', 'total',
 ] as const
 
-const LINE_OR_LINK_KEYS = ['scanItemId', 'supplierId', 'revenueCenterId', ...HEADER_MONEY_KEYS] as const
+/** The reviewer's saved decisions (src/lib/invoice/review-state.ts) — only mean
+ *  something while the invoice is being reviewed. */
+export const REVIEW_STATE_KEY = 'reviewState'
+
+const LINE_OR_LINK_KEYS = ['scanItemId', 'supplierId', 'revenueCenterId', REVIEW_STATE_KEY, ...HEADER_MONEY_KEYS] as const
 const IDENTITY_KEYS = ['invoiceNumber', 'invoiceDate', 'supplierName'] as const
 
 export function checkInvoicePatch(

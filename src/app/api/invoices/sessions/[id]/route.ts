@@ -12,6 +12,81 @@ import { redateSession } from '@/lib/invoice-redate'
 import { deleteSession, RollbackRefused } from '@/lib/invoice/rollback-load'
 import { checkInvoicePatch } from '@/lib/invoice/patch-rules'
 import { assertRcWritable } from '@/lib/rc-scope'
+import { parseReviewState, reviewStateShapeError, type ReviewState } from '@/lib/invoice/review-state'
+import { LAST_LINE_FIELDS, type LastSupplierLine } from '@/lib/invoice/last-supplier-price'
+import { isIsoDay } from '@/lib/invoice-date-check'
+
+/** The reviewer's saved decisions, or null. Read on its own and forgiven: the
+ *  column is left out of every default query (src/lib/prisma.ts) and may not
+ *  exist yet where the migration hasn't run — the drawer then works from memory. */
+async function readReviewState(sessionId: string, lineIds: ReadonlySet<string>): Promise<ReviewState | null> {
+  try {
+    const row = await prisma.invoiceSession.findUnique({ where: { id: sessionId }, select: { reviewState: true } })
+    return row?.reviewState ? parseReviewState(row.reviewState, lineIds) : null
+  } catch (e) {
+    console.error('[invoice session] reviewState unreadable:', (e as Error).message)
+    return null
+  }
+}
+
+const lastLineSelect = Object.fromEntries(LAST_LINE_FIELDS.map(k => [k, true])) as Record<(typeof LAST_LINE_FIELDS)[number], true>
+
+/**
+ * "↑18% vs last Sysco invoice, 12 Nov": for every item on this invoice, the
+ * most recent APPROVED line for that item from another invoice of the SAME
+ * supplier (never this invoice, its parent or its split copies). One query for
+ * the whole invoice. The price fields go back raw; the drawer reads both sides
+ * through the same per-base normalisation it already uses.
+ */
+async function lastSupplierLines(session: {
+  id: string; supplierId: string | null; parentSessionId: string | null
+  scanItems: Array<{ matchedItemId: string | null }>
+}): Promise<Map<string, LastSupplierLine>> {
+  const out = new Map<string, LastSupplierLine>()
+  if (!session.supplierId) return out
+  const itemIds = [...new Set(session.scanItems.map(s => s.matchedItemId).filter((x): x is string => !!x))]
+  if (itemIds.length === 0) return out
+  const exclude = session.parentSessionId ? [session.id, session.parentSessionId] : [session.id]
+  try {
+    const rows = await prisma.invoiceScanItem.findMany({
+      where: {
+        matchedItemId: { in: itemIds },
+        action: { in: ['UPDATE_PRICE', 'ADD_SUPPLIER', 'CREATE_NEW'] },
+        session: {
+          status: 'APPROVED',
+          supplierId: session.supplierId,
+          id: { notIn: exclude },
+          OR: [{ parentSessionId: null }, { parentSessionId: { notIn: exclude } }],
+        },
+      },
+      select: {
+        matchedItemId: true,
+        ...lastLineSelect,
+        session: { select: { id: true, invoiceDate: true, purchaseDate: true } },
+      },
+      orderBy: [
+        { session: { purchaseDate: { sort: 'desc', nulls: 'last' } } },
+        { session: { createdAt: 'desc' } },
+      ],
+      take: 3000,
+    })
+    const str = (v: unknown) => (v === null || v === undefined ? null : String(v))
+    for (const r of rows) {
+      if (!r.matchedItemId || out.has(r.matchedItemId)) continue
+      if (r.rawUnitPrice == null && r.rate == null) continue
+      const rec = r as unknown as Record<string, unknown>
+      const fields = Object.fromEntries(LAST_LINE_FIELDS.map(k => [k, str(rec[k])])) as Omit<LastSupplierLine, 'sessionId' | 'date'>
+      out.set(r.matchedItemId, {
+        ...fields,
+        sessionId: r.session.id,
+        date: isIsoDay(r.session.invoiceDate) ? r.session.invoiceDate : r.session.purchaseDate?.toISOString().slice(0, 10) ?? null,
+      })
+    }
+  } catch (e) {
+    console.error('[invoice session] last supplier prices failed:', (e as Error).message)
+  }
+  return out
+}
 
 // `deleteSession`'s rollback transaction is given 30s of headroom
 // (`TX_OPTIONS` in rollback-load.ts) for a large invoice's serial restores —
@@ -49,6 +124,10 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   })
 
   if (!session) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  const [reviewState, lastLines] = await Promise.all([
+    session.status === 'REVIEW' ? readReviewState(session.id, new Set(session.scanItems.map(s => s.id))) : Promise.resolve(null),
+    session.status === 'REVIEW' ? lastSupplierLines(session) : Promise.resolve(new Map<string, LastSupplierLine>()),
+  ])
   // Re-populate the computed pricePerBaseUnit on each matchedItem and on every
   // supplierPrices entry so the invoice review UI survives the stored-column drop.
   // offerPricePerBase derives from the offer's own packChain+pricing, priced
@@ -56,14 +135,15 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   const scanItems = session.scanItems.map(si => {
     const mi = si.matchedItem
     if (!mi) return si
+    const lastSupplierLine = lastLines.get(mi.id) ?? null
     const supplierPrices = mi.supplierPrices.map(o => ({
       ...o,
       pricePerBaseUnit: offerPricePerBase(o, mi),
       lastPrice: offerListedPrice(o), // computed from pricing, not the column
     }))
-    return { ...si, matchedItem: { ...withLastCost(mi), purchasePrice: listedPrice(mi), supplierPrices } }
+    return { ...si, lastSupplierLine, matchedItem: { ...withLastCost(mi), purchasePrice: listedPrice(mi), supplierPrices } }
   })
-  return NextResponse.json({ ...session, scanItems })
+  return NextResponse.json({ ...session, scanItems, reviewState })
 }
 
 // PATCH /api/invoices/sessions/[id] — update session header fields or scan item actions
@@ -99,6 +179,27 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   const refusal = checkInvoicePatch(current.status, user.role, body)
   if (refusal) return NextResponse.json({ error: refusal.error }, { status: refusal.status })
+
+  // The reviewer's decisions (review-state.ts). Saved on their own, straight
+  // away, and never fatal: where the column doesn't exist yet the drawer is told
+  // (503 REVIEW_STATE_UNAVAILABLE) and carries on from memory.
+  if (body.reviewState !== undefined) {
+    const shapeError = reviewStateShapeError(body.reviewState)
+    if (shapeError) return NextResponse.json({ error: shapeError }, { status: 400 })
+    const lines = await prisma.invoiceScanItem.findMany({ where: { sessionId: params.id }, select: { id: true } })
+    const state = body.reviewState === null ? null : parseReviewState(body.reviewState, new Set(lines.map(l => l.id)))
+    try {
+      const { count } = await prisma.invoiceSession.updateMany({
+        where: { id: params.id, status: 'REVIEW' },
+        data: { reviewState: state === null ? Prisma.DbNull : (state as unknown as Prisma.InputJsonValue) },
+      })
+      if (count === 0) return NextResponse.json({ error: 'This invoice is no longer in review.' }, { status: 409 })
+    } catch (e) {
+      console.error('[invoice session] reviewState not saved:', (e as Error).message)
+      return NextResponse.json({ error: 'Review progress can’t be saved yet.', code: 'REVIEW_STATE_UNAVAILABLE' }, { status: 503 })
+    }
+    return NextResponse.json({ reviewState: state })
+  }
 
   if (body.revenueCenterId) {
     try { await assertRcWritable(user, body.revenueCenterId) }

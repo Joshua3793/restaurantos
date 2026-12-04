@@ -9,6 +9,15 @@ const globalForPrisma = globalThis as unknown as {
 const log: ('error')[] = process.env.NODE_ENV === 'development' ? ['error'] : []
 
 /**
+ * Columns no default query reads. `InvoiceSession.reviewState` (the reviewer's
+ * saved decisions) is read and written ONLY by the session GET/PATCH, which ask
+ * for it by name and survive it being missing — so the app keeps working if the
+ * code goes live before its migration has been applied. Every other query on
+ * InvoiceSession never touches the column.
+ */
+const omit = { invoiceSession: { reviewState: true } } as const
+
+/**
  * The app talks to Postgres through node-postgres (the `pg` driver adapter), not
  * Prisma's built-in engine connection.
  *
@@ -28,7 +37,7 @@ const log: ('error')[] = process.env.NODE_ENV === 'development' ? ['error'] : []
  */
 function createClient(): PrismaClient {
   const url = process.env.DATABASE_URL
-  if (process.env.PRISMA_DRIVER === 'engine' || !url) return new PrismaClient({ log })
+  if (process.env.PRISMA_DRIVER === 'engine' || !url) return new PrismaClient({ log, omit }) as unknown as PrismaClient
   const u = new URL(url)
   u.searchParams.delete('pgbouncer')
   const pool = new Pool({
@@ -46,7 +55,7 @@ function createClient(): PrismaClient {
   // listener Node treats it as uncaught and kills the instance. The pool already
   // discards that client — just record it.
   pool.on('error', err => { console.error('[prisma pg pool] idle client error:', err.message) })
-  return new PrismaClient({ adapter: new PrismaPg(pool), log })
+  return new PrismaClient({ adapter: new PrismaPg(pool), log, omit }) as unknown as PrismaClient
 }
 
 export const prisma = globalForPrisma.prisma ?? createClient()
