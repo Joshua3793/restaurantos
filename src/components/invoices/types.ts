@@ -1,3 +1,6 @@
+import type { LastSupplierLine } from '@/lib/invoice/last-supplier-price'
+import type { ReviewState } from '@/lib/invoice/review-state'
+
 export type SessionStatus = 'UPLOADING' | 'GROUPING' | 'PROCESSING' | 'REVIEW' | 'APPROVING' | 'APPROVED' | 'REJECTED' | 'ERROR'
 export type MatchConfidence = 'HIGH' | 'MEDIUM' | 'LOW' | 'NONE'
 /** CHARGE = a deposit, fuel surcharge, delivery or bottle/crate deposit printed as a
@@ -103,6 +106,8 @@ export interface ScanItem {
   taxFlag?: string | null
   lineTaxAmount?: string | null
   bbox?: { page: number; x: number; y: number; w: number; h: number } | null
+  /** The last APPROVED line for this item from the same supplier (session GET, REVIEW only). */
+  lastSupplierLine?: LastSupplierLine | null
 }
 
 // Full session — returned by GET /api/invoices/sessions/[id]
@@ -160,6 +165,8 @@ export interface Session {
   revenueCenterId?: string | null
   parentSessionId?: string | null
   errorMessage?: string | null
+  /** The reviewer's saved decisions (REVIEW only; null when none or not available). */
+  reviewState?: ReviewState | null
 }
 
 // Summary — returned by GET /api/invoices/sessions (uses _count, not full arrays)

@@ -48,6 +48,10 @@ import {
 } from '@/components/inventory/ItemChainEditor'
 import { seedFromScanLine, isByWeightLine, lineMeasureUnit, validateCreateNew, createNewName } from '@/lib/invoice/create-new-seed'
 import { isShoutyName, SHOUTY_HINT } from '@/lib/alias-text'
+import {
+  parseReviewState, serialiseReviewState, decisionSetsOf, reviewStateKey, type ReviewState,
+} from '@/lib/invoice/review-state'
+import { reviewSaveVerdict, REVIEW_SAVE_DEBOUNCE_MS } from '@/lib/invoice/review-ui'
 
 // ─── InvoiceHeader ─────────────────────────────────────────────────────────────
 
@@ -724,6 +728,43 @@ export function InvoiceReviewDrawer({
   // user's in-flight progress (acks, mode writebacks, edits, expansions).
   const initializedSessionRef = useRef<string | null>(null)
 
+  // ── Review progress saved on the invoice (review-state.ts) ──────────────────
+  // Every decision (accept a price, "Looks right", receive-only, keep the printed
+  // total, skip the supplier) is saved ~500 ms after it is made. If the server
+  // can't keep it (not set up yet, invoice left review) the drawer quietly
+  // carries on from memory — nothing on screen changes either way.
+  const [reviewSeededFor, setReviewSeededFor] = useState<string | null>(null)
+  const lastSavedReviewKeyRef = useRef<string>('')
+  const reviewSaveStoppedRef  = useRef(false)
+  const pendingReviewRef      = useRef<{ sid: string; state: ReviewState; key: string } | null>(null)
+  const reviewTimerRef        = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const flushReviewProgress = useCallback(() => {
+    if (reviewTimerRef.current) { clearTimeout(reviewTimerRef.current); reviewTimerRef.current = null }
+    const p = pendingReviewRef.current
+    pendingReviewRef.current = null
+    if (!p || reviewSaveStoppedRef.current) return
+    void (async () => {
+      let status: number | 'network'
+      try {
+        const res = await fetch(`/api/invoices/sessions/${p.sid}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reviewState: p.state }),
+          keepalive: true,
+        })
+        status = res.status
+      } catch {
+        status = 'network'
+      }
+      // A late reply for an invoice that is no longer open changes nothing.
+      if (initializedSessionRef.current !== p.sid) return
+      const verdict = reviewSaveVerdict(status)
+      if (verdict === 'saved') lastSavedReviewKeyRef.current = p.key
+      else if (verdict === 'stop') reviewSaveStoppedRef.current = true
+    })()
+  }, [])
+
   // ── "Add as a supplier instead" lookup for the Create-New modal ─────────────
   // Fires once per line the moment the modal opens. `cancelled` covers both an
   // unmount and the modal switching to a different line before the response
@@ -760,17 +801,29 @@ export function InvoiceReviewDrawer({
     setActiveFilters(new Set())
     setSortMode('invoice')
     setPickingLinkForId(null)
-    setAcknowledgedPriceLines(new Set())
-    setAcknowledgedConfLines(new Set())
-    setReceiveOnlyLines(new Set())
-    setUnitConfirmedLines(new Set())
     setServerBlocks(new Map())
-    setMathAcceptedLines(new Set())
     setActiveBboxItemId(null)
     setMobileTab('review')
     setReviewSegment('all')
     setSupplierSkipped(false)
     setBannerDismissed(false)
+
+    // The decisions a reviewer already made on this invoice (saved as they were
+    // made), so a lead's half-done review is still there when the manager opens it.
+    // A "Keep the printed total" only comes back while the line's numbers match.
+    const byId = new Map(session.scanItems.map(i => [i.id, i]))
+    const stored = parseReviewState(session.reviewState ?? null, new Set(byId.keys()))
+    const seeded = decisionSetsOf(stored, id => byId.get(id))
+    setAcknowledgedPriceLines(seeded.priceAck)
+    setAcknowledgedConfLines(seeded.confAck)
+    setReceiveOnlyLines(seeded.receiveOnly)
+    setUnitConfirmedLines(seeded.unitConfirmed)
+    setMathAcceptedLines(seeded.mathAccepted)
+    setSupplierSkipped(seeded.supplierSkipped)
+    lastSavedReviewKeyRef.current = reviewStateKey(stored)
+    reviewSaveStoppedRef.current = false
+    pendingReviewRef.current = null
+    setReviewSeededFor(session.id)
     // Load the directory so the header supplier chip can show the linked
     // supplier's real name (not just the OCR text) and offer re-assignment.
     void loadSuppliers()
@@ -822,6 +875,29 @@ export function InvoiceReviewDrawer({
     supplierName:  session?.supplierName ?? null,
     canonicalName: session?.supplier?.name ?? null,
   }), [session?.supplierId, session?.supplierName, session?.supplier?.name])
+
+  // Save the decisions whenever they change (debounced). Editing a line's
+  // numbers drops its "Keep the printed total" (updateLine), which lands here too.
+  useEffect(() => {
+    if (!session || reviewSeededFor !== session.id || session.status !== 'REVIEW') return
+    if (reviewSaveStoppedRef.current) return
+    const byId = new Map(effectiveLines.map(l => [l.id, l]))
+    const state = serialiseReviewState({
+      priceAck: acknowledgedPriceLines, confAck: acknowledgedConfLines, receiveOnly: receiveOnlyLines,
+      unitConfirmed: unitConfirmedLines, mathAccepted: mathAcceptedLines, supplierSkipped,
+    }, id => byId.get(id))
+    const key = reviewStateKey(state)
+    if (reviewTimerRef.current) { clearTimeout(reviewTimerRef.current); reviewTimerRef.current = null }
+    if (key === lastSavedReviewKeyRef.current) { pendingReviewRef.current = null; return }
+    pendingReviewRef.current = { sid: session.id, state, key }
+    reviewTimerRef.current = setTimeout(flushReviewProgress, REVIEW_SAVE_DEBOUNCE_MS)
+  }, [
+    session, reviewSeededFor, effectiveLines, acknowledgedPriceLines, acknowledgedConfLines, receiveOnlyLines,
+    unitConfirmedLines, mathAcceptedLines, supplierSkipped, flushReviewProgress,
+  ])
+  // Closing the drawer or moving to the next invoice sends what is still waiting.
+  const openSessionId = session?.id ?? null
+  useEffect(() => () => { if (openSessionId) flushReviewProgress() }, [openSessionId, flushReviewProgress])
 
   const lineIsAttention = useCallback((i: ScanItem) =>
     isUnlinked(i) || hasDimensionConflict(i) || isBridgeable(i) || hasMathCheck(i) || isBigPriceChange(i, sessionSupplierRef) || needsTrustCheck(i) || hasInvalidRcSplit(i, sessionSupplierRef)
