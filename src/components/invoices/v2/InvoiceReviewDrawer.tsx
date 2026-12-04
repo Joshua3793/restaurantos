@@ -17,6 +17,7 @@ import { useUser } from '@/contexts/UserContext'
 import { atLeast } from '@/lib/roles'
 import { InventoryItemDrawer } from '@/components/inventory/InventoryItemDrawer'
 import { AdoptFormatModal } from './AdoptFormatModal'
+import { ApproveSummary } from './ApproveSummary'
 import { ApprovedView } from './ApprovedReport'
 import type { Session, ScanItem, SessionSummary, SessionStatus, LineItemAction } from '@/components/invoices/types'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
@@ -35,8 +36,11 @@ import type { BlockedLine } from '@/lib/invoice/approve-outcome'
 import { aggregateSaveResult } from '@/lib/invoice/save-status'
 import { isBridgeable } from '@/lib/invoice/classify'
 import { formatCurrency } from '@/lib/invoice/formatters'
-import { undecidedApproveMessage } from '@/lib/invoice/credit-line'
-import { checkInvoiceDate, describeInvoiceDateIssue } from '@/lib/invoice-date-check'
+import { checkInvoiceDate } from '@/lib/invoice-date-check'
+import {
+  priceWriteCount, blockedReasonText, approveWarnings, mergeWarnings, approveFlagsFor, type ApproveWarning,
+} from '@/lib/invoice/review-footer'
+import { DUPLICATE_STATUSES } from '@/lib/invoice/duplicate-check'
 import { formatPricePerBase } from '@/lib/utils'
 import {
   DIMENSION_BASE, pricePerBaseUnit, basePerUnit, validateChainItem, dimensionOf,
@@ -492,7 +496,8 @@ function DrawerFooter({
   supplierLink,
   canApprove,
   mayApprove,
-  disabledReason,
+  blockedText,
+  approveError,
   onApprove,
   onReject,
   saveStatus,
@@ -505,7 +510,10 @@ function DrawerFooter({
    *  gate). Below it the button is replaced by "Ready for manager", so a lead never
    *  works through an invoice only to be told "Approval failed". */
   mayApprove: boolean
-  disabledReason: string
+  /** Why Approve is greyed out, as a sentence ("Can't approve yet: …"). */
+  blockedText: string | null
+  /** An approve that didn't go through, said plainly. */
+  approveError: string | null
   onApprove: () => void
   onReject: () => void
   saveStatus: 'idle' | 'saving' | 'error'
@@ -521,6 +529,14 @@ function DrawerFooter({
       style={{ paddingBottom: 'calc(14px + env(safe-area-inset-bottom, 0px))' }}
     >
       <div className="min-w-0">
+        {approveError && (
+          <div className="flex items-start gap-1.5 text-[12.5px] font-medium text-red-text leading-[1.45] mb-1" role="alert">
+            <AlertTriangle size={13} className="shrink-0 mt-[2px]" /> {approveError}
+          </div>
+        )}
+        {!canApprove && blockedText && (
+          <div className="text-[12.5px] font-medium text-gold-2 leading-[1.45] mb-1" role="status">{blockedText}</div>
+        )}
         <div className="text-[12.5px] text-ink-3 leading-[1.5]">
           {mayApprove
             ? <>Approve writes <b className="text-ink-2 font-medium">{parts.join(', ')}</b>, and re-costs the recipes that use them.</>
@@ -546,7 +562,7 @@ function DrawerFooter({
               canApprove ? 'bg-green-soft text-green-text' : 'bg-bg-2 text-ink-3'
             }`}
             role="status"
-            title={canApprove ? '' : disabledReason}
+            title={blockedText ?? ''}
           >
             {canApprove ? <><Check size={14} /> Ready for manager</> : 'A manager approves this'}
           </span>
@@ -555,7 +571,7 @@ function DrawerFooter({
           type="button"
           onClick={onApprove}
           disabled={!canApprove}
-          title={disabledReason}
+          title={blockedText ?? ''}
           className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-[18px] py-2.5 text-[13.5px] font-medium rounded-[9px] transition-colors ${
             canApprove
               ? 'bg-ink text-paper hover:bg-ink-2'
@@ -612,6 +628,10 @@ export function InvoiceReviewDrawer({
   const [saveStatus,  setSaveStatus]  = useState<'idle' | 'saving' | 'error'>('idle')
   const [approving,   setApproving]   = useState(false)
   const [approved,    setApproved]    = useState(false)
+  // The one summary sheet before approve (null = closed), and the plain line the
+  // footer shows when an approve didn't go through.
+  const [approveSheet, setApproveSheet] = useState<ApproveWarning[] | null>(null)
+  const [approveError, setApproveError] = useState<string | null>(null)
 
   // ── Supplier linking ────────────────────────────────────────────────────────
   const [linkedSupplierId,  setLinkedSupplierId]  = useState<string | null>(null)
@@ -920,6 +940,8 @@ export function InvoiceReviewDrawer({
     focusedIdRef.current = firstOpen
     setMatchedFolded(typeof window !== 'undefined' && matchedStartsFolded(window.innerWidth))
     setPendingBulk(null)
+    setApproveSheet(null)
+    setApproveError(null)
     // Load the directory so the header supplier chip can show the linked
     // supplier's real name (not just the OCR text) and offer re-assignment.
     void loadSuppliers()
@@ -1054,12 +1076,18 @@ export function InvoiceReviewDrawer({
     const l = effectiveLines.find(x => x.id === id)
     return !!l && lineUnresolved(l, optsFor(id), sessionSupplierRef)
   }).length
-  const disabledReason = canApprove
-    ? ''
-    : `${currentlyUnresolved} ${currentlyUnresolved === 1 ? 'issue needs' : 'issues need'} a decision`
+  // "Can't approve yet: 2 lines need a decision · invoice $18.04 short" — said
+  // in the footer, not hidden in a hover tooltip.
+  const blockedText = canApprove ? null : blockedReasonText({
+    openLines: openProblemCount,
+    supplierNeedsLink: supplierNeedsLink && initialAttention.supplier,
+    tieOut,
+  })
 
   // Impact-strip + footer metrics (only what's computable before approve).
-  const priceWrites   = effectiveLines.filter(i => !isCharge(i) && i.matchedItemId).length
+  // Only the lines whose approve really re-prices the item (the primary
+  // supplier's box, a priced line, not "receive, keep the old price").
+  const priceWrites   = priceWriteCount(effectiveLines, sessionSupplierRef, id => ({ receiveOnly: receiveOnlyLines.has(id) }))
   const newItemsCount = effectiveLines.filter(i => i.action === 'CREATE_NEW').length
   const impactMetrics: ImpactMetric[] = [
     { label: 'Inventory writes', value: `${priceWrites} price${priceWrites !== 1 ? 's' : ''}` },
@@ -1343,7 +1371,13 @@ export function InvoiceReviewDrawer({
   }, [])
 
   // ── Approve ─────────────────────────────────────────────────────────────────
-  const handleApprove = async (force = false, totalsAcknowledged = false) => {
+  // ONE summary sheet (ApproveSummary) collects everything worth a second look —
+  // a date that looks wrong, an invoice number already scanned, lines that won't
+  // reach stock, undecided credits, an invoice that doesn't add up — instead of
+  // a run of browser pop-ups. A warning the server adds (409 DUPLICATE /
+  // TOTALS_OFF) re-opens the same sheet with it merged in; "Approve anyway"
+  // resends with force / totalsAcknowledged.
+  const handleApprove = async () => {
     if (!session) return
 
     // Money and qty fields save when you leave them. ⌘⏎ fires while the cursor is
@@ -1354,40 +1388,29 @@ export function InvoiceReviewDrawer({
       active.blur()
       await new Promise(r => requestAnimationFrame(() => r(null)))
     }
+    setApproveError(null)
 
-    // Date guard: spend lands in the food-cost period of the invoice's own date, so
-    // a misread year or month quietly moves the money. Ask before it's written.
-    if (!force && !totalsAcknowledged && session.invoiceDate) {
-      const issue = checkInvoiceDate(session.invoiceDate, session.createdAt)
-      if (issue) {
-        const fix = issue.suggestion
-          ? `\n\nIf only the year is wrong, cancel and press "Use ${issue.suggestion.slice(0, 4)}" next to the date.`
-          : '\n\nCancel to correct the date next to the invoice number.'
-        const ok = window.confirm(`${describeInvoiceDateIssue(session.invoiceDate, issue)}${fix}\n\nApprove with this date anyway?`)
-        if (!ok) return
-      }
-    }
+    // Read effectiveLines (server ∪ staged edits), NOT session.scanItems: a match
+    // the user just picked lives in editedLines until flushPendingEdits() sends it.
+    const dup = duplicateSessions.find(d => (DUPLICATE_STATUSES as readonly string[]).includes(d.status)) ?? null
+    const warnings = approveWarnings({
+      invoiceDate: session.invoiceDate,
+      uploadedAt: session.createdAt,
+      lines: effectiveLines,
+      tieOut,
+      duplicateOf: dup ? { supplierName: dup.supplierName, status: dup.status } : null,
+      invoiceNumber: session.invoiceNumber,
+    })
+    if (warnings.length > 0) { setApproveSheet(warnings); return }
+    await submitApprove([])
+  }
 
-    // Untracked-spend guard: a PENDING line (unmatched, or a low-confidence match the
-    // user never confirmed) is SKIPPED by approve — its money is paid but its stock is
-    // never credited. Surface it so purchases can't silently fail to reach inventory.
-    // (SKIP lines are intentional — cleaning supplies etc. — so they're excluded.)
-    //
-    // Read effectiveLines (server ∪ staged edits), NOT session.scanItems: a match the
-    // user just picked lives in editedLines and is only flushed to the DB by
-    // flushPendingEdits() below. Filtering the stale server snapshot flagged a
-    // just-matched line as still PENDING — the false "won't be added to inventory"
-    // warning that only cleared after a page refresh.
-    if (!force && !totalsAcknowledged) {
-      // Credit / return lines left undecided are named too — a line below $0
-      // must not slip past this check unseen (src/lib/invoice/credit-line.ts).
-      const message = undecidedApproveMessage(effectiveLines, formatCurrency)
-      if (message) {
-        const ok = window.confirm(message)
-        if (!ok) return
-      }
-    }
-
+  /** Send the approve, with the flags the warnings the reviewer accepted call for. */
+  const submitApprove = async (accepted: ApproveWarning[]) => {
+    if (!session) return
+    const { force, totalsAcknowledged } = approveFlagsFor(accepted)
+    setApproveSheet(null)
+    setApproveError(null)
     setApproving(true)
     try {
       // Make sure staged line edits (e.g. a just-clicked format consent) are
@@ -1396,7 +1419,7 @@ export function InvoiceReviewDrawer({
       // Goats Cheese goes $18.20 → $16.90 — it used to approve at $18.20).
       const saved = await flushPendingEdits()
       if (!saved) {
-        alert('Your last change did not save, so nothing was approved. Check your connection and press Approve again.')
+        setApproveError('Your last change didn’t save, so nothing was approved. Check the connection and press Approve again.')
         return
       }
       // The reviewer's per-line choices — only for lines that still need them, so
@@ -1415,7 +1438,7 @@ export function InvoiceReviewDrawer({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ force, totalsAcknowledged, receiveWithoutPrice, priceConfirmed }),
       })
-      const result = await res.json()
+      const result = await res.json().catch(() => ({}))
       if (res.status === 409 && result.code === 'LINES_BLOCKED' && Array.isArray(result.blocked)) {
         // The server refused some lines (its own snapshot may be newer than ours).
         // Show each on its line — no popup — and take the reviewer to the first.
@@ -1429,18 +1452,20 @@ export function InvoiceReviewDrawer({
         return
       }
       if (res.status === 409 && (result.code === 'DUPLICATE' || result.duplicate) && !force) {
-        const ok = window.confirm(`${result.error}\n\nApprove anyway?`)
-        if (ok) { return await handleApprove(true, totalsAcknowledged) }
+        setApproveSheet(mergeWarnings(accepted, [{
+          kind: 'duplicate', text: result.error ?? 'This invoice number was already scanned.',
+        }]))
         return
       }
       // The invoice doesn't add up to its printed total — the reviewer confirms it.
       if (res.status === 409 && result.code === 'TOTALS_OFF' && !totalsAcknowledged) {
-        const ok = window.confirm(`${result.error ?? 'This invoice does not add up to its printed total.'} Approve anyway?`)
-        if (ok) { return await handleApprove(force, true) }
+        setApproveSheet(mergeWarnings(accepted, [{
+          kind: 'totals', text: result.error ?? 'This invoice does not add up to its printed total.',
+        }]))
         return
       }
       if (!res.ok) {
-        alert(`Approval failed: ${result.error ?? res.statusText}`)
+        setApproveError(`Not approved: ${result.error ?? res.statusText ?? 'the server said no'}.`)
         return
       }
       setApproved(true)
@@ -1449,7 +1474,7 @@ export function InvoiceReviewDrawer({
       onApproveOrReject({ id: session.id, status: 'APPROVING' })
       if (result.queued) onClose()
     } catch {
-      alert('Network error — please try again.')
+      setApproveError('No connection, so nothing was approved. Try again.')
     } finally {
       setApproving(false)
     }
@@ -1512,7 +1537,7 @@ export function InvoiceReviewDrawer({
       && session.status !== 'APPROVED' && session.status !== 'REJECTED'
     if (!reviewing) return
     // Don't steal keys while a nested modal is open.
-    if (creatingNewForItem || editingInventoryItemId || adoptingForItem) return
+    if (creatingNewForItem || editingInventoryItemId || adoptingForItem || approveSheet) return
 
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
@@ -1554,7 +1579,7 @@ export function InvoiceReviewDrawer({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, canApprove, mayApprove, navPrev, navNext, focusLine, goNextProblem, onClose]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, approveSheet, canApprove, mayApprove, navPrev, navNext, focusLine, goNextProblem, onClose]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the J/K navigation order in sync with what's actually rendered.
   useEffect(() => {
@@ -2042,7 +2067,8 @@ export function InvoiceReviewDrawer({
                     supplierLink={initialAttention.supplier && !!linkedSupplierId}
                     canApprove={canApprove}
                     mayApprove={mayApprove}
-                    disabledReason={disabledReason}
+                    blockedText={blockedText}
+                    approveError={approveError}
                     onApprove={() => handleApprove()}
                     onReject={handleReject}
                     saveStatus={saveStatus}
@@ -2117,6 +2143,15 @@ export function InvoiceReviewDrawer({
           itemId={editingInventoryItemId}
           onClose={() => setEditingInventoryItemId(null)}
           onUpdated={() => { if (session) refreshSession(session.id) }}
+        />
+      )}
+
+      {/* The one summary sheet before approve */}
+      {approveSheet && session && (
+        <ApproveSummary
+          warnings={approveSheet}
+          onBack={() => setApproveSheet(null)}
+          onApprove={() => { void submitApprove(approveSheet) }}
         />
       )}
 
