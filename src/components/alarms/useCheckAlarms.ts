@@ -8,7 +8,7 @@
 // A job done on this phone stops the ring at once (src/lib/alarms/events.ts),
 // even when the answer is still waiting for signal. Mute is per phone.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { alarmState, pacificMs, slotForReading, soundFor, REPEAT_MIN, type Alarm } from '@/lib/alarms/rules'
+import { alarmState, nextOpenSlot, soundFor, REPEAT_MIN, type Alarm } from '@/lib/alarms/rules'
 import { ALARM_DONE_EVENT, type AlarmDone } from '@/lib/alarms/events'
 import { buzz, chime, unlockAudio } from '@/lib/alarm-sound'
 import { isNative } from '@/lib/capacitor'
@@ -127,8 +127,7 @@ export function useCheckAlarms(rcId: string | null, enabled: boolean): CheckAlar
         const mine = alarmsRef.current
           .filter(a => a.key.startsWith(`temp:${d.unitId}:`))
           .map(a => ({ ...a, done: a.done || doneHereRef.current.has(a.key) }))
-        const date = mine[0]?.key.split(':')[2]
-        if (date) hit = slotForReading(mine, pacificMs(date, d.time))
+        hit = nextOpenSlot(mine)
       }
       // Any new reading on the unit answers its re-check (the server re-judges the new one).
       const rechecks = d.kind === 'TEMP'

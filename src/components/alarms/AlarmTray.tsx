@@ -1,5 +1,5 @@
 'use client'
-// The temp-check / checklist alarm banner, on every app screen. One row per
+// The temp-check / checklist alarm strip at the top of every app screen. One row per
 // alarm in its reminder window or past due; tap to go and do it. The bell
 // mutes the sound on this phone only (the banner stays).
 import Link from 'next/link'
@@ -26,31 +26,27 @@ export function AlarmTray() {
   const more = live.length - shown.length
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="fixed z-40 left-3 right-3 bottom-[calc(8.5rem+env(safe-area-inset-bottom,0px))] md:left-auto md:right-6 md:bottom-[92px] md:w-[400px] flex flex-col gap-2"
-    >
+    // A strip at the top of the page, in the page's own flow: it pushes the
+    // screen down and never covers anything.
+    <div role="status" aria-live="polite" className="w-full max-w-7xl mx-auto px-4 md:px-8 pt-3 flex flex-col gap-1.5">
       {shown.map(a => {
         const due = a.state === 'due'
         const Icon = a.kind === 'TEMP' ? Thermometer : ClipboardCheck
         return (
           <div
             key={a.key}
-            className={`flex items-center gap-3 rounded-[12px] border pl-3.5 pr-2.5 py-2.5 shadow-lg ${due ? 'bg-red-soft border-red' : 'bg-paper border-line'}`}
+            className={`flex items-center gap-2.5 rounded-[10px] border pl-3 pr-1.5 py-1.5 ${due ? 'bg-red-soft border-red' : 'bg-paper border-line'}`}
           >
-            <span className={`w-[34px] h-[34px] rounded-full grid place-items-center shrink-0 ${due ? 'bg-red' : 'bg-bg-2'}`}>
-              <Icon size={16} className={due ? 'text-paper' : 'text-ink-2'} />
-            </span>
-            <div className="flex-1 min-w-0">
-              <div className="text-[14px] font-semibold tracking-[-0.015em] text-ink break-words">{a.title}</div>
-              <div className={`font-mono text-[10.5px] uppercase mt-0.5 ${due ? 'text-red-text' : 'text-ink-3'}`}>
+            <Icon size={15} className={`shrink-0 ${due ? 'text-red-text' : 'text-ink-2'}`} />
+            <div className="flex-1 min-w-0 flex flex-wrap items-baseline gap-x-2">
+              <span className="text-[13.5px] font-semibold tracking-[-0.015em] text-ink break-words">{a.title}</span>
+              <span className={`font-mono text-[10.5px] uppercase ${due ? 'text-red-text' : 'text-ink-3'}`}>
                 {due ? `Due ${clockText(a.at)} — not done` : `Coming up at ${clockText(a.at)}`}
-              </div>
+              </span>
             </div>
             <Link
               href={a.href}
-              className={`shrink-0 min-h-[40px] px-3 rounded-[9px] grid place-items-center text-[13px] font-semibold ${due ? 'bg-red text-white' : 'bg-ink text-paper'}`}
+              className={`shrink-0 min-h-[34px] px-3 rounded-[8px] grid place-items-center text-[12.5px] font-semibold ${due ? 'bg-red text-white' : 'bg-ink text-paper'}`}
             >
               {a.kind === 'TEMP' ? 'Log temp' : 'Open'}
             </Link>
@@ -58,14 +54,14 @@ export function AlarmTray() {
         )
       })}
       <div className="flex items-center justify-end gap-2">
-        {more > 0 && <span className="font-mono text-[10.5px] uppercase text-ink-3 mr-auto bg-paper/90 rounded-md px-2 py-1">+{more} more</span>}
+        {more > 0 && <span className="font-mono text-[10.5px] uppercase text-ink-3 mr-auto">+{more} more</span>}
         <button
           type="button"
           onClick={toggleMuted}
           aria-pressed={muted}
-          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-full bg-paper border border-line font-mono text-[10.5px] uppercase text-ink-2 shadow"
+          className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 rounded-full border border-line bg-paper font-mono text-[10px] uppercase text-ink-2"
         >
-          {muted ? <BellOff size={13} /> : <Bell size={13} />}
+          {muted ? <BellOff size={12} /> : <Bell size={12} />}
           {muted ? 'Sound off on this phone' : 'Mute this phone'}
         </button>
       </div>

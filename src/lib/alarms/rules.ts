@@ -10,8 +10,6 @@ import { parseDueBy, shiftMinutes } from '../checklists/rules'
 export const REMIND_BEFORE_MIN = 15
 export const REPEAT_MIN = 5
 export const RING_CAP_MIN = 60
-/** A temp read this long before the check time still counts for it. */
-export const EARLY_WINDOW_MIN = 30
 /** A checklist alarm's banner stays this long after the due time. */
 export const CHECK_END_MIN = 180
 /** Re-check delay a new unit starts with; each unit sets its own (or switches it off). */
@@ -78,10 +76,9 @@ export function shiftMs(businessDate: string, hhmm: string): number {
 
 /**
  * One alarm per check time of a unit on calendar date `date`. A slot runs from
- * its reminder to the next slot's reminder (or midnight). A reading counts for
- * ONE slot: the earliest not-yet-done slot whose window — 30 min before its
- * check to its end — holds it. So a late reading answers the late check, not
- * the next one too.
+ * its reminder to the next slot's reminder (or midnight). Each reading of the
+ * day answers ONE check, in order, however early it was taken: two check
+ * times need two readings. So a 7:35 reading answers the 9:00 check.
  */
 export function tempSlots(
   unit: { id: string; name: string; checkTimes: string[] },
@@ -106,10 +103,7 @@ export function tempSlots(
       href: '/temps',
     }
   })
-  for (const r of [...readings].sort((a, b) => a.time.localeCompare(b.time))) {
-    const slot = slotForReading(slots, pacificMs(date, r.time))
-    if (slot) slot.done = true
-  }
+  slots.forEach((s, i) => { s.done = i < readings.length })
   return slots
 }
 
@@ -151,11 +145,9 @@ function hhmmAt(ms: number): string {
   return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
 }
 
-/** The earliest not-done slot whose window holds a reading taken at `atMs`, or null. */
-export function slotForReading<T extends Pick<Alarm, 'dueMs' | 'endMs' | 'done'>>(slots: T[], atMs: number): T | null {
-  return [...slots]
-    .sort((a, b) => a.dueMs - b.dueMs)
-    .find(s => !s.done && atMs >= s.dueMs - EARLY_WINDOW_MIN * MIN && atMs < s.endMs) ?? null
+/** The check a new reading answers: the earliest one not yet done, or null when all are. */
+export function nextOpenSlot<T extends Pick<Alarm, 'dueMs' | 'done'>>(slots: T[]): T | null {
+  return [...slots].sort((a, b) => a.dueMs - b.dueMs).find(s => !s.done) ?? null
 }
 
 /** The alarm for one checklist line, or null when it has no due time. */
