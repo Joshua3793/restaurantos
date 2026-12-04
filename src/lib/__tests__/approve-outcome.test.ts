@@ -264,3 +264,60 @@ describe('decideLinePrice — an ASSUMED unit asks earlier (3×, not 20×)', () 
     expect(d.implausible).toBeNull()
   })
 })
+
+describe('decideLinePrice — Stage 1 safety guards (2026-12-03)', () => {
+  // Goats Cheese: a case of 4 × 2.5 kg at $72.40 → $7.24/kg.
+  const goats = item({ itemName: 'Goats Cheese', countUnit: 'case', packChain: [{ unit: 'case', per: 10000 }], pricing: { mode: 'PACK', purchasePrice: 72.4 } })
+  const caseLine = (price: string, size = '2.5') => line({
+    rawDescription: 'CHEESE GOAT LOG', rawQty: '1', rawUnit: 'CS', rawUnitPrice: price, rawLineTotal: price,
+    pricingMode: 'per_case', invoicePackQty: '4', invoicePackSize: size, invoicePackUOM: 'kg',
+  })
+
+  it('a case price misread 10× ($724.00 for $72.40) is held as "price looks off"', () => {
+    const d = decide(caseLine('724.00'), goats, null, { itemHasOffers: false })
+    expect(d.ok).toBe(true)
+    if (!d.ok) return
+    expect(d.implausible).not.toBeNull()
+    expect(d.implausible!.ratio).toBeCloseTo(10, 6)
+  })
+
+  it('a normal case price move (+18%) is not held', () => {
+    const d = decide(caseLine('85.43'), goats, null, { itemHasOffers: false })
+    expect(d.ok).toBe(true)
+    if (!d.ok) return
+    expect(d.implausible).toBeNull()
+  })
+
+  it('the case shrinking 4 × 2.5 kg → 4 × 2 kg (25%) is now caught as a case-size change', () => {
+    const d = decide(caseLine('72.40', '2'), goats, null, { itemHasOffers: false })
+    expect(d.ok).toBe(false)
+    if (d.ok) return
+    expect(d.reason).toBe('PACK_DISAGREES')
+  })
+
+  it('a credit / return line never sets the price and receives nothing', () => {
+    const credit = line({ rawDescription: 'RETURN BUTTER', rawQty: '-2', rawUnit: 'CS', rawUnitPrice: '72.40', rawLineTotal: '-144.80', pricingMode: 'per_case' })
+    const d = decide(credit, goats, null, { itemHasOffers: false })
+    expect(d.ok).toBe(false)
+    if (d.ok) return
+    expect(d.reason).toBe('CREDIT_LINE')
+    expect(d.receivable).toBe(false)
+  })
+
+  it('a weight↔volume crossing with no name match uses 1.0 for the price but never saves it', () => {
+    const sauce = item({ itemName: 'Fish sauce', dimension: 'VOLUME', baseUnit: 'ml', countUnit: 'L', packChain: [{ unit: 'case', per: 1000 }], pricing: { mode: 'PACK', purchasePrice: 8 } })
+    const d = decide(line({ rawDescription: 'FISH SAUCE', rawQty: '1', rawUnitPrice: '8', rate: '8', rateUOM: 'kg', totalQty: '1', totalQtyUOM: 'kg', rawLineTotal: '8', pricingMode: 'per_weight' }), sauce, null, { itemHasOffers: false })
+    expect(d.ok).toBe(true)
+    if (!d.ok) return
+    expect(d.density).toBe(1)
+    expect(d.densityToSave).toBe(0)
+  })
+
+  it('a library density (olive oil 0.91) is still saved', () => {
+    const oil = item({ itemName: 'Olive oil', dimension: 'VOLUME', baseUnit: 'ml', countUnit: 'L', packChain: [{ unit: 'case', per: 1000 }], pricing: { mode: 'PACK', purchasePrice: 8 } })
+    const d = decide(line({ rawDescription: 'OLIVE OIL', rawQty: '1', rawUnitPrice: '8', rate: '8', rateUOM: 'kg', totalQty: '1', totalQtyUOM: 'kg', rawLineTotal: '8', pricingMode: 'per_weight' }), oil, null, { itemHasOffers: false })
+    expect(d.ok).toBe(true)
+    if (!d.ok) return
+    expect(d.densityToSave).toBeCloseTo(0.91)
+  })
+})

@@ -18,7 +18,7 @@ import { pickOffer, supplierOffers, type OfferFormat } from '@/lib/invoice/line-
 import { packIsTheQuantity, nonEmptyOfferChain, offerPackSize } from '@/lib/invoice/approve-format'
 import { canonicalUom } from '@/lib/uom'
 import { createNewName } from '@/lib/invoice/create-new-seed'
-import { decideLinePrice, approveBlocks, createNewRefusal, createNewChain, implausibleMessage, type ApproveLineInput, type ApproveItemInput, type BlockedLine } from '@/lib/invoice/approve-outcome'
+import { decideLinePrice, approveBlocks, createNewRefusal, alreadyCreated, createNewChain, implausibleMessage, type ApproveLineInput, type ApproveItemInput, type BlockedLine } from '@/lib/invoice/approve-outcome'
 import { buildApproveNote, type NoteLine } from '@/lib/invoice/approve-note'
 import { learnAlias } from '@/lib/supplier-matcher'
 import { UndoCollector, OFFER_SELECT, offerState, itemState, offerCaptureFor } from '@/lib/invoice/approve-undo'
@@ -26,8 +26,10 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { resolvePurchaseDate } from '@/lib/purchase-date'
 
-// Give background work up to 60s after the response is sent
-export const maxDuration = 60
+// Give background work up to 300 s after the response is sent. A 70-line Sysco
+// invoice makes several hundred sequential writes plus the recipe re-cost; 60 s
+// could kill it part-way. The sessions GET sweep frees one stuck past 6 min.
+export const maxDuration = 300
 
 
 /** The pack printed/confirmed on a line, as the alias learns it (display and
@@ -128,20 +130,45 @@ async function doApprove(
   // Lines received without their price because their printed case disagreed with
   // the box: the supplier's wording is still learned, but never with that case.
   const disputedPack = new Set<string>()
+  // Declared outside the try so a run that fails part-way can still re-cost the
+  // recipes of the items it already re-priced (see the catch below).
+  const updatedItemIds: string[] = []
+  // Pre-approval ppb per item we reprice — captured BEFORE the spine write so
+  // recipe-cost alerts can compute the real cost change (old → new) on the fly.
+  const priorPpbByItem = new Map<string, number>()
+  // Set once the success path starts its own re-cost, so a failure INSIDE that
+  // re-cost is not followed by a second one in the catch (duplicate RecipeAlerts).
+  let recostStarted = false
+  // Every PREP output's ppb before its cost is propagated — the "old" side of a
+  // prep recipe's cost change. Shared by the success path and the catch.
+  const snapshotPrepPriors = async () => {
+    const prepOutputs = await prisma.recipe.findMany({
+      where: { type: 'PREP', inventoryItemId: { not: null } },
+      select: { inventoryItem: { select: { id: true, ...PRICING_SELECT } } },
+    })
+    for (const p of prepOutputs) {
+      if (p.inventoryItem && !priorPpbByItem.has(p.inventoryItem.id)) {
+        priorPpbByItem.set(p.inventoryItem.id, lastCost(p.inventoryItem))
+      }
+    }
+  }
   try {
     // ── Undo records ────────────────────────────────────────────────────────
     // What this approval overwrites, captured per row BEFORE its first write and
     // re-read after its last, so DELETE can put it back. Pure bookkeeping: it
     // only ever READS around the writes below — no existing payload or order
-    // changes. Idempotency (same rule as the prior-clone cleanup further down):
-    // a reset → re-approve must REPLACE the previous run's records, and the
-    // cleanup has to precede the first flush, so it runs here rather than beside
-    // the clone block (which executes after the per-line loop and would delete
-    // the records this run just wrote).
+    // changes.
+    //
+    // A re-approve (Review again, or a run cut off part-way) KEEPS the earlier
+    // run's records: "Review again" never undid run 1's writes, so run 1's `prev`
+    // is still the true before-state and run 1's created products still need
+    // their ITEM_CREATED record. They are seeded into the collector, which keeps
+    // their `prev` and only refreshes `next` for rows this run touches again.
     const undo = new UndoCollector(sessionId)
-    await prisma.invoiceApproveUndo
-      .deleteMany({ where: { sessionId } })
-      .catch((e) => console.error(`[approve-undo] session ${sessionId}: cleanup failed:`, e))
+    const priorUndo = await prisma.invoiceApproveUndo
+      .findMany({ where: { sessionId }, select: { kind: true, targetId: true, prev: true, next: true } })
+      .catch((e) => { console.error(`[approve-undo] session ${sessionId}: reading earlier records failed:`, e); return [] })
+    undo.seed(priorUndo)
     // Never let bookkeeping fail an approval (the table may not exist yet on an
     // un-migrated deploy): a lost record degrades DELETE to its legacy path.
     const flushUndo = () => undo.flush().catch((e) => console.error(`[approve-undo] session ${sessionId}: flush failed:`, e))
@@ -150,11 +177,6 @@ async function doApprove(
       item => item.action !== 'SKIP' && item.action !== 'PENDING'
     )
 
-    const updatedItemIds: string[] = []
-
-    // Pre-approval ppb per item we reprice — captured BEFORE the spine write so
-    // recipe-cost alerts can compute the real cost change (old → new) on the fly.
-    const priorPpbByItem = new Map<string, number>()
 
     // (itemId, rcId) pairs to register as RC stock allocations. A line assigned to a
     // non-default RC must make its inventory item appear in that RC's inventory list —
@@ -339,7 +361,7 @@ async function doApprove(
 
         const {
           isUomMode, reverseBridge, reverseBasePerCase, newPurchasePrice,
-          newPricePerBase, spineNewPpb, density, resolvedRateUnit, newPricing,
+          newPricePerBase, spineNewPpb, densityToSave, resolvedRateUnit, newPricing,
         } = d
         // The each-measure bridge decides how the offer chain below is built.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -654,7 +676,8 @@ async function doApprove(
                 // here, inside the shouldReprice branch — so density-learning happens on
                 // the PRIMARY supplier's invoice (the spine-write path); the resolver UI
                 // also lets the user set densityGPerMl directly.
-                ...(density > 0 ? { densityGPerMl: density } : {}),
+                // Never the 1.0 fallback: see LineDecision.densityToSave.
+                ...(densityToSave > 0 ? { densityGPerMl: densityToSave } : {}),
               },
             }),
           )
@@ -1090,15 +1113,8 @@ async function doApprove(
       // Snapshot every PREP output item's ppb BEFORE the cascade recomputes it —
       // that's its pre-approval (old) cost, needed for an accurate recipe-cost
       // change. Raw items repriced in the loop are already in priorPpbByItem.
-      const prepOutputs = await prisma.recipe.findMany({
-        where: { type: 'PREP', inventoryItemId: { not: null } },
-        select: { inventoryItem: { select: { id: true, ...PRICING_SELECT } } },
-      })
-      for (const p of prepOutputs) {
-        if (p.inventoryItem && !priorPpbByItem.has(p.inventoryItem.id)) {
-          priorPpbByItem.set(p.inventoryItem.id, lastCost(p.inventoryItem))
-        }
-      }
+      recostStarted = true
+      await snapshotPrepPriors()
 
       const movedPrepItemIds = await propagatePrepCostChanges(updatedItemIds)
       // Alerts should cover recipes using a changed raw item OR a prep whose cost
@@ -1124,6 +1140,17 @@ async function doApprove(
       where: { id: sessionId },
       data: { status: 'REVIEW', errorMessage: String(err).slice(0, 500) },
     })
+    // Lines before the failure are committed with their new prices. Without
+    // this, every recipe using them kept the old cost until someone edited it.
+    if (updatedItemIds.length > 0 && !recostStarted) {
+      try {
+        await snapshotPrepPriors()
+        const moved = await propagatePrepCostChanges(updatedItemIds)
+        await recalculateRecipeCosts([...new Set([...updatedItemIds, ...moved])], sessionId, priorPpbByItem)
+      } catch (e) {
+        console.error(`[approve] session ${sessionId}: re-cost after a failed run also failed:`, e)
+      }
+    }
     throw err
   }
 }
@@ -1154,6 +1181,16 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (!session) return NextResponse.json({ error: 'Session not found' }, { status: 404 })
   if (session.status !== 'REVIEW') {
     return NextResponse.json({ error: 'Session is not in REVIEW state' }, { status: 400 })
+  }
+
+  // A CREATE_NEW line an earlier approve already turned into a product (Review
+  // again, or a run cut off part-way) is now an ordinary line on that product.
+  // Running CREATE_NEW again would make a second "Goats Cheese Log 1kg" and split
+  // its stock between the two. In memory only: the stored line keeps its history.
+  for (const si of session.scanItems) {
+    if (alreadyCreated(si) && si.matchedItem) {
+      si.action = 'UPDATE_PRICE'
+    }
   }
 
   // ── RC write-scope guard ────────────────────────────────────────────────

@@ -560,6 +560,9 @@ export function ApproveBlockIssue({
     case 'NO_PRICE':
       fixes = <ActButton onClick={onEnterPrice}>Enter the price</ActButton>
       break
+    case 'CREDIT_LINE':
+      fixes = <ActButton variant="danger" onClick={() => ctx.updateLine(lineId, { action: 'SKIP' })}>Skip it</ActButton>
+      break
     case 'NOT_LINKED':
       fixes = (
         <>

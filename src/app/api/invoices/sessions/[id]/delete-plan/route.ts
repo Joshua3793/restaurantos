@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
 // DELETE runs, with nothing applied. Read-only, so any signed-in user may look —
 // the MANAGER gate is on the delete itself, not on seeing what it costs.
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
-  try { await requireSession() }
+  try { await requireSession('LEAD') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e

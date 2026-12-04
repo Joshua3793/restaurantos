@@ -1070,6 +1070,15 @@ export function InvoiceReviewDrawer({
   const handleApprove = async (force = false) => {
     if (!session) return
 
+    // Money and qty fields save when you leave them. ⌘⏎ fires while the cursor is
+    // still in one, so commit that field first — its onBlur stages the edit — and
+    // give React a frame to run it. Without this, "8.50 → 7.90, ⌘⏎" approved 8.50.
+    const active = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null
+    if (active && active !== document.body && typeof active.blur === 'function') {
+      active.blur()
+      await new Promise(r => requestAnimationFrame(() => r(null)))
+    }
+
     // Date guard: spend lands in the food-cost period of the invoice's own date, so
     // a misread year or month quietly moves the money. Ask before it's written.
     if (!force && session.invoiceDate) {
@@ -1116,8 +1125,14 @@ export function InvoiceReviewDrawer({
     setApproving(true)
     try {
       // Make sure staged line edits (e.g. a just-clicked format consent) are
-      // on the server before it snapshots the scan items.
-      await flushPendingEdits()
+      // on the server before it snapshots the scan items. If any did not save,
+      // STOP: approving now would write the old numbers (wifi drops while
+      // Goats Cheese goes $18.20 → $16.90 — it used to approve at $18.20).
+      const saved = await flushPendingEdits()
+      if (!saved) {
+        alert('Your last change did not save, so nothing was approved. Check your connection and press Approve again.')
+        return
+      }
       // The reviewer's per-line choices — only for lines that still need them, so
       // a choice made before the line was fixed is never sent.
       const byId = new Map(effectiveLines.map(l => [l.id, l]))
@@ -1173,11 +1188,16 @@ export function InvoiceReviewDrawer({
     if (!session) return
     const ok = window.confirm('Reject this invoice? It will be marked as rejected and no prices will be updated.')
     if (!ok) return
-    await fetch(`/api/invoices/sessions/${session.id}`, {
+    const res = await fetch(`/api/invoices/sessions/${session.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'REJECTED' }),
-    })
+    }).catch(() => null)
+    if (!res?.ok) {
+      const msg = res ? (await res.json().catch(() => null))?.error : null
+      alert(msg ?? 'Could not reject the invoice — check your connection and try again.')
+      return
+    }
     onApproveOrReject()
     onClose()
   }
@@ -1197,13 +1217,20 @@ export function InvoiceReviewDrawer({
       && session.status !== 'APPROVED' && session.status !== 'REJECTED'
     if (!reviewing) return
     // Don't steal keys while a nested modal is open.
-    if (creatingNewForItem || editingInventoryItemId) return
+    if (creatingNewForItem || editingInventoryItemId || adoptingForItem) return
 
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
       const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
 
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
+      // Escape inside a field leaves the field (which saves it) — it never
+      // closes the drawer and throws the typed number away.
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        if (typing) { t?.blur(); return }
+        onClose()
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault()
         if (canApprove && mayApprove) handleApprove()
@@ -1227,7 +1254,7 @@ export function InvoiceReviewDrawer({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, canApprove, mayApprove, navPrev, navNext, focusLine, onClose]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, canApprove, mayApprove, navPrev, navNext, focusLine, onClose]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the J/K navigation order in sync with what's actually rendered.
   useEffect(() => {

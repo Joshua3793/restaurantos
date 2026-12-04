@@ -84,6 +84,9 @@ export function batchNoun(s: Pick<SessionSummary, 'files'>, n: number): string {
 /** The reason the sessions-list sweeper writes on an upload whose photos never arrived. */
 export const UPLOAD_NEVER_FINISHED = "Upload didn't finish — no photos arrived. Delete it and scan again."
 
+/** Shown on an invoice whose approve was cut off part-way (see the sessions GET sweep). */
+export const APPROVE_NEVER_FINISHED = "Approving didn't finish. Some prices may already be updated — press Approve again to finish."
+
 /** An UPLOADING session older than this is treated as dead, not in flight. */
 const UPLOAD_GRACE_MS = 2 * 60 * 1000
 

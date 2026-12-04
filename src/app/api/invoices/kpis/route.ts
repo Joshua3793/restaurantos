@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
   let user
-  try { user = await requireSession() }
+  try { user = await requireSession('LEAD') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e

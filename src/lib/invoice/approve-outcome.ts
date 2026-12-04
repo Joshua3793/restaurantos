@@ -33,10 +33,11 @@ import { canonicalUom } from '@/lib/uom'
 import type { ScanItem } from '@/components/invoices/types'
 
 export type BlockReason =
-  | 'PACK_DISAGREES'     // printed case ≠ this supplier's box (or the item's) by > 25 %  (packFormatsDisagree)
+  | 'PACK_DISAGREES'     // printed case ≠ this supplier's box (or the item's) by > 15 %  (packFormatsDisagree)
   | 'RATE_UNCOSTABLE'    // a $/kg rate on an item that can't take it (rateIsCostable false)
   | 'NO_PRICE'           // the line works out at $0 / NaN, or carries no price at all
-  | 'PRICE_IMPLAUSIBLE'  // per-weight line ≥ 20× (IMPLAUSIBLE_PRICE_RATIO) above or below the box's current $/base
+  | 'CREDIT_LINE'        // a credit / return (negative qty or total) — never sets a price
+  | 'PRICE_IMPLAUSIBLE'  // per-weight line ≥ 20× (IMPLAUSIBLE_PRICE_RATIO), or a case line ≥ 5× (CASE_IMPLAUSIBLE_PRICE_RATIO), above or below the box's current $/base
   | 'NOT_LINKED'         // UPDATE_PRICE / ADD_SUPPLIER with no matched item
   | 'CREATE_NEW_NOT_SET_UP' | 'CREATE_NEW_NAME' | 'CREATE_NEW_SHAPE'   // the three CREATE_NEW refusals
 
@@ -86,6 +87,10 @@ export type LineDecision =
       /** Set on the weight path: the unit the rate is stored per, and where it came from. */
       weightUnit: WeightUnit | null
       resolvedRateUnit: string; density: number; itemForRate: ChainItem
+      /** The density approve may STORE on the item: a library value by name, never
+       *  the 1.0 fallback (a guess saved as fact sticks forever — fish sauce at
+       *  1 kg = 1 L costs 20 % off). 0 = store nothing. */
+      densityToSave: number
       reverseBridge: boolean; reverseBasePerCase: number
       newPurchasePrice: number; newPricePerBase: number; spineNewPpb: number | null; newPricing: Pricing
       /** Base units approve freezes for this line: the weight the price was derived
@@ -116,6 +121,14 @@ const RECEIVABLE_REASONS: ReadonlySet<BlockReason> = new Set(['PACK_DISAGREES', 
 
 /** The 20× rule for a unit the line prints; an ASSUMED unit asks at 3×. */
 export const ASSUMED_UNIT_PRICE_RATIO = 3
+/**
+ * A CASE price this many times above or below the box's current $/base is held
+ * for the reviewer. Case prices move by percent, not multiples: a 5× jump is a
+ * misread ($72.40 read as $724.00), not a supplier price change. The per-weight
+ * check keeps its wider 20× (a rate read in the wrong unit is routinely 2.2× or 1000×,
+ * and those have their own unit checks).
+ */
+export const CASE_IMPLAUSIBLE_PRICE_RATIO = 5
 
 const str = (v: Num): string | null => (v == null ? null : v.toString())
 
@@ -214,6 +227,7 @@ const RECEIVE_OR = 'or receive the stock and keep the old price.'
 
 export const NO_PRICE_MESSAGE = `This line has no price. Enter the price, ${RECEIVE_OR}`
 export const NOT_LINKED_MESSAGE = "This line isn't linked to a product. Link it, create a product, or skip it."
+export const CREDIT_LINE_MESSAGE = 'This is a credit or return, so it cannot set the price. Skip the line — the credit still counts in the invoice total.'
 /** A refused line whose quantity is a weight the item can't convert: receive-only is not offered. */
 export const NEEDS_WEIGHT_MESSAGE = "Can't receive this without knowing how much one weighs — add it in Edit."
 
@@ -312,6 +326,19 @@ export function decideLinePrice(a: {
     }
   }
 
+  // A credit or return ("Return 2 cs Butter", qty −2 or a negative total). Its
+  // price is a refund, not what the item costs — repricing from it set Butter to
+  // the credit and received nothing. Never priced; the reviewer skips it (the
+  // credit still counts in the invoice's spend).
+  const qtyNum = line.rawQty != null ? Number(line.rawQty) : null
+  const totalNum = line.rawLineTotal != null ? Number(line.rawLineTotal) : null
+  if ((qtyNum != null && qtyNum < 0) || (totalNum != null && totalNum < 0)) {
+    return {
+      ok: false, reason: 'CREDIT_LINE', message: CREDIT_LINE_MESSAGE,
+      speaks, received, receivable: false, receiveBase: 0,
+    }
+  }
+
   // NEW: a priced line carrying no price at all (Limes). Today it fell through
   // the route's loop: never approved, never counted as skipped.
   if (line.rawUnitPrice == null && line.rate == null && line.newPrice == null) {
@@ -340,6 +367,7 @@ export function decideLinePrice(a: {
   let newPricePerBase: number
   let spineNewPpb: number | null = null
   let density = 0
+  let densityToSave = 0
   let resolvedRateUnit = 'kg'   // only meaningful on the weight path
   let weightUnit: WeightUnit | null = null
   let itemForRate = itemAsChain
@@ -363,7 +391,13 @@ export function decideLinePrice(a: {
     const crossesWV = (rateDim === 'MASS' && baseDim === 'VOLUME') || (rateDim === 'VOLUME' && baseDim === 'MASS')
     if (crossesWV) {
       const learned = item.densityGPerMl != null ? Number(item.densityGPerMl) : null
-      density = (learned && learned > 0) ? learned : lookupDensity(item.itemName ?? line.rawDescription ?? '').gPerMl
+      if (learned && learned > 0) {
+        density = learned
+      } else {
+        const hit = lookupDensity(item.itemName ?? line.rawDescription ?? '')
+        density = hit.gPerMl
+        if (hit.source !== 'fallback') densityToSave = hit.gPerMl
+      }
       itemForRate = { ...itemAsChain, densityGPerMl: density }
     }
     // On a line received by weight, is the printed "rate" really per this unit?
@@ -442,13 +476,33 @@ export function decideLinePrice(a: {
         : ratio > IMPLAUSIBLE_PRICE_RATIO || ratio < 1 / IMPLAUSIBLE_PRICE_RATIO
       if (off) implausible = { ratio, currentPpb, assumed }
     }
+  } else {
+    // CASE (and reverse-bridge) lines had no check at all: a decimal slip went
+    // straight onto the item and every recipe using it.
+    const currentPpb = pricePerBaseUnit(speaks)
+    if (currentPpb > 0 && newPricePerBase > 0) {
+      const ratio = newPricePerBase / currentPpb
+      if (ratio > CASE_IMPLAUSIBLE_PRICE_RATIO || ratio < 1 / CASE_IMPLAUSIBLE_PRICE_RATIO) {
+        implausible = { ratio, currentPpb, assumed: false }
+      }
+    }
   }
 
   return {
     ok: true, speaks, received, pricedByWeight, isUomMode, weightUnit,
-    resolvedRateUnit, density, itemForRate, reverseBridge, reverseBasePerCase,
+    resolvedRateUnit, density, densityToSave, itemForRate, reverseBridge, reverseBasePerCase,
     newPurchasePrice, newPricePerBase, spineNewPpb, newPricing, receiveBase, implausible,
   }
+}
+
+/**
+ * A CREATE_NEW line an earlier approve already turned into a product (Review
+ * again, or a run cut off part-way). It is now an ordinary priced line on that
+ * product: approve treats it as UPDATE_PRICE (running CREATE_NEW again would
+ * make a second copy), and the drawer must judge it the same way.
+ */
+export function alreadyCreated(line: { action: string; approved?: boolean | null; matchedItemId: string | null }): boolean {
+  return line.action === 'CREATE_NEW' && !!line.approved && !!line.matchedItemId
 }
 
 // ── CREATE_NEW ───────────────────────────────────────────────────────────────

@@ -547,6 +547,12 @@ export async function deleteSession(sessionId: string, user: { role: Role }): Pr
   // rollback the parent still owns. Clones go with their parent, never alone.
   if (session.parentSessionId) throw new RollbackRefused(409, CLONE_REFUSAL)
 
+  // An approve still running would keep writing prices after their undo records
+  // went with the invoice. Wait for it to finish (or for the stale sweep to free it).
+  if (session.status === 'APPROVING') {
+    throw new RollbackRefused(409, 'This invoice is being approved right now — try again in a minute.')
+  }
+
   // Gate by what is being thrown away: a session with NO scan items (an unsorted
   // batch, an upload that never OCR'd) has touched nothing — anyone who can
   // upload can discard it. Once lines exist, history and possibly the spine are
