@@ -14,8 +14,17 @@ export const RING_CAP_MIN = 60
 export const EARLY_WINDOW_MIN = 30
 /** A checklist alarm's banner stays this long after the due time. */
 export const CHECK_END_MIN = 180
-/** After an out-of-range temp, phones ring for a re-check this long later. */
+/** Re-check delay a new unit starts with; each unit sets its own (or switches it off). */
 export const RECHECK_MIN = 30
+/** The re-check delays a manager can pick. */
+export const RECHECK_CHOICES = [10, 15, 20, 30, 45, 60, 90, 120]
+
+/** A stored re-check setting: whole minutes 5–240, or null (off). undefined = not valid. */
+export function parseRecheckMin(raw: unknown): number | null | undefined {
+  if (raw === null || raw === false || raw === '') return null
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 5 && n <= 240 ? n : undefined
+}
 
 const MIN = 60_000
 
@@ -106,21 +115,22 @@ export function tempSlots(
 
 /**
  * The re-check alarm for a unit whose LATEST reading today is out of range:
- * due 30 min after that reading (no early reminder — the cook just saw it).
+ * due the unit's re-check minutes after that reading (no early reminder — the cook just saw it).
  * Any newer reading answers it, so it never shows as an open alarm; null when
  * the latest reading is fine or there is none.
  */
 export function recheckAlarm(
-  unit: { id: string; name: string; safeMin: number | null; safeMax: number | null },
+  unit: { id: string; name: string; safeMin: number | null; safeMax: number | null; recheckMin: number | null },
   readings: { time: string; temp: number }[],
   date: string,
 ): Alarm | null {
+  if (unit.recheckMin == null) return null
   let last: { time: string; temp: number } | null = null
   for (const r of readings) if (!last || r.time >= last.time) last = r
   if (!last) return null
   const out = (unit.safeMin != null && last.temp < unit.safeMin) || (unit.safeMax != null && last.temp > unit.safeMax)
   if (!out) return null
-  const dueMs = pacificMs(date, last.time) + RECHECK_MIN * MIN
+  const dueMs = pacificMs(date, last.time) + unit.recheckMin * MIN
   const deg = Number.isInteger(last.temp) ? String(last.temp) : last.temp.toFixed(1)
   return {
     key: `recheck:${unit.id}:${date}:${last.time}`,

@@ -84,15 +84,15 @@ export async function loadMyAlarms(user: User, rcId: string, now: Date = new Dat
     where: { isActive: true, OR: [{ revenueCenterId: rcId }, { revenueCenterId: null }] },
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     select: {
-      id: true, name: true, checkTimes: true, safeMin: true, safeMax: true,
+      id: true, name: true, checkTimes: true, safeMin: true, safeMax: true, recheckMin: true,
       readings: { where: { logDate: date }, select: { time: true, temp: true } },
     },
   })
   for (const u of units) {
-    // Out of range on its latest reading: ring for a re-check 30 min later,
+    // Out of range on its latest reading: ring for a re-check (if the unit has it on),
     // whether or not the unit has set check times.
     const re = recheckAlarm(
-      { id: u.id, name: u.name, safeMin: u.safeMin == null ? null : Number(u.safeMin), safeMax: u.safeMax == null ? null : Number(u.safeMax) },
+      { id: u.id, name: u.name, safeMin: u.safeMin == null ? null : Number(u.safeMin), safeMax: u.safeMax == null ? null : Number(u.safeMax), recheckMin: u.recheckMin },
       u.readings.map(r => ({ time: r.time, temp: Number(r.temp) })),
       date,
     )

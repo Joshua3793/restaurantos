@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { loadTempUnits, serializeUnit } from '@/lib/temps/units'
-import { parseCheckTimes } from '@/lib/alarms/rules'
+import { parseCheckTimes, parseRecheckMin } from '@/lib/alarms/rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,10 +38,14 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     await requireSession('MANAGER')
-    const { name, type, safeMin, safeMax, revenueCenterId, sortOrder, checkTimes: rawTimes } = await req.json()
+    const { name, type, safeMin, safeMax, revenueCenterId, sortOrder, checkTimes: rawTimes, recheckMin: rawRecheck } = await req.json()
     const checkTimes = parseCheckTimes(rawTimes)
     if (checkTimes === undefined) {
       return NextResponse.json({ error: 'Check times must be like 10:00, 15:00' }, { status: 400 })
+    }
+    const recheckMin = rawRecheck === undefined ? undefined : parseRecheckMin(rawRecheck)
+    if (rawRecheck !== undefined && recheckMin === undefined) {
+      return NextResponse.json({ error: 'Re-check must be 5 to 240 minutes, or off' }, { status: 400 })
     }
 
     if (!name || !String(name).trim()) {
@@ -60,6 +64,7 @@ export async function POST(req: NextRequest) {
         revenueCenterId: revenueCenterId || null,
         sortOrder: typeof sortOrder === 'number' ? sortOrder : 0,
         checkTimes,
+        ...(recheckMin !== undefined ? { recheckMin } : {}),
       },
     })
 

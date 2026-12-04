@@ -11,6 +11,7 @@ import {
 } from './temp-utils'
 import { TempEquipmentView } from './TempEquipmentView'
 import { ActionPicker } from './ActionPicker'
+import { RecheckControl } from './RecheckControl'
 import { useHydrated } from '@/lib/use-hydrated'
 
 const RING_C = 2 * Math.PI * 44 // 276.46
@@ -310,7 +311,7 @@ function SignoffMessage({ metrics }: { metrics: TempDayMetrics }) {
   let pillClass = 'bg-gold-soft text-gold-2'
   if (m.flagged) {
     title = 'Action needed'
-    sub = `${m.flagged} unit${m.flagged > 1 ? 's' : ''} reading outside the safe range — re-check in 30 min.`
+    sub = `${m.flagged} unit${m.flagged > 1 ? 's' : ''} reading outside the safe range — re-check it.`
     pill = `${m.flagged} out of range`
     pillClass = 'bg-red-soft text-red-text'
   } else if (m.allClear) {
@@ -437,6 +438,14 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
             />
           </label>
         )}
+        <label className="flex items-center gap-1.5 font-mono text-[11px] text-ink-3" title="After an out-of-range reading, phones ring for a re-check this many minutes later">
+          <span className="uppercase tracking-[0.03em] text-ink-4">Re-check</span>
+          <RecheckControl
+            value={u.recheckMin === undefined ? 30 : u.recheckMin}
+            onChange={v => handlers.updateUnit(u.id, { recheckMin: v })}
+            disabled={!canManage}
+          />
+        </label>
         <span className="flex-1" />
         {statusBadge}
         {canManage && (confirmUnit ? (

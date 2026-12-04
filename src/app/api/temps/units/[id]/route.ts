@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { serializeUnit } from '@/lib/temps/units'
-import { parseCheckTimes } from '@/lib/alarms/rules'
+import { parseCheckTimes, parseRecheckMin } from '@/lib/alarms/rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,6 +29,11 @@ export async function PATCH(
       const t = parseCheckTimes(body.checkTimes)
       if (t === undefined) return NextResponse.json({ error: 'Check times must be like 10:00, 15:00' }, { status: 400 })
       data.checkTimes = t
+    }
+    if (body.recheckMin !== undefined) {
+      const r = parseRecheckMin(body.recheckMin)
+      if (r === undefined) return NextResponse.json({ error: 'Re-check must be 5 to 240 minutes, or off' }, { status: 400 })
+      data.recheckMin = r
     }
 
     const unit = await prisma.tempUnit.update({ where: { id: params.id }, data })
