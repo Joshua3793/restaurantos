@@ -16,7 +16,7 @@ import { defaultPhase } from '@/lib/checklists/rules'
 import { cookBoard, makeText, type CookJob } from '@/lib/cook-start'
 import { greetingFor, crumbDate, firstNameOf } from './parts'
 import { useHydrated } from '@/lib/use-hydrated'
-import { ChecklistCard } from './ChecklistCard'
+import { StationCard } from './StationCard'
 import { ReportSheet } from '@/components/inbox/ReportSheet'
 import { YourReports } from '@/components/inbox/YourReports'
 import { reportsLine, type InboxItem } from '@/components/inbox/format'
@@ -212,13 +212,14 @@ export function CookStart() {
         )}
       </div>
 
+      {/* Station first: pick it, then open or close it. */}
+      {checklistRc && <StationCard rcId={checklistRc} phase={phase} />}
+
       <div className="grid gap-4 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] md:items-start">
         <section aria-label={me ? 'My jobs' : 'Jobs'} className="min-w-0">
-          {(tempRow || checklistRc) && (
-            // empty:hidden — no gap left behind while the checklist card has nothing to say.
-            <div className="flex flex-col gap-2 mb-4 empty:hidden">
-              {tempRow && <TempPrompt temp={tempRow} />}
-              <ChecklistCard rcId={checklistRc} phase={phase} />
+          {tempRow && (
+            <div className="flex flex-col gap-2 mb-4">
+              <TempPrompt temp={tempRow} />
             </div>
           )}
           {board.doing.length > 0 && (
