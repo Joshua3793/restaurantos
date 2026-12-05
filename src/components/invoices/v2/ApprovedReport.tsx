@@ -17,6 +17,7 @@ import {
 import type { Session, ScanItem } from '@/components/invoices/types'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { formatCurrency } from '@/lib/invoice/formatters'
+import { foodCostView } from '@/lib/invoice/alert-format'
 import { derivePricingMode, isCatchweight, isNonStockLine, shippedMeasure } from '@/lib/invoice/predicates'
 import { computeCostPerUOM, tieOutInvoice } from '@/lib/invoice/calculations'
 import { lineReceivedCountQty } from '@/lib/invoice/line-qty'
@@ -728,7 +729,8 @@ export function ApprovedView({
                   const prevCost = Number(alert.previousCost)
                   const newCost  = Number(alert.newCost)
                   const pct      = Number(alert.changePct)
-                  const foodCost = alert.newFoodCostPct != null ? Number(alert.newFoodCostPct) : null
+                  // Stored as a FRACTION (0.31 = 31 %) — foodCostView turns it into a %.
+                  const foodCost = foodCostView(alert.newFoodCostPct).pct
                   const up       = pct > 0
                   return (
                     <div key={alert.id} className="flex items-center gap-3 px-4 py-3">

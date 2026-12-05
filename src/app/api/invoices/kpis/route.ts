@@ -6,6 +6,7 @@ import { requireSession, AuthError } from '@/lib/auth'
 import type { Prisma } from '@prisma/client'
 import { scopeWhereFromParams } from '@/lib/rc-scope'
 import { needsYouWhere } from '@/lib/invoice/needs-you'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
 import { unlinkedLineWhere } from '@/lib/invoice/unlinked-lines'
 import { spendWindows, comparedDaysLabel, changePct } from '@/lib/invoice/spend-windows'
 
@@ -33,9 +34,12 @@ export async function GET(req: NextRequest) {
   const now = nowDate.getTime()
 
   const counts = Promise.all([
+    // "Price jumps": unseen real moves only (not "cheaper elsewhere"). The
+    // sub-nav and side-menu badges read THIS number, so all three agree.
     prisma.priceAlert.count({
       where: {
         acknowledged: false,
+        ...PRICE_JUMP_WHERE,
         ...(scoped ? { session: scopeWhere } : {}),
       },
     }),

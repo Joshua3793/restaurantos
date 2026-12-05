@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseHistoryParams, buildHistoryWhere, buildHistoryOrderBy, historyPaging, MAX_PAGE_SIZE } from '@/lib/invoices/history-query'
+import { parseHistoryParams, buildHistoryWhere, buildHistoryOrderBy, historyPaging, MAX_PAGE_SIZE, historyRefreshKey, reviewTabCount } from '@/lib/invoices/history-query'
 
 const parse = (qs: string) => parseHistoryParams(new URLSearchParams(qs))
 
@@ -78,5 +78,37 @@ describe('buildHistoryOrderBy / paging', () => {
   })
   it('page 3 of 50 skips 100', () => {
     expect(historyPaging(parse('page=3'))).toEqual({ skip: 100, take: 50 })
+  })
+})
+
+describe('historyRefreshKey — History reloads only when the list really changed', () => {
+  const a = { id: 'a', status: 'APPROVED', updatedAt: '2026-12-03T10:00:00.000Z' }
+  const b = { id: 'b', status: 'REVIEW',   updatedAt: '2026-12-03T11:00:00.000Z' }
+  it('same invoices, fresh objects, any order → same key (no reload)', () => {
+    expect(historyRefreshKey([a, b])).toBe(historyRefreshKey([{ ...b }, { ...a }]))
+  })
+  it('status change, new invoice, removed invoice or an edit → new key', () => {
+    const k = historyRefreshKey([a, b])
+    expect(historyRefreshKey([a, { ...b, status: 'APPROVED' }])).not.toBe(k)
+    expect(historyRefreshKey([a, b, { id: 'c', status: 'ERROR' }])).not.toBe(k)
+    expect(historyRefreshKey([a])).not.toBe(k)
+    expect(historyRefreshKey([a, { ...b, updatedAt: '2026-12-03T12:00:00.000Z' }])).not.toBe(k)
+  })
+  it('an invoice still being read does not reload History on every poll', () => {
+    const p1 = { id: 'p', status: 'PROCESSING', updatedAt: '2026-12-03T10:00:00.000Z' }
+    const p2 = { ...p1, updatedAt: '2026-12-03T10:00:15.000Z' }
+    expect(historyRefreshKey([a, p1])).toBe(historyRefreshKey([a, p2]))
+  })
+})
+
+describe('reviewTabCount', () => {
+  it('REVIEW invoices only, split copies never count', () => {
+    expect(reviewTabCount([
+      { status: 'REVIEW' },
+      { status: 'REVIEW', parentSessionId: null },
+      { status: 'REVIEW', parentSessionId: 'parent' },
+      { status: 'ERROR' },
+      { status: 'APPROVED' },
+    ])).toBe(2)
   })
 })

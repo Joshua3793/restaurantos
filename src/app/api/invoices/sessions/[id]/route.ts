@@ -16,6 +16,7 @@ import { parseReviewState, reviewStateShapeError, type ReviewState } from '@/lib
 import { clearReviewState, statusChangeClearsReview } from '@/lib/invoice/review-state-clear'
 import { LAST_LINE_FIELDS, keptOldPrice, type LastSupplierLine } from '@/lib/invoice/last-supplier-price'
 import { isIsoDay } from '@/lib/invoice-date-check'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
 
 /** The reviewer's saved decisions, or null. Read on its own and forgiven: the
  *  column is left out of every default query (src/lib/prisma.ts) and may not
@@ -122,7 +123,10 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         include: { matchedItem: { select: { id: true, itemName: true, lastUpdated: true, ...PRICING_SELECT, supplierPrices: true } } },
         orderBy: { sortOrder: 'asc' },
       },
+      // The approved report's "Price alerts" = real price moves only; a
+      // "cheaper elsewhere" note lives on the Price alerts page.
       priceAlerts: {
+        where: PRICE_JUMP_WHERE,
         include: { inventoryItem: { select: { id: true, itemName: true } } },
       },
       recipeAlerts: {

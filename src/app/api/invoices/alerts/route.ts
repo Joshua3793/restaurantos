@@ -96,17 +96,10 @@ export async function PATCH(req: NextRequest) {
   }
   const scope = parseAckScope(await req.json().catch(() => null))
   if (!scope.ok) return NextResponse.json({ error: scope.error }, { status: 400 })
-  const { priceAlertIds, recipeAlertIds, legacyAll } = scope
+  const { priceAlertIds, recipeAlertIds } = scope
 
-  // The Price alerts page sends the ids it is SHOWING, so only those are marked
-  // seen. The id-less global switch remains only for the inbox's older button.
-  if (legacyAll) {
-    await Promise.all([
-      prisma.priceAlert.updateMany({ where: { acknowledged: false }, data: { acknowledged: true } }),
-      prisma.recipeAlert.updateMany({ where: { acknowledged: false }, data: { acknowledged: true } }),
-    ])
-    return NextResponse.json({ ok: true })
-  }
+  // Every caller sends the ids it is SHOWING, so only those are marked seen.
+  // There is no id-less "mark everything" switch any more.
 
   const [p, r] = await Promise.all([
     priceAlertIds.length > 0

@@ -39,6 +39,7 @@ import {
   canonEqual,
   currentFieldsOnly,
 } from '@/lib/invoice/approve-undo'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
 import {
   planRollback,
   executeRestores,
@@ -266,7 +267,10 @@ export async function loadRollbackInputs(db: Db, sessionId: string): Promise<Rol
       // `previousPrice` here is the item's exact PRE-approve $/base, frozen by
       // the approve being undone. First alert per item wins, so the order is
       // part of the answer, not a nicety.
+      // Real moves only: a "cheaper elsewhere" row's previousPrice is the
+      // primary supplier's box price, not this item's price before approve.
       priceAlerts: {
+        where: PRICE_JUMP_WHERE,
         select: { inventoryItemId: true, previousPrice: true },
         orderBy: { createdAt: 'asc' },
       },

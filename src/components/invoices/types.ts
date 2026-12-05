@@ -179,6 +179,8 @@ export interface SessionSummary {
   total: string | null
   files: Array<{ id: string; fileName: string; ocrStatus: string }>
   createdAt: string
+  /** Last write to the invoice row — History reloads when it moves. */
+  updatedAt?: string
   _count: {
     scanItems: number
     priceAlerts: number

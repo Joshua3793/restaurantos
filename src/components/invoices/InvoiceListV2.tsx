@@ -8,6 +8,7 @@ import { formatInvoiceDay } from '@/lib/invoices/format-day'
 import { useRc } from '@/contexts/RevenueCenterContext'
 import { setScopeParams } from '@/lib/scope-params'
 import type { HistoryStatus, HistorySort } from '@/lib/invoices/history-query'
+import { historyRefreshKey, reviewTabCount } from '@/lib/invoices/history-query'
 
 // History is searched, filtered, sorted and paged on the server
 // (GET /api/invoices/sessions?view=history) — it never loads every invoice.
@@ -218,7 +219,8 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
   const [bulkPlans, setBulkPlans]                 = useState<Map<string, DeletePlan>>(new Map())
   const [bulkPlansLoading, setBulkPlansLoading]   = useState(false)
 
-  const reviewCount = sessions.filter(s => s.status === 'REVIEW').length
+  // One invoice counts once — split copies never add to the badge.
+  const reviewCount = reviewTabCount(sessions)
 
   const handleSort = (col: ColKey) => {
     setColSort(prev => {
@@ -270,9 +272,10 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
 
   useEffect(() => { loadPage(1, false) }, [loadPage])
 
-  // The page's own list changes when an invoice is approved, deleted or
-  // finishes reading — reload what is on screen (all pages already shown).
-  const sessionsKey = useMemo(() => sessions.map(s => `${s.id}:${s.status}`).join(','), [sessions])
+  // The page's own list changes when an invoice is approved, deleted, edited or
+  // finishes reading — reload what is on screen (all pages already shown). The
+  // key is a string, so a poll that brings back the same invoices never reloads.
+  const sessionsKey = useMemo(() => historyRefreshKey(sessions), [sessions])
   const firstKey = useRef(true)
   const pageRef = useRef(page)
   pageRef.current = page

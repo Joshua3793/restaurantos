@@ -5,6 +5,7 @@ import { scopeWhereFromParams, assertRcWritable } from '@/lib/rc-scope'
 import { deleteSession, RollbackRefused, type DeleteSessionResult } from '@/lib/invoice/rollback-load'
 import { UPLOAD_NEVER_FINISHED, APPROVE_NEVER_FINISHED } from '@/lib/invoices/inbox-items'
 import { Prisma } from '@prisma/client'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
 import { parseHistoryParams, buildHistoryWhere, buildHistoryOrderBy, historyPaging } from '@/lib/invoices/history-query'
 
 /** A client-minted session id: a canonical UUID (crypto.randomUUID shape). */
@@ -66,7 +67,9 @@ export async function GET(req: NextRequest) {
 
   const include = {
     files: { select: { id: true, fileName: true, ocrStatus: true }, orderBy: { createdAt: 'asc' as const } },
-    _count: { select: { scanItems: true, priceAlerts: true, recipeAlerts: true } },
+    // Per-invoice alert count = real price moves (as the approved report lists
+    // them) + recipe alerts; "cheaper elsewhere" notes are not counted here.
+    _count: { select: { scanItems: true, priceAlerts: { where: PRICE_JUMP_WHERE }, recipeAlerts: true } },
   }
 
   // History view (opt-in): server-side search, filters and paging. Same scope
@@ -97,8 +100,8 @@ export async function GET(req: NextRequest) {
     where: { AND: [scopeWhere] },
     orderBy: { createdAt: 'desc' },
     include: {
-      files: { select: { id: true, fileName: true, ocrStatus: true }, orderBy: { createdAt: 'asc' } },
-      _count: { select: { scanItems: true, priceAlerts: true, recipeAlerts: true } },
+      files: include.files,
+      _count: include._count,
     },
   })
   // no-store: this list drives the live status pills — the page polls it every

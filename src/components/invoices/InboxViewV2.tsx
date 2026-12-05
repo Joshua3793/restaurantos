@@ -97,6 +97,8 @@ export function InboxViewV2({ sessions, onSelectSession, onUploadClick, onScanCl
   const [priceAlerts, setPriceAlerts]   = useState<PriceAlert[]>([])
   const [recipeAlerts, setRecipeAlerts] = useState<RecipeAlert[]>([])
   const [dismissing, setDismissing]     = useState<Set<string>>(new Set())
+  const [confirmAll, setConfirmAll]     = useState(false)
+  const [dismissingAll, setDismissingAll] = useState(false)
 
   const fetchAlerts = useCallback(async () => {
     try {
@@ -150,14 +152,28 @@ export function InboxViewV2({ sessions, onSelectSession, onUploadClick, onScanCl
     }
   }
 
+  // "Dismiss all" marks only the rows on screen — never an alert that arrived
+  // after the last refresh — and only after an in-page yes (same sentence as
+  // the Price alerts page).
   async function dismissAll() {
-    await fetch('/api/invoices/alerts', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ acknowledgeAll: true }),
-    })
-    setPriceAlerts([])
-    setRecipeAlerts([])
+    const priceAlertIds  = priceAlerts.map(a => a.id)
+    const recipeAlertIds = recipeAlerts.map(a => a.id)
+    setDismissingAll(true)
+    try {
+      const res = await fetch('/api/invoices/alerts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ priceAlertIds, recipeAlertIds }),
+      })
+      if (res.ok) {
+        const p = new Set(priceAlertIds), r = new Set(recipeAlertIds)
+        setPriceAlerts(prev => prev.filter(a => !p.has(a.id)))
+        setRecipeAlerts(prev => prev.filter(a => !r.has(a.id)))
+      }
+      setConfirmAll(false)
+    } finally {
+      setDismissingAll(false)
+    }
   }
 
   return (
@@ -308,15 +324,31 @@ export function InboxViewV2({ sessions, onSelectSession, onUploadClick, onScanCl
         <SectionHead
           label="Active alerts"
           count={alertCount}
-          action={alertCount > 0 ? (
+          action={alertCount > 0 && !confirmAll ? (
             <button
-              onClick={dismissAll}
+              onClick={() => setConfirmAll(true)}
               className="font-mono text-[10.5px] text-ink-3 hover:text-ink-2 transition-colors uppercase tracking-[0.04em]"
             >
               Dismiss all
             </button>
           ) : null}
         />
+        {confirmAll && alertCount > 0 && (
+          <div role="alertdialog" aria-label="Confirm dismiss all"
+            className="bg-paper border border-line rounded-[12px] px-[18px] py-3.5 mb-3 flex flex-wrap items-center gap-3">
+            <p className="text-[14px] text-ink flex-1 min-w-[200px]">
+              Mark {alertCount} {alertCount === 1 ? 'alert' : 'alerts'} as seen? They leave this list.
+            </p>
+            <button onClick={() => setConfirmAll(false)} disabled={dismissingAll}
+              className="font-mono text-[11px] px-3 py-1.5 rounded-full bg-bg-2 text-ink-2 border border-line hover:border-ink-3 disabled:opacity-50 transition-colors">
+              Cancel
+            </button>
+            <button onClick={dismissAll} disabled={dismissingAll}
+              className="inline-flex items-center gap-1.5 bg-ink text-paper px-4 py-[7px] rounded-[9px] text-[13px] font-medium hover:bg-[#18181b] disabled:opacity-50 transition-colors">
+              {dismissingAll ? 'Marking…' : `Mark ${alertCount} as seen`}
+            </button>
+          </div>
+        )}
         {alertCount === 0 ? (
           <div className="bg-paper border border-line rounded-[12px] px-6 py-8 text-center">
             <p className="font-mono text-[11px] uppercase tracking-[0.04em] text-green-text">Costs stable</p>

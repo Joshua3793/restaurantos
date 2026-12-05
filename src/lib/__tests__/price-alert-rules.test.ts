@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  decideAlertWrite, cheaperElsewhere, parseAckScope, pctChange,
-  CHEAPER_ELSEWHERE, ACK_MAX_IDS, type ExistingAlert,
+  decideAlertWrite, cheaperElsewhere, parseAckScope, pctChange, isPriceJump,
+  CHEAPER_ELSEWHERE, ACK_MAX_IDS, PRICE_JUMP_WHERE, type ExistingAlert,
 } from '@/lib/invoice/price-alert-rules'
 import { foodCostView, fmtAlertDate, perReadableUnit, FOOD_COST_ALERT_FRACTION } from '@/lib/invoice/alert-format'
 
@@ -113,14 +113,14 @@ describe('pctChange', () => {
 describe('parseAckScope', () => {
   it('only the ids sent, deduped', () => {
     expect(parseAckScope({ priceAlertIds: ['a', 'a', 'b'], recipeAlertIds: ['r'] }))
-      .toEqual({ ok: true, priceAlertIds: ['a', 'b'], recipeAlertIds: ['r'], legacyAll: false })
+      .toEqual({ ok: true, priceAlertIds: ['a', 'b'], recipeAlertIds: ['r'] })
   })
   it('acknowledgeAll WITH ids is scoped to the ids', () => {
     const s = parseAckScope({ acknowledgeAll: true, priceAlertIds: ['a'] })
-    expect(s).toMatchObject({ ok: true, legacyAll: false, priceAlertIds: ['a'] })
+    expect(s).toEqual({ ok: true, priceAlertIds: ['a'], recipeAlertIds: [] })
   })
-  it('id-less acknowledgeAll stays the legacy switch', () => {
-    expect(parseAckScope({ acknowledgeAll: true })).toMatchObject({ ok: true, legacyAll: true })
+  it('id-less acknowledgeAll marks nothing (the global switch is gone)', () => {
+    expect(parseAckScope({ acknowledgeAll: true })).toEqual({ ok: true, priceAlertIds: [], recipeAlertIds: [] })
   })
   it('refuses a non-list and too many ids', () => {
     expect(parseAckScope({ priceAlertIds: 'a' }).ok).toBe(false)
@@ -128,6 +128,22 @@ describe('parseAckScope', () => {
     expect(parseAckScope({ priceAlertIds: many }).ok).toBe(false)
   })
   it('empty / junk body → nothing', () => {
-    expect(parseAckScope(null)).toEqual({ ok: true, priceAlertIds: [], recipeAlertIds: [], legacyAll: false })
+    expect(parseAckScope(null)).toEqual({ ok: true, priceAlertIds: [], recipeAlertIds: [] })
+  })
+})
+
+describe('price jumps exclude "cheaper elsewhere"', () => {
+  it('where-fragment filters the cheaper rows out', () => {
+    expect(PRICE_JUMP_WHERE).toEqual({ direction: { not: CHEAPER_ELSEWHERE } })
+  })
+  it('isPriceJump: UP / DOWN yes, cheaper elsewhere no', () => {
+    expect(isPriceJump({ direction: 'UP' })).toBe(true)
+    expect(isPriceJump({ direction: 'DOWN' })).toBe(true)
+    expect(isPriceJump({ direction: CHEAPER_ELSEWHERE })).toBe(false)
+  })
+  it('a list filtered with isPriceJump counts what the where-fragment counts', () => {
+    const rows = [{ direction: 'UP' }, { direction: CHEAPER_ELSEWHERE }, { direction: 'DOWN' }]
+    const byWhere = rows.filter(r => r.direction !== PRICE_JUMP_WHERE.direction.not)
+    expect(rows.filter(isPriceJump)).toEqual(byWhere)
   })
 })

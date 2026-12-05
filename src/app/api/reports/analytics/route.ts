@@ -10,6 +10,7 @@ import { onHandMap, onHandQty } from '@/lib/stock-value'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { fetchRecipeWithCost, dishServingCost } from '@/lib/recipeCosts'
 import { dedupeSalesEntries } from '@/lib/sales-dedup'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
 
 function startOf(daysAgo: number): Date {
   const d = new Date()
@@ -223,7 +224,7 @@ async function getInventory(ctx: Ctx) {
     // Price changes are GLOBAL — PriceAlert has no RC column (a price change is
     // item-level, not revenue-center-specific). Windowed by the selected range.
     prisma.priceAlert.findMany({
-      where: { createdAt: win },
+      where: { createdAt: win, ...PRICE_JUMP_WHERE },
       include: { inventoryItem: { select: { itemName: true, category: true, ...PRICING_SELECT, ...PRIMARY_SUPPLIER_INCLUDE } },
         session: { select: { supplierName: true, invoiceDate: true } } },
       orderBy: { changePct: 'desc' },

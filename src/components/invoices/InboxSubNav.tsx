@@ -8,7 +8,7 @@ import { pollWhileVisible } from '@/lib/poll-visible'
 
 interface Counts {
   invoices: number      // "Needs you" — src/lib/invoice/needs-you.ts
-  priceAlerts: number   // unacknowledged
+  priceAlerts: number   // unseen price jumps — the kpis "Price jumps" number
   exceptions: number    // unlinked lines in invoices waiting for review
 }
 
@@ -23,14 +23,14 @@ export function InboxSubNav() {
     setScopeParams(p, { activeKind, activeRcId, activeRc: { isDefault }, activeLocationId })
     const load = async () => {
       try {
-        const [k, a] = await Promise.all([
-          fetch(`/api/invoices/kpis?${p}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null),
-          fetch('/api/invoices/alerts', { cache: 'no-store' }).then(r => r.ok ? r.json() : null),
-        ])
+        // One source for all three badges: the same counts (and kitchen scope)
+        // as the top boxes, so "Price jumps" and this badge can never differ.
+        const k = await fetch(`/api/invoices/kpis?${p}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null)
+        if (!k) return
         setCounts({
-          invoices:    k?.needsYouCount ?? 0,
-          priceAlerts: a?.priceAlerts?.length ?? 0,
-          exceptions:  k?.exceptionsCount ?? 0,
+          invoices:    k.needsYouCount ?? 0,
+          priceAlerts: k.priceAlertCount ?? 0,
+          exceptions:  k.exceptionsCount ?? 0,
         })
       } catch {}
     }

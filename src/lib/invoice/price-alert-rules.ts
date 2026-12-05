@@ -15,6 +15,20 @@ export const CHEAPER_ELSEWHERE = 'CHEAPER_ELSEWHERE'
 
 export type AlertDirection = MoveDirection | typeof CHEAPER_ELSEWHERE
 
+/**
+ * A real price jump/drop on the item's own price — every alert EXCEPT
+ * "cheaper elsewhere". Every reader that counts or lists "price alerts" /
+ * "price jumps" (badges, top boxes, end of day, reports, inbox, signals, chat)
+ * uses this, so a Snow Cap "cheaper than Sysco" note is never counted as a jump.
+ * Only the alerts route's own `supplierAlerts` list reads the other side.
+ */
+export const PRICE_JUMP_WHERE = { direction: { not: CHEAPER_ELSEWHERE } }
+
+/** Client-side twin of PRICE_JUMP_WHERE for rows already loaded. */
+export function isPriceJump(a: { direction: string | null | undefined }): boolean {
+  return a.direction !== CHEAPER_ELSEWHERE
+}
+
 /** Spine move threshold, unchanged: |change| ≥ 15 %. */
 export const PRICE_MOVE_ALERT_PCT = 15
 /** A non-primary supplier must be at least this much cheaper (per base unit). */
@@ -96,7 +110,7 @@ export function cheaperElsewhere(a: {
 export const ACK_MAX_IDS = 500
 
 export type AckScope =
-  | { ok: true; priceAlertIds: string[]; recipeAlertIds: string[]; legacyAll: boolean }
+  | { ok: true; priceAlertIds: string[]; recipeAlertIds: string[] }
   | { ok: false; error: string }
 
 const ids = (v: unknown): string[] | null => {
@@ -106,9 +120,9 @@ const ids = (v: unknown): string[] | null => {
 }
 
 /**
- * Parse the PATCH body. The page sends the ids it is SHOWING, so only those are
- * marked seen. `acknowledgeAll: true` with no ids is the old global switch, kept
- * only for the inbox's older "dismiss all" button until it sends ids too.
+ * Parse the PATCH body. Callers send the ids they are SHOWING, so only those
+ * are marked seen. The old id-less `acknowledgeAll: true` global switch is gone:
+ * it is ignored, and with no ids nothing is marked.
  */
 export function parseAckScope(body: unknown): AckScope {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
@@ -118,6 +132,5 @@ export function parseAckScope(body: unknown): AckScope {
   if (priceAlertIds.length + recipeAlertIds.length > ACK_MAX_IDS) {
     return { ok: false, error: `At most ${ACK_MAX_IDS} alerts at once.` }
   }
-  const legacyAll = b.acknowledgeAll === true && priceAlertIds.length === 0 && recipeAlertIds.length === 0
-  return { ok: true, priceAlertIds, recipeAlertIds, legacyAll }
+  return { ok: true, priceAlertIds, recipeAlertIds }
 }

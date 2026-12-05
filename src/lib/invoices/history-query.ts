@@ -131,3 +131,41 @@ export function buildHistoryOrderBy(p: HistoryParams): Prisma.InvoiceSessionOrde
 export function historyPaging(p: Pick<HistoryParams, 'page' | 'pageSize'>): { skip: number; take: number } {
   return { skip: (p.page - 1) * p.pageSize, take: p.pageSize }
 }
+
+// ── Browser side: when should History reload, and its Review badge ──────────
+
+/** Statuses the machine is still working on — their `updatedAt` ticks while reading. */
+const MOVING = new Set(['UPLOADING', 'GROUPING', 'PROCESSING', 'APPROVING'])
+
+/**
+ * A fingerprint of the page's polled invoice list. History reloads the pages it
+ * is showing only when this string CHANGES — so a 60 s / 15 s poll that brings
+ * back the same invoices costs nothing. An invoice coming or going, changing
+ * status, or being edited (invoice #, date, total → `updatedAt`) changes it.
+ * `updatedAt` is ignored while an invoice is still being read or applied: the
+ * scanner touches it every few seconds and History would reload on every poll.
+ */
+export function historyRefreshKey(
+  sessions: ReadonlyArray<{ id: string; status: string; updatedAt?: string | Date | null }>,
+): string {
+  return sessions
+    .map(s => {
+      const at = MOVING.has(s.status) || !s.updatedAt ? '' : new Date(s.updatedAt).getTime()
+      return `${s.id}:${s.status}:${at}`
+    })
+    .sort()
+    .join(',')
+}
+
+/**
+ * The History "Review" tab badge: invoices waiting for review, one invoice
+ * counted once (RC split copies never count) — the same rule as the
+ * "awaiting approval" count on the server (status REVIEW, no parent).
+ */
+export function reviewTabCount(
+  sessions: ReadonlyArray<{ status: string; parentSessionId?: string | null }>,
+): number {
+  let n = 0
+  for (const s of sessions) if (s.status === 'REVIEW' && !s.parentSessionId) n++
+  return n
+}

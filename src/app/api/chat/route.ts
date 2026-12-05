@@ -5,6 +5,7 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { PRICING_SELECT } from '@/lib/item-model'
 import { lastCost } from '@/lib/cost-basis'
 import { onHandMap, onHandQty, stockValue } from '@/lib/stock-value'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest) {
         include: { _count: { select: { scanItems: true, priceAlerts: true } } },
       }),
       prisma.priceAlert.findMany({
-        where: { acknowledged: false },
+        where: { acknowledged: false, ...PRICE_JUMP_WHERE },
         include: { inventoryItem: { select: { itemName: true } } },
         take: 10,
       }),

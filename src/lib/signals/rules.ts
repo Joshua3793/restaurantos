@@ -14,6 +14,7 @@ import { prisma } from '@/lib/prisma'
 import { fetchRecipeWithCost } from '@/lib/recipeCosts'
 import { dimensionallyCostable } from '@/lib/uom'
 import { dimensionOf, eachMeasureOf } from '@/lib/item-model'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
 
 export interface SignalCandidate {
   fingerprint: string
@@ -32,7 +33,7 @@ export interface SignalCandidate {
 async function ruleIngredientPriceSpike(): Promise<SignalCandidate[]> {
   const sevenDaysAgo = new Date(); sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
   const alerts = await prisma.priceAlert.findMany({
-    where: { acknowledged: false, createdAt: { gte: sevenDaysAgo } },
+    where: { acknowledged: false, createdAt: { gte: sevenDaysAgo }, ...PRICE_JUMP_WHERE },
     include: {
       inventoryItem: {
         select: {
