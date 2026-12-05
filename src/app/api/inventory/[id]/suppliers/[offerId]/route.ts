@@ -184,6 +184,11 @@ async function handleDELETE(req: NextRequest, ctx: Ctx) {
         await syncPrimaryOfferToItem(id, tx)
         return next
       }
+      // The LAST box went: the item keeps its own pack and price (the sync
+      // writes nothing without a main box) — but with no main box there is
+      // nothing to be cheaper than, so the sync settles the item's
+      // "cheaper elsewhere" notes.
+      if (!next) await syncPrimaryOfferToItem(id, tx)
       return null
     })
   } catch (e) {

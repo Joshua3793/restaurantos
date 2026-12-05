@@ -971,10 +971,20 @@ describe('executeRestores / executeCreatedItemDeletes', () => {
 describe('resettleMainBoxes — after a rollback the item equals its main box', () => {
   type Offer = Record<string, unknown> & { id: string; inventoryItemId: string; isPrimary: boolean; lastUpdated: Date }
   type Item = Record<string, unknown> & { id: string }
-  const memDb = (items: Item[], offers: Offer[]) => {
+  type Note = { id: string; inventoryItemId: string; newPrice: number; acknowledged: boolean; session: { supplierId: string | null } }
+  const memDb = (items: Item[], offers: Offer[], notes: Note[] = []) => {
     const byItem = (id: unknown) => offers.filter(o => o.inventoryItemId === id)
     const db = {
-      items, offers,
+      items, offers, notes,
+      priceAlert: {
+        findMany: async ({ where }: { where: { inventoryItemId: string; acknowledged: boolean } }) =>
+          notes.filter(n => n.inventoryItemId === where.inventoryItemId && n.acknowledged === where.acknowledged),
+        updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: { acknowledged: boolean } }) => {
+          const hit = notes.filter(n => where.id.in.includes(n.id))
+          hit.forEach(n => Object.assign(n, data))
+          return { count: hit.length }
+        },
+      },
       inventoryItem: {
         findUnique: async ({ where }: { where: { id: string } }) => items.find(i => i.id === where.id) ?? null,
         update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
@@ -1076,5 +1086,40 @@ describe('resettleMainBoxes — after a rollback the item equals its main box', 
     await executeRestores(tx, plan)
     expect(await resettleMainBoxes(tx, plan)).toEqual([])
     expect(db.items[0].pricing).toEqual({ mode: 'PACK', purchasePrice: 12 })
+  })
+
+  it('settles "cheaper elsewhere" notes against the main box the rollback leaves', async () => {
+    // The approval made Snow Cap's box main; deleting it promotes Sysco's box
+    // again. Sysco's own note ("Sysco is cheaper than Snow Cap") no longer holds.
+    const created = offerCanon({ ...pp(15), isPrimary: true, packChain: [{ unit: 'case', per: 24 }], supplierId: 'snowcap' })
+    const plan = planRollback(input({
+      records: [{ kind: 'OFFER', targetId: 'o1', prev: null, next: created }],
+      current: { offers: new Map([['o1', offer(created)]]), items: new Map(), aliases: new Map() },
+    }))
+    const { db, tx } = memDb(
+      [{ id: 'i1', ...ITEM_FACTS, ...itemCanon(pp(15)) }],
+      [
+        { id: 'o1', inventoryItemId: 'i1', lastUpdated: new Date('2026-10-02'), ...created } as Offer,
+        { id: 'o2', inventoryItemId: 'i1', lastUpdated: new Date('2026-09-01'), ...offerCanon({ ...pp(9), packChain: [{ unit: 'case', per: 12 }], supplierId: 'sysco' }) } as Offer,
+      ],
+      [{ id: 'n1', inventoryItemId: 'i1', newPrice: 0.5, acknowledged: false, session: { supplierId: 'sysco' } }],
+    )
+    await executeRestores(tx, plan)
+    await resettleMainBoxes(tx, plan)
+    expect(db.notes[0].acknowledged).toBe(true)
+  })
+
+  it('an item left with no box at all: nothing to be cheaper than, every note settles', async () => {
+    const plan = planRollback(input({
+      records: [{ kind: 'ITEM', targetId: 'i1', prev: itemCanon(pp(12)), next: itemCanon(pp(15)) }],
+      current: { offers: new Map(), items: new Map([['i1', item(itemCanon(pp(15)))]]), aliases: new Map() },
+    }))
+    const { db, tx } = memDb(
+      [{ id: 'i1', ...ITEM_FACTS, ...itemCanon(pp(15)) }], [],
+      [{ id: 'n1', inventoryItemId: 'i1', newPrice: 0.1, acknowledged: false, session: { supplierId: 'snowcap' } }],
+    )
+    await executeRestores(tx, plan)
+    await resettleMainBoxes(tx, plan)
+    expect(db.notes[0].acknowledged).toBe(true)
   })
 })

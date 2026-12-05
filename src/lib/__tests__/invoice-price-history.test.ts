@@ -65,4 +65,32 @@ describe('buildPriceHistory', () => {
     expect(rows[1].perUnit).toBeNull()
     expect(rows[0].changePct).toBeCloseTo(-16.7)
   })
+  it('orders same-day lines by when the invoice came in, not by id', () => {
+    const day = new Date('2026-11-10T00:00:00Z')
+    // ids deliberately in the opposite order to the scan times
+    const later   = line({ id: 'a-later',   purchaseDate: day, createdAt: new Date('2026-11-10T15:00:00Z'), rawLineTotal: '39.60' }) // $3.30/kg
+    const earlier = line({ id: 'z-earlier', purchaseDate: day, createdAt: new Date('2026-11-10T09:00:00Z'), rawLineTotal: '36.00' }) // $3.00/kg
+    for (const input of [[later, earlier], [earlier, later]]) {
+      const { rows } = buildPriceHistory(input, 'g')
+      expect(rows.map(r => r.id)).toEqual(['a-later', 'z-earlier'])
+      expect(rows[0].changePct).toBe(10)
+      expect(rows[1].changePct).toBeNull()
+    }
+  })
+  it('orders two lines of one invoice by their place on it', () => {
+    const at = { purchaseDate: new Date('2026-11-10T00:00:00Z'), createdAt: new Date('2026-11-10T09:00:00Z') }
+    const second = line({ ...at, id: 'a-second', sortOrder: 2, rawLineTotal: '30.00' })
+    const first  = line({ ...at, id: 'z-first',  sortOrder: 1, rawLineTotal: '36.00' })
+    const { rows } = buildPriceHistory([second, first], 'g')
+    expect(rows.map(r => r.id)).toEqual(['a-second', 'z-first'])
+    expect(rows[0].changePct).toBeCloseTo(-16.7)
+  })
+  it('puts an undated line last (counted as the oldest)', () => {
+    const { rows } = buildPriceHistory([
+      line({ id: 'undated', purchaseDate: null, rawLineTotal: '60.00' }),
+      line({ id: 'dated', purchaseDate: new Date('2026-11-01T00:00:00Z'), rawLineTotal: '36.00' }),
+    ], 'g')
+    expect(rows.map(r => r.id)).toEqual(['dated', 'undated'])
+    expect(rows[1].date).toBeNull()
+  })
 })

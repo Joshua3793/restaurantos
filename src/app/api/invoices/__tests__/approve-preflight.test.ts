@@ -68,7 +68,10 @@ const fns = {
   scanCreateMany:    vi.fn(async () => ({ count: 1 })),
   itemCreate:        vi.fn(async (a: Row) => ({ id: 'new-item', ...a.data })),
   itemUpdate:        vi.fn(async (a: Row) => ({ id: a.where.id })),
+  alertFindMany:     vi.fn(async (a: Row): Promise<Row[]> => (a.where.inventoryItemId?.in ? openNotes : [])),
+  alertUpdateMany:   vi.fn(async () => ({ count: 0 })),
 }
+let openNotes: Row[] = []
 
 /** Any model/method a test does not care about resolves to an empty answer. */
 const loose = () => new Proxy({}, {
@@ -104,7 +107,12 @@ vi.mock('@/lib/prisma', () => ({
       findMany: async () => [],
     },
     invoiceApproveUndo: { findMany: async () => [], deleteMany: async () => ({ count: 0 }), createMany: async () => ({ count: 0 }), updateMany: async () => ({ count: 0 }) },
-    priceAlert: { create: async () => ({}), findMany: async () => [], updateMany: async () => ({ count: 0 }) },
+    priceAlert: {
+      create:     async () => ({}),
+      update:     async () => ({}),
+      findMany:   (a: Row) => fns.alertFindMany(a),
+      updateMany: (...a: unknown[]) => fns.alertUpdateMany(...(a as [])),
+    },
     stockAllocation: loose(),
     itemRevenueCenter: loose(),
     itemSupplierAlias: loose(),
@@ -149,6 +157,7 @@ const errorWrites = () => fns.sessionUpdate.mock.calls.map(c => c[0] as Row).fil
 beforeEach(() => {
   for (const f of Object.values(fns)) f.mockClear()
   offers = []
+  openNotes = []
   dup = null
   onClaim = null
   pending = null
@@ -384,5 +393,30 @@ describe('approve — the write side never leaves a delivery unreceived', () => 
     expect(fns.offerCreate).not.toHaveBeenCalled()
     expect(fns.offerUpdate).not.toHaveBeenCalled()
     expect(errorWrites().some(a => /received without a price change/.test(a.data.errorMessage))).toBe(true)
+  })
+})
+
+describe('approve — open "cheaper elsewhere" notes are read once, not per line', () => {
+  it('two lines, two items → ONE read for both; a stale note is still marked seen', async () => {
+    const bison = item({ id: 'bison', itemName: 'Bison burger', countUnit: 'kg', pricing: { mode: 'RATE', rate: 25, rateUnit: 'kg' } })
+    const elk   = item({ id: 'elk', itemName: 'Elk burger', countUnit: 'kg', pricing: { mode: 'RATE', rate: 30, rateUnit: 'kg' } })
+    const boxOf = (id: string, rate: number) => ({ id: `box-${id}`, inventoryItemId: id, supplierId: 'cleveland', supplierName: 'Cleveland Meats', supplierItemCode: null, isPrimary: true,
+      packChain: [{ unit: 'case', per: 1000 }], pricing: { mode: 'RATE', rate, rateUnit: 'kg' }, packQty: null, packSize: null, packUOM: null })
+    const elkLine = line({
+      id: 'elk-line', rawDescription: 'ELK BURGER', matchedItemId: 'elk', matchedItem: elk,
+      rawQty: '10', rate: '30', rawUnitPrice: '30', rawLineTotal: '300', pricingMode: 'per_weight',
+    })
+    session = sessionOf([bisonLine(bison), elkLine], { supplierId: 'cleveland', supplierName: 'Cleveland Meats' })
+    offers = [boxOf('bison', 25), boxOf('elk', 30)]
+    // Cleveland is the primary for bison — its own "cheaper than the primary" note can no longer hold.
+    openNotes = [{ id: 'note-1', inventoryItemId: 'bison', newPrice: 0.02, session: { supplierId: 'cleveland' } }]
+    const { status } = await post()
+    expect(status).toBe(200)
+    await settle()
+    const reads = fns.alertFindMany.mock.calls.map(c => c[0] as Row)
+      .filter(a => a.where.direction === 'CHEAPER_ELSEWHERE' && a.where.acknowledged === false)
+    expect(reads).toHaveLength(1)
+    expect([...reads[0].where.inventoryItemId.in].sort()).toEqual(['bison', 'elk'])
+    expect(fns.alertUpdateMany).toHaveBeenCalledWith({ where: { id: { in: ['note-1'] } }, data: { acknowledged: true } })
   })
 })

@@ -53,16 +53,23 @@ export async function GET(req: NextRequest) {
 
   const lines = await prisma.invoiceScanItem.findMany({
     where: { ...PRICED_LINE, matchedItemId: itemId, session: sessionWhere },
-    orderBy: [{ session: { purchaseDate: 'desc' } }],
+    // Newest first; an undated invoice last, so it never crowds dated ones out
+    // of the take. Same day: the later-scanned invoice, then its later line.
+    orderBy: [
+      { session: { purchaseDate: { sort: 'desc', nulls: 'last' } } },
+      { session: { createdAt: 'desc' } },
+      { sortOrder: 'desc' },
+      { id: 'desc' },
+    ],
     // Enough for 10 per supplier across the usual handful of suppliers.
     take: PER_SUPPLIER_LIMIT * 12,
     select: {
       id: true, rawQty: true, rawUnit: true, rawUnitPrice: true, rawLineTotal: true,
       rate: true, rateUOM: true, pricingMode: true, invoicePackQty: true, invoicePackSize: true,
-      invoicePackUOM: true, totalQty: true, totalQtyUOM: true, receivedQtyBase: true,
+      invoicePackUOM: true, totalQty: true, totalQtyUOM: true, receivedQtyBase: true, sortOrder: true,
       session: {
         select: {
-          id: true, parentSessionId: true, purchaseDate: true, invoiceNumber: true, supplierName: true,
+          id: true, parentSessionId: true, purchaseDate: true, createdAt: true, invoiceNumber: true, supplierName: true,
           supplier: { select: { name: true } },
         },
       },
@@ -73,6 +80,7 @@ export async function GET(req: NextRequest) {
     ...l,
     sessionId: s.parentSessionId ?? s.id,
     purchaseDate: s.purchaseDate,
+    createdAt: s.createdAt,
     invoiceNumber: s.invoiceNumber,
     supplierName: s.supplier?.name ?? s.supplierName,
   })), item.baseUnit)

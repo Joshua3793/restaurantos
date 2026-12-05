@@ -33,6 +33,10 @@ export interface PriceHistoryLine {
   totalQty: unknown
   totalQtyUOM: string | null
   receivedQtyBase: unknown
+  /** When the invoice was scanned in — orders two same-day invoices. */
+  createdAt?: Date | string | null
+  /** The line's place on its invoice — orders two lines of one invoice. */
+  sortOrder?: number | null
 }
 
 export interface PriceHistoryRow {
@@ -74,6 +78,12 @@ const dateKey = (d: Date | string | null): string | null => {
   if (!d) return null
   const t = d instanceof Date ? d : new Date(d)
   return Number.isNaN(t.getTime()) ? null : t.toISOString().slice(0, 10)
+}
+
+const timeOf = (d: Date | string | null | undefined): number => {
+  if (!d) return 0
+  const t = (d instanceof Date ? d : new Date(d)).getTime()
+  return Number.isNaN(t) ? 0 : t
 }
 
 /** Paid ÷ received base units; null when either side is missing or not positive. */
@@ -119,9 +129,17 @@ export function buildPriceHistory(
   baseUnit: string | null,
   perSupplier: number = PER_SUPPLIER_LIMIT,
 ): { rows: PriceHistoryRow[]; suppliers: SupplierSummary[] } {
+  // Oldest first: day, then the invoice scanned in first, then line order, then
+  // id — so two same-day lines from one supplier always compare the same way
+  // round. An undated line counts as the oldest (it lands last, newest first).
   const sorted = [...lines].sort((a, b) => {
     const da = dateKey(a.purchaseDate) ?? '', db = dateKey(b.purchaseDate) ?? ''
-    return da === db ? a.id.localeCompare(b.id) : da.localeCompare(db)
+    if (da !== db) return da.localeCompare(db)
+    const ca = timeOf(a.createdAt), cb = timeOf(b.createdAt)
+    if (ca !== cb) return ca - cb
+    const sa = a.sortOrder ?? 0, sb = b.sortOrder ?? 0
+    if (sa !== sb) return sa - sb
+    return a.id.localeCompare(b.id)
   })
   // Oldest → newest, so "previous" is simply the last priced line seen.
   const lastPpb = new Map<string, number>()

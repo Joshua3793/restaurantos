@@ -21,6 +21,8 @@ import { CHEAPER_ELSEWHERE, staleCheaperAlertIds } from '@/lib/invoice/price-ale
 
 // Minimal client surface so callers can pass either `prisma` or a tx client.
 type Db = Pick<typeof prisma, 'inventoryItem' | 'inventorySupplierPrice'>
+// The sync also settles the item's "cheaper elsewhere" notes, so it needs alerts.
+type SyncDb = Db & Pick<typeof prisma, 'priceAlert'>
 
 export interface SyncResult {
   changed: boolean
@@ -64,8 +66,22 @@ export async function ensurePrimary(itemId: string, db: Db = prisma, undo?: Undo
  * adopted chain and falls back to the base unit if it is no longer a chain level.
  * Never writes a zero/non-finite ppb (that would silently zero every recipe cost).
  * No-op for items with no offers. Returns the ppb delta so callers can fire alerts.
+ *
+ * Every call that finds the item also settles its open "cheaper elsewhere"
+ * notes against the primary as it now stands (resolveStaleCheaperAlerts) — a
+ * primary edit, a primary box deleted, a rollback, a new primary all go through
+ * here. No primary at all = nothing to be cheaper than, so every note resolves.
+ * Callers must not call resolveStaleCheaperAlerts again after it.
  */
-export async function syncPrimaryOfferToItem(itemId: string, db: Db = prisma): Promise<SyncResult> {
+export async function syncPrimaryOfferToItem(itemId: string, db: SyncDb = prisma): Promise<SyncResult> {
+  const result = await copyPrimaryOntoItem(itemId, db)
+  if (!result) return { changed: false, oldPpb: 0, newPpb: 0 }
+  await resolveStaleCheaperAlerts(itemId, db)
+  return result
+}
+
+/** The copy itself. `null` = no such item (nothing to settle either). */
+async function copyPrimaryOntoItem(itemId: string, db: Db): Promise<SyncResult | null> {
   // PRICING_SELECT, not the four pricing columns: `asChainItem` and the adopted
   // ppb below both need the item's BRIDGES (each-measure, density). Without them a
   // bridged `$/lb` price — the item's own or the primary offer's — reads 0.
@@ -73,7 +89,7 @@ export async function syncPrimaryOfferToItem(itemId: string, db: Db = prisma): P
     where: { id: itemId },
     select: { ...PRICING_SELECT },
   })
-  if (!item) return { changed: false, oldPpb: 0, newPpb: 0 }
+  if (!item) return null
   const oldPpb = pricePerBaseUnit(asChainItem(item))
 
   const primary = await db.inventorySupplierPrice.findFirst({
@@ -117,16 +133,15 @@ export async function syncPrimaryOfferToItem(itemId: string, db: Db = prisma): P
 
 /** Make `offerId` the primary (clearing siblings) then sync the item spine. */
 export async function setPrimaryOffer(
-  itemId: string, offerId: string, db: Db & Pick<typeof prisma, 'priceAlert'> = prisma,
+  itemId: string, offerId: string, db: SyncDb = prisma,
 ): Promise<SyncResult> {
   await db.inventorySupplierPrice.updateMany({
     where: { inventoryItemId: itemId },
     data: { isPrimary: false },
   })
   await db.inventorySupplierPrice.update({ where: { id: offerId }, data: { isPrimary: true } })
-  const result = await syncPrimaryOfferToItem(itemId, db)
-  await resolveStaleCheaperAlerts(itemId, db)
-  return result
+  // The sync settles the "cheaper elsewhere" notes too.
+  return syncPrimaryOfferToItem(itemId, db)
 }
 
 /**
