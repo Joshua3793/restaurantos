@@ -1875,6 +1875,26 @@ export default function PrepPage() {
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {/* Smart Prep: search + filter sit up here, not on a row of their own */}
+            {viewMode === 'smartprep' && (
+              <>
+                <button
+                  onClick={() => setShowMobileSearch(v => { if (v) setSearch(''); return !v })}
+                  title="Search"
+                  aria-label="Search"
+                  className={`shrink-0 w-11 h-11 grid place-items-center rounded-[9px] border transition-colors ${showMobileSearch || search ? 'border-ink bg-ink text-paper' : 'border-line text-ink-2 active:bg-bg-2'}`}>
+                  <Search size={17} />
+                </button>
+                <button
+                  onClick={() => setShowMobileFilters(v => !v)}
+                  title="Filter"
+                  aria-label="Filter"
+                  className={`shrink-0 min-w-[44px] h-11 px-2.5 rounded-[9px] border inline-flex items-center justify-center gap-1 transition-colors ${showMobileFilters || activeFilterCount > 0 ? 'border-gold bg-gold-soft text-gold-2' : 'border-line text-ink-2 active:bg-bg-2'}`}>
+                  <SlidersHorizontal size={17} />
+                  {activeFilterCount > 0 && <span className="font-mono text-[12px] font-bold">{activeFilterCount}</span>}
+                </button>
+              </>
+            )}
             {/* Refresh / Sync / Settings collapse into a ⋯ menu; gold + stays primary */}
             <div className="relative">
               <button onClick={() => setShowHeaderMenu(v => !v)}
@@ -1914,25 +1934,7 @@ export default function PrepPage() {
 
         {/* Smart Prep toolbar — collapsible search/filter (mobile only) */}
         {viewMode === 'smartprep' && (
-          <div className="mt-3 space-y-2">
-            <div className="flex items-center justify-end gap-2">
-              <button
-                onClick={() => setShowMobileSearch(v => { if (v) setSearch(''); return !v })}
-                title="Search"
-                aria-label="Search"
-                className={`shrink-0 w-11 h-11 grid place-items-center rounded-[9px] border transition-colors ${showMobileSearch || search ? 'border-ink bg-ink text-paper' : 'border-line text-ink-2 active:bg-bg-2'}`}>
-                <Search size={17} />
-              </button>
-              <button
-                onClick={() => setShowMobileFilters(v => !v)}
-                title="Filter"
-                aria-label="Filter"
-                className={`shrink-0 min-w-[44px] h-11 px-2.5 rounded-[9px] border inline-flex items-center justify-center gap-1 transition-colors ${showMobileFilters || activeFilterCount > 0 ? 'border-gold bg-gold-soft text-gold-2' : 'border-line text-ink-2 active:bg-bg-2'}`}>
-                <SlidersHorizontal size={17} />
-                {activeFilterCount > 0 && <span className="font-mono text-[12px] font-bold">{activeFilterCount}</span>}
-              </button>
-            </div>
-
+          <div className="space-y-2">
             {showMobileSearch && (
               <div className="relative">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none" />
@@ -1963,11 +1965,12 @@ export default function PrepPage() {
         {/* Top bar */}
         <div className="flex items-center justify-between gap-6">
           <div>
-            <p className="font-mono text-[10.5px] uppercase tracking-[0.02em] text-ink-3 mb-2.5 flex items-center gap-1.5">
+            {/* Smart Prep needs the height for the lists — a slimmer title there. */}
+            <p className={`font-mono text-[10.5px] uppercase tracking-[0.02em] text-ink-3 mb-2.5 items-center gap-1.5 ${viewMode === 'smartprep' ? 'hidden' : 'flex'}`}>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
               Today / Prep
             </p>
-            <h1 className="text-[34px] font-semibold tracking-[-0.04em] leading-none text-ink mb-1.5">Prep list</h1>
+            <h1 className={`${viewMode === 'smartprep' ? 'text-[26px] mb-1' : 'text-[34px] mb-1.5'} font-semibold tracking-[-0.04em] leading-none text-ink`}>Prep list</h1>
             <p className="text-[13.5px] text-ink-3 tracking-[-0.005em]">
               {hydrated ? new Date(nowMs).toLocaleDateString('en-US', { timeZone: RESTAURANT_TZ, weekday: 'long', month: 'long', day: 'numeric' }) : '\u00a0'}
               {svcHeaderNode}
