@@ -8,7 +8,7 @@ import { propagatePrepCostChanges } from '@/lib/recipeCosts'
 import { saveAlias, shouldLearnAlias, formatNotesFromOcrJson, fewReadCorrections } from '@/lib/invoice-matcher'
 import { normaliseAliasText } from '@/lib/alias-text'
 import { canonicalSupplierName, offerPricePerBase, type OfferItem } from '@/lib/supplier-offers'
-import { decideAlertWrite, cheaperElsewhere, pctChange, CHEAPER_ELSEWHERE, PRICE_MOVE_ALERT_PCT } from '@/lib/invoice/price-alert-rules'
+import { decideAlertWrite, cheaperElsewhere, staleCheaperAlertIds, pctChange, CHEAPER_ELSEWHERE, PRICE_MOVE_ALERT_PCT } from '@/lib/invoice/price-alert-rules'
 import { invalidateTheoreticalCache } from '@/lib/theoretical-cache'
 import { formToChain } from '@/lib/item-model-form'
 import { lastCost, listedPrice } from '@/lib/cost-basis'
@@ -769,6 +769,7 @@ async function doApprove(
           primary:           primary ? { id: primary.id, supplierId: primary.supplierId } : null,
           primaryPpb:        primary ? offerPricePerBase(primary, item as OfferItem) : 0,
         })
+        let cheaperWrittenId: string | null = null
         if (cheaper && primary) {
           const primaryPpb = offerPricePerBase(primary, item as OfferItem)
           const write = decideAlertWrite({
@@ -785,14 +786,44 @@ async function doApprove(
             direction: CHEAPER_ELSEWHERE,
           })
           // The primary's price is re-read every time: the row says what is true now.
-          const data = { sessionId, previousPrice: primaryPpb, newPrice: writtenOfferPpb, changePct: cheaper.changePct }
+          const data = { previousPrice: primaryPpb, newPrice: writtenOfferPpb, changePct: cheaper.changePct }
           if (write.kind === 'update') {
+            // Prices only — the row keeps the invoice that raised it. Re-pointing
+            // it here would let deleting THIS invoice cascade away a note an
+            // earlier invoice still proves (PriceAlert.session onDelete: Cascade).
             itemOps.push(prisma.priceAlert.update({ where: { id: write.id }, data }))
+            cheaperWrittenId = write.id
           } else {
             itemOps.push(prisma.priceAlert.create({
-              data: { ...data, inventoryItemId: scanItem.matchedItemId, direction: CHEAPER_ELSEWHERE },
+              data: { ...data, sessionId, inventoryItemId: scanItem.matchedItemId, direction: CHEAPER_ELSEWHERE },
             }))
-            priceAlertsCreated++
+            // A note, not a price jump: not counted in `priceAlerts` (every jump
+            // reader excludes CHEAPER_ELSEWHERE — PRICE_JUMP_WHERE).
+          }
+        }
+
+        // ── Housekeeping: "cheaper elsewhere" notes that are no longer true ──
+        // The primary re-priced down, or this supplier's fresh price is no longer
+        // ≥10 % under the primary → mark the item's stale notes seen.
+        if (session.supplierId) {
+          const open = await prisma.priceAlert.findMany({
+            where:  { inventoryItemId: scanItem.matchedItemId, direction: CHEAPER_ELSEWHERE, acknowledged: false },
+            select: { id: true, newPrice: true, session: { select: { supplierId: true } } },
+          })
+          if (open.length > 0) {
+            const lineIsNonPrimaryBox = !shouldReprice && !!writtenOfferId && writtenOfferPpb > 0
+              && !!primary && primary.supplierId !== session.supplierId
+            const stale = staleCheaperAlertIds({
+              open: open.map(o => ({ id: o.id, supplierId: o.session.supplierId, offerPpb: o.newPrice })),
+              primarySupplierId: primary?.supplierId ?? null,
+              // After a re-pricing line the primary box equals the item's new price.
+              primaryPpb: shouldReprice ? writtenPpb : (primary ? offerPricePerBase(primary, item as OfferItem) : 0),
+              line: lineIsNonPrimaryBox ? { supplierId: session.supplierId, stillCheaper: !!cheaper } : null,
+              keep: cheaperWrittenId ? [cheaperWrittenId] : [],
+            })
+            if (stale.length > 0) {
+              itemOps.push(prisma.priceAlert.updateMany({ where: { id: { in: stale } }, data: { acknowledged: true } }))
+            }
           }
         }
 

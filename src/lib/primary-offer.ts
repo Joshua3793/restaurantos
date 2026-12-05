@@ -17,6 +17,7 @@ import {
 } from '@/lib/item-model'
 import { primaryOfferPpb } from '@/lib/offer-price'
 import { OFFER_SELECT, offerState, type UndoCollector } from '@/lib/invoice/approve-undo'
+import { CHEAPER_ELSEWHERE, staleCheaperAlertIds } from '@/lib/invoice/price-alert-rules'
 
 // Minimal client surface so callers can pass either `prisma` or a tx client.
 type Db = Pick<typeof prisma, 'inventoryItem' | 'inventorySupplierPrice'>
@@ -115,11 +116,47 @@ export async function syncPrimaryOfferToItem(itemId: string, db: Db = prisma): P
 }
 
 /** Make `offerId` the primary (clearing siblings) then sync the item spine. */
-export async function setPrimaryOffer(itemId: string, offerId: string, db: Db = prisma): Promise<SyncResult> {
+export async function setPrimaryOffer(
+  itemId: string, offerId: string, db: Db & Pick<typeof prisma, 'priceAlert'> = prisma,
+): Promise<SyncResult> {
   await db.inventorySupplierPrice.updateMany({
     where: { inventoryItemId: itemId },
     data: { isPrimary: false },
   })
   await db.inventorySupplierPrice.update({ where: { id: offerId }, data: { isPrimary: true } })
-  return syncPrimaryOfferToItem(itemId, db)
+  const result = await syncPrimaryOfferToItem(itemId, db)
+  await resolveStaleCheaperAlerts(itemId, db)
+  return result
+}
+
+/**
+ * After the primary changes: mark the item's open "cheaper than the primary"
+ * notes seen when they no longer hold — the cheaper supplier IS the primary now,
+ * or it is no longer ≥10 % under the new primary (staleCheaperAlertIds).
+ */
+export async function resolveStaleCheaperAlerts(
+  itemId: string, db: Db & Pick<typeof prisma, 'priceAlert'> = prisma,
+): Promise<number> {
+  const open = await db.priceAlert.findMany({
+    where:  { inventoryItemId: itemId, direction: CHEAPER_ELSEWHERE, acknowledged: false },
+    select: { id: true, newPrice: true, session: { select: { supplierId: true } } },
+  })
+  if (open.length === 0) return 0
+  const [item, primary] = await Promise.all([
+    db.inventoryItem.findUnique({ where: { id: itemId }, select: { ...PRICING_SELECT } }),
+    db.inventorySupplierPrice.findFirst({
+      where: { inventoryItemId: itemId, isPrimary: true },
+      select: { supplierId: true, packChain: true, pricing: true },
+    }),
+  ])
+  const primaryPpb = item && primary && Array.isArray(primary.packChain) && primary.pricing
+    ? primaryOfferPpb(primary, item) : 0
+  const stale = staleCheaperAlertIds({
+    open: open.map(o => ({ id: o.id, supplierId: o.session.supplierId, offerPpb: o.newPrice })),
+    primarySupplierId: primary?.supplierId ?? null,
+    primaryPpb: Number.isFinite(primaryPpb) ? primaryPpb : 0,
+  })
+  if (stale.length === 0) return 0
+  await db.priceAlert.updateMany({ where: { id: { in: stale } }, data: { acknowledged: true } })
+  return stale.length
 }

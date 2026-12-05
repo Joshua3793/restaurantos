@@ -104,7 +104,7 @@ vi.mock('@/lib/prisma', () => ({
       findMany: async () => [],
     },
     invoiceApproveUndo: { findMany: async () => [], deleteMany: async () => ({ count: 0 }), createMany: async () => ({ count: 0 }), updateMany: async () => ({ count: 0 }) },
-    priceAlert: { create: async () => ({}) },
+    priceAlert: { create: async () => ({}), findMany: async () => [], updateMany: async () => ({ count: 0 }) },
     stockAllocation: loose(),
     itemRevenueCenter: loose(),
     itemSupplierAlias: loose(),

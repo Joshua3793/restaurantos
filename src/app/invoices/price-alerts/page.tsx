@@ -8,6 +8,8 @@ import { formatCurrency } from '@/lib/utils'
 import { foodCostView, fmtAlertDate } from '@/lib/invoice/alert-format'
 import { useRc } from '@/contexts/RevenueCenterContext'
 import { setScopeParams } from '@/lib/scope-params'
+import { useUser } from '@/contexts/UserContext'
+import { atLeast } from '@/lib/roles'
 
 interface PriceAlert {
   id: string
@@ -59,6 +61,8 @@ export default function PriceAlertsPage() {
 
   const { activeKind, activeRcId, activeRc, activeLocationId, ready } = useRc()
   const isDefault = !!activeRc?.isDefault
+  const { role } = useUser()
+  const canSeeMoney = !!role && atLeast(role, 'MANAGER')
 
   // The kitchen picked — the same scope params the "Price jumps" badge sends,
   // so the badge number is the number of price jumps listed here.
@@ -181,6 +185,9 @@ export default function PriceAlertsPage() {
                           </Link>
                           <div className="font-mono text-[10.5px] text-ink-3 mt-0.5">
                             {a.session.supplierName ?? '—'} · {fmtAlertDate(a.session.invoiceDate ?? a.createdAt)}
+                            {canSeeMoney && (
+                              <> · <Link href={`/invoices/prices?item=${a.inventoryItem.id}`} className="text-gold-2 hover:underline">Price history</Link></>
+                            )}
                           </div>
                         </div>
                         <div className="min-w-0">

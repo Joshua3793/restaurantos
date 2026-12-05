@@ -72,6 +72,7 @@ vi.mock('@/lib/primary-offer', () => ({
   syncPrimaryOfferToItem: (id: string, d?: unknown) => syncPrimaryOfferToItem(id, d),
   ensurePrimary: (id: string, d?: unknown) => ensurePrimary(id, d),
   setPrimaryOffer: async () => ({ changed: false, oldPpb: 0, newPpb: 0 }),
+  resolveStaleCheaperAlerts: async () => 0,
 }))
 const OFFERS = [{ id: 'o1', supplierName: 'Sysco' }]
 const getSupplierOffers = vi.fn(async (_id: string) => OFFERS)

@@ -1,10 +1,12 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { Mail, AlertCircle, AlertTriangle } from 'lucide-react'
+import { Mail, AlertCircle, AlertTriangle, Tag } from 'lucide-react'
 import { SubNav } from '@/components/layout/SubNav'
 import { useRc } from '@/contexts/RevenueCenterContext'
 import { setScopeParams } from '@/lib/scope-params'
 import { pollWhileVisible } from '@/lib/poll-visible'
+import { useUser } from '@/contexts/UserContext'
+import { atLeast } from '@/lib/roles'
 
 interface Counts {
   invoices: number      // "Needs you" — src/lib/invoice/needs-you.ts
@@ -16,6 +18,9 @@ export function InboxSubNav() {
   const [counts, setCounts] = useState<Counts>({ invoices: 0, priceAlerts: 0, exceptions: 0 })
   const { activeKind, activeRcId, activeRc, activeLocationId, ready } = useRc()
   const isDefault = !!activeRc?.isDefault
+  // Prices shows money — managers and up, like their API routes.
+  const { role } = useUser()
+  const canSeeMoney = !!role && atLeast(role, 'MANAGER')
 
   useEffect(() => {
     if (!ready) return   // wait for the kitchen, or the first count is unscoped
@@ -44,6 +49,9 @@ export function InboxSubNav() {
         { href: '/invoices',                label: 'Invoices',     icon: <BadgeIcon icon={<Mail size={13} />}        n={counts.invoices} /> },
         { href: '/invoices/price-alerts',   label: 'Price alerts', icon: <BadgeIcon icon={<AlertTriangle size={13} />} n={counts.priceAlerts} /> },
         { href: '/invoices/exceptions',     label: 'Exceptions',   icon: <BadgeIcon icon={<AlertCircle size={13} />}  n={counts.exceptions} /> },
+        ...(canSeeMoney ? [
+          { href: '/invoices/prices', label: 'Prices', icon: <Tag size={13} /> },
+        ] : []),
       ]}
     />
   )

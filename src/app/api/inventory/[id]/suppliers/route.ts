@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getSupplierOffers } from '@/lib/supplier-offers'
 import { requireSession, AuthError } from '@/lib/auth'
-import { setPrimaryOffer, syncPrimaryOfferToItem } from '@/lib/primary-offer'
+import { setPrimaryOffer, syncPrimaryOfferToItem, resolveStaleCheaperAlerts } from '@/lib/primary-offer'
 import { propagatePrepCostChanges } from '@/lib/recipeCosts'
 import { seesItemMoney, redactOffer } from '@/lib/inventory-redact'
 import { offerListedPrice } from '@/lib/offer-price'
@@ -149,7 +149,11 @@ async function handlePOST(req: NextRequest, { params }: { params: { id: string }
   }
 
   // A new main box is a spine change — re-cost the PREP recipes that use the item.
-  if (isPrimary) await propagatePrepCostChanges([params.id])
+  if (isPrimary) {
+    await propagatePrepCostChanges([params.id])
+    // A new main box can make a "cheaper elsewhere" note stale.
+    await resolveStaleCheaperAlerts(params.id)
+  }
   return NextResponse.json(await getSupplierOffers(params.id))
 }
 
