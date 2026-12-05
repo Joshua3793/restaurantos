@@ -98,6 +98,9 @@ function SectionHead({ label, count, action }: { label: string; count: number; a
 export function InboxViewV2({ sessions, onSelectSession, onUploadClick, onScanClick, onDiscardBatch }: Props) {
   const [priceAlerts, setPriceAlerts]   = useState<PriceAlert[]>([])
   const [recipeAlerts, setRecipeAlerts] = useState<RecipeAlert[]>([])
+  // False until the first alerts fetch answers — "Costs stable" must not flash
+  // before we actually know there are no alerts.
+  const [alertsLoaded, setAlertsLoaded] = useState(false)
   const [dismissing, setDismissing]     = useState<Set<string>>(new Set())
   const [confirmAll, setConfirmAll]     = useState(false)
   const [dismissingAll, setDismissingAll] = useState(false)
@@ -116,6 +119,7 @@ export function InboxViewV2({ sessions, onSelectSession, onUploadClick, onScanCl
       if (data) {
         setPriceAlerts(data.priceAlerts ?? [])
         setRecipeAlerts(data.recipeAlerts ?? [])
+        setAlertsLoaded(true)
       }
     } catch {}
   }, [ready, activeKind, activeRcId, isDefault, activeLocationId])
@@ -359,7 +363,11 @@ export function InboxViewV2({ sessions, onSelectSession, onUploadClick, onScanCl
             </button>
           </div>
         )}
-        {alertCount === 0 ? (
+        {!alertsLoaded ? (
+          <div className="bg-paper border border-line rounded-[12px] px-6 py-8 text-center" aria-busy="true">
+            <p className="text-[13px] text-ink-4">Checking alerts…</p>
+          </div>
+        ) : alertCount === 0 ? (
           <div className="bg-paper border border-line rounded-[12px] px-6 py-8 text-center">
             <p className="font-mono text-[11px] uppercase tracking-[0.04em] text-green-text">Costs stable</p>
             <p className="text-[13px] text-ink-3 mt-1.5">No price or recipe alerts.</p>

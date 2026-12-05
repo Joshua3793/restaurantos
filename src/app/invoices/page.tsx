@@ -8,6 +8,7 @@ import { InvoiceKpiStripV2 } from '@/components/invoices/InvoiceKpiStripV2'
 import { InvoiceListV2 } from '@/components/invoices/InvoiceListV2'
 import { InboxViewV2 } from '@/components/invoices/InboxViewV2'
 import { InboxSubNav } from '@/components/invoices/InboxSubNav'
+import { ReportsPhoneNav } from '@/components/invoices/ReportsPhoneNav'
 import { MobileInbox } from '@/components/invoices/mobile/MobileInbox'
 import { DiscardBatchDialog } from '@/components/invoices/DiscardBatchDialog'
 import { PendingScansBanner } from '@/components/invoices/PendingScansBanner'
@@ -454,6 +455,7 @@ export default function InvoicesPage() {
 
       {/* ── Mobile: unified inbox feed ── */}
       <div className="block md:hidden">
+        <ReportsPhoneNav />
         <MobileInbox
           sessions={sessions}
           signals={signals}

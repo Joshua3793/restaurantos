@@ -114,7 +114,7 @@ Stack: Next.js 14 App Router · TypeScript · Prisma + PostgreSQL (Supabase) · 
 
 **Rule of thumb when adding a cost number anywhere**: don't compute or store a parallel price — derive from the chain at query time (`withPpb` / `lineCost`). If you find yourself wanting to cache a cost on a recipe/menu/sales row, you're probably building a divergence bug. The schema now enforces this: there is no column to write.
 
-**Retained format fields (not legacy debt):** `InventorySupplierPrice.{packQty,packSize,packUOM}` and `InvoiceMatchRule.invoicePack{Qty,Size,UOM}` are kept deliberately — they store the human purchase format the normalized `packChain` collapses into base units. Costing always derives from the chain; these are display/provenance/learned-format only. Do not "migrate" them to a chain.
+**Retained format fields (not legacy debt):** `InventorySupplierPrice.{packQty,packSize,packUOM}` and `ItemSupplierAlias.{packQty,packSize,packUOM}` (the matcher's learned format; the legacy `InvoiceMatchRule` table is no longer read) are kept deliberately — they store the human purchase format the normalized `packChain` collapses into base units. Costing always derives from the chain; these are display/provenance/learned-format only. Do not "migrate" them to a chain.
 
 ### Shared components
 

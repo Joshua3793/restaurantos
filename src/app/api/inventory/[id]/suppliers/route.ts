@@ -149,7 +149,10 @@ async function handlePOST(req: NextRequest, { params }: { params: { id: string }
   }
 
   // A new main box is a spine change — re-cost the PREP recipes that use the item.
-  if (isPrimary) await propagatePrepCostChanges([params.id])
+  if (isPrimary) {
+    // (Its "cheaper elsewhere" notes were settled by the sync, in the transaction.)
+    await propagatePrepCostChanges([params.id])
+  }
   return NextResponse.json(await getSupplierOffers(params.id))
 }
 

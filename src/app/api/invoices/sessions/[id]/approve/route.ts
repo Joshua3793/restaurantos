@@ -8,7 +8,7 @@ import { propagatePrepCostChanges } from '@/lib/recipeCosts'
 import { saveAlias, shouldLearnAlias, formatNotesFromOcrJson, fewReadCorrections } from '@/lib/invoice-matcher'
 import { normaliseAliasText } from '@/lib/alias-text'
 import { canonicalSupplierName, offerPricePerBase, type OfferItem } from '@/lib/supplier-offers'
-import { decideAlertWrite, cheaperElsewhere, pctChange, CHEAPER_ELSEWHERE, PRICE_MOVE_ALERT_PCT } from '@/lib/invoice/price-alert-rules'
+import { decideAlertWrite, cheaperElsewhere, staleCheaperAlertIds, pctChange, CHEAPER_ELSEWHERE, PRICE_MOVE_ALERT_PCT } from '@/lib/invoice/price-alert-rules'
 import { invalidateTheoreticalCache } from '@/lib/theoretical-cache'
 import { formToChain } from '@/lib/item-model-form'
 import { lastCost, listedPrice } from '@/lib/cost-basis'
@@ -284,6 +284,29 @@ async function doApprove(
     // Process items sequentially so each item's writes are fully committed before
     // the next begins — prevents concurrent approvals from interleaving updates
     // to the same inventory item and corrupting pricing data.
+    // Open "cheaper elsewhere" notes for every matched item — ONE read before the
+    // loop (was one per line). The map is kept in step with each line's own
+    // writes below (acknowledged → dropped, refreshed → new price, created →
+    // added), so a later line of the same item sees exactly what a fresh read would.
+    type OpenCheaper = { id: string; newPrice: unknown; supplierId: string | null }
+    const openCheaperByItem = new Map<string, OpenCheaper[]>()
+    if (session.supplierId) {
+      const ids = [...new Set(itemsToProcess
+        .filter(si => (si.action === 'UPDATE_PRICE' || si.action === 'ADD_SUPPLIER') && si.matchedItemId)
+        .map(si => si.matchedItemId as string))]
+      if (ids.length > 0) {
+        const rows = await prisma.priceAlert.findMany({
+          where:  { inventoryItemId: { in: ids }, direction: CHEAPER_ELSEWHERE, acknowledged: false },
+          select: { id: true, newPrice: true, inventoryItemId: true, session: { select: { supplierId: true } } },
+        })
+        for (const r of rows) {
+          const list = openCheaperByItem.get(r.inventoryItemId) ?? []
+          list.push({ id: r.id, newPrice: r.newPrice, supplierId: r.session?.supplierId ?? null })
+          openCheaperByItem.set(r.inventoryItemId, list)
+        }
+      }
+    }
+
     for (const scanItem of itemsToProcess) {
       // ── UPDATE_PRICE or ADD_SUPPLIER ────────────────────────────────────
       // Gated on the match alone (not on a stored newPrice): a priced line with
@@ -769,6 +792,10 @@ async function doApprove(
           primary:           primary ? { id: primary.id, supplierId: primary.supplierId } : null,
           primaryPpb:        primary ? offerPricePerBase(primary, item as OfferItem) : 0,
         })
+        let cheaperWrittenId: string | null = null
+        let cheaperRefresh: { id: string; newPrice: number } | null = null
+        let cheaperCreateOp: unknown = null
+        let cheaperAcked: string[] = []
         if (cheaper && primary) {
           const primaryPpb = offerPricePerBase(primary, item as OfferItem)
           const write = decideAlertWrite({
@@ -785,14 +812,45 @@ async function doApprove(
             direction: CHEAPER_ELSEWHERE,
           })
           // The primary's price is re-read every time: the row says what is true now.
-          const data = { sessionId, previousPrice: primaryPpb, newPrice: writtenOfferPpb, changePct: cheaper.changePct }
+          const data = { previousPrice: primaryPpb, newPrice: writtenOfferPpb, changePct: cheaper.changePct }
           if (write.kind === 'update') {
+            // Prices only — the row keeps the invoice that raised it. Re-pointing
+            // it here would let deleting THIS invoice cascade away a note an
+            // earlier invoice still proves (PriceAlert.session onDelete: Cascade).
             itemOps.push(prisma.priceAlert.update({ where: { id: write.id }, data }))
+            cheaperWrittenId = write.id
+            cheaperRefresh = { id: write.id, newPrice: writtenOfferPpb }
           } else {
-            itemOps.push(prisma.priceAlert.create({
-              data: { ...data, inventoryItemId: scanItem.matchedItemId, direction: CHEAPER_ELSEWHERE },
-            }))
-            priceAlertsCreated++
+            cheaperCreateOp = prisma.priceAlert.create({
+              data: { ...data, sessionId, inventoryItemId: scanItem.matchedItemId, direction: CHEAPER_ELSEWHERE },
+              select: { id: true },
+            })
+            itemOps.push(cheaperCreateOp)
+            // A note, not a price jump: not counted in `priceAlerts` (every jump
+            // reader excludes CHEAPER_ELSEWHERE — PRICE_JUMP_WHERE).
+          }
+        }
+
+        // ── Housekeeping: "cheaper elsewhere" notes that are no longer true ──
+        // The primary re-priced down, or this supplier's fresh price is no longer
+        // ≥10 % under the primary → mark the item's stale notes seen.
+        if (session.supplierId) {
+          const open = openCheaperByItem.get(scanItem.matchedItemId) ?? []
+          if (open.length > 0) {
+            const lineIsNonPrimaryBox = !shouldReprice && !!writtenOfferId && writtenOfferPpb > 0
+              && !!primary && primary.supplierId !== session.supplierId
+            const stale = staleCheaperAlertIds({
+              open: open.map(o => ({ id: o.id, supplierId: o.supplierId, offerPpb: o.newPrice })),
+              primarySupplierId: primary?.supplierId ?? null,
+              // After a re-pricing line the primary box equals the item's new price.
+              primaryPpb: shouldReprice ? writtenPpb : (primary ? offerPricePerBase(primary, item as OfferItem) : 0),
+              line: lineIsNonPrimaryBox ? { supplierId: session.supplierId, stillCheaper: !!cheaper } : null,
+              keep: cheaperWrittenId ? [cheaperWrittenId] : [],
+            })
+            if (stale.length > 0) {
+              itemOps.push(prisma.priceAlert.updateMany({ where: { id: { in: stale } }, data: { acknowledged: true } }))
+              cheaperAcked = stale
+            }
           }
         }
 
@@ -801,7 +859,21 @@ async function doApprove(
         // earlier line already repriced the same item (first touch wins anyway).
         if (shouldReprice) undo.before('ITEM', item.id, itemState(item))
 
-        await prisma.$transaction(itemOps)
+        const itemResults = await prisma.$transaction(itemOps)
+        // Keep the pre-read open-notes map true for a later line of this item.
+        if (session.supplierId && (cheaperAcked.length > 0 || cheaperRefresh || cheaperCreateOp)) {
+          const acked = new Set(cheaperAcked)
+          const list = (openCheaperByItem.get(scanItem.matchedItemId) ?? []).filter(o => !acked.has(o.id))
+          if (cheaperRefresh) {
+            const hit = list.find(o => o.id === cheaperRefresh!.id)
+            if (hit) hit.newPrice = cheaperRefresh.newPrice
+          }
+          if (cheaperCreateOp) {
+            const createdId = (itemResults[itemOps.indexOf(cheaperCreateOp)] as { id?: string } | undefined)?.id
+            if (createdId) list.push({ id: createdId, newPrice: writtenOfferPpb, supplierId: session.supplierId })
+          }
+          openCheaperByItem.set(scanItem.matchedItemId, list)
+        }
         approvedLines.add(scanItem.id)
         if (shouldReprice) updatedItemIds.push(scanItem.matchedItemId)
         // The item re-priced from this line; its PRIMARY box must equal the item (same chain, same pricing) — written in itemOps above. A non-primary supplier's box keeps its own invoice pack.

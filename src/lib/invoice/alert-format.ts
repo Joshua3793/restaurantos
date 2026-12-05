@@ -1,7 +1,6 @@
 // Display helpers for the Price alerts page. Pure + client-safe (no Prisma).
 //
-// Kept local to alerts on purpose: a generic date formatter may land elsewhere;
-// this file only owns what the alert renderers need.
+// fmtAlertDate is re-exported from the one day formatter (src/lib/format-day.ts).
 
 /**
  * A recipe's food cost is stored on `RecipeAlert.newFoodCostPct` as a FRACTION
@@ -21,25 +20,8 @@ export function foodCostView(raw: unknown): { pct: number | null; over: boolean 
   return { pct: fraction * 100, over: fraction > FOOD_COST_ALERT_FRACTION }
 }
 
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
-const MIDNIGHT_UTC = /^\d{4}-\d{2}-\d{2}T00:00:00(\.0+)?(Z|\+00:00)$/
-
-/**
- * "Dec 3" for an alert row. An invoice date is a calendar date stored as UTC
- * midnight ("2026-12-03" or "2026-12-03T00:00:00.000Z"); read in Pacific time
- * that is the evening BEFORE, so it printed a day early. Date-only values are
- * therefore formatted in UTC; a real timestamp (createdAt) keeps local time.
- */
-export function fmtAlertDate(d: string | null | undefined): string {
-  if (!d) return '—'
-  const s = String(d)
-  const dateOnly = DATE_ONLY.test(s) || MIDNIGHT_UTC.test(s)
-  const date = new Date(DATE_ONLY.test(s) ? `${s}T00:00:00Z` : s)
-  if (Number.isNaN(date.getTime())) return '—'
-  return date.toLocaleDateString('en-US', {
-    month: 'short', day: 'numeric', ...(dateOnly ? { timeZone: 'UTC' } : {}),
-  })
-}
+// The alert-row day ("Dec 3") — one implementation app-wide, src/lib/format-day.ts.
+export { fmtAlertDate } from '@/lib/format-day'
 
 /**
  * A $/base-unit price restated per a unit a cook reads: per kg for a gram item,

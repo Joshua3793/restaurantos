@@ -190,6 +190,19 @@ export const CATEGORY_DOTS: Record<string, string> = {
 
 export const categoryDot = (category: string) => CATEGORY_DOTS[category] ?? '#a1a1aa'
 
+/** Plain-words name for an item category code (DRY → Dry goods). Unknown codes are title-cased. */
+const CATEGORY_LABELS: Record<string, string> = {
+  BREAD: 'Bread', DAIRY: 'Dairy', DRY: 'Dry goods', FISH: 'Fish', MEAT: 'Meat',
+  PREPD: 'Prepped', PROD: 'Produce', CHM: 'Chemicals',
+}
+export const categoryLabel = (category: string | null | undefined): string => {
+  if (!category) return ''
+  const known = CATEGORY_LABELS[category.toUpperCase()]
+  if (known) return known
+  const t = category.replace(/_/g, ' ').toLowerCase()
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
+
 export const CATEGORIES = ['BREAD', 'DAIRY', 'DRY', 'FISH', 'MEAT', 'PREPD', 'PROD', 'CHM'] as const
 export const BASE_UNITS = ['g', 'ml', 'each', 'kg', 'l'] as const
 export const INVOICE_STATUSES = ['PENDING', 'PROCESSING', 'COMPLETE'] as const

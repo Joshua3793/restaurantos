@@ -72,6 +72,7 @@ vi.mock('@/lib/primary-offer', () => ({
   syncPrimaryOfferToItem: (id: string, d?: unknown) => syncPrimaryOfferToItem(id, d),
   ensurePrimary: (id: string, d?: unknown) => ensurePrimary(id, d),
   setPrimaryOffer: async () => ({ changed: false, oldPpb: 0, newPpb: 0 }),
+  resolveStaleCheaperAlerts: async () => 0,
 }))
 const OFFERS = [{ id: 'o1', supplierName: 'Sysco' }]
 const getSupplierOffers = vi.fn(async (_id: string) => OFFERS)
@@ -460,13 +461,14 @@ describe('DELETE /api/inventory/[id]/suppliers/[offerId] — remove a box', () =
     expect(propagatePrepCostChanges).toHaveBeenCalledWith(['i1'])
   })
 
-  it('the last box → deleted, the item keeps its price', async () => {
+  it('the last box → deleted, the item keeps its price, its cheaper-elsewhere notes settle', async () => {
     BOXES = [PRIMARY]
     ensureResult = null
     const res = await one.DELETE(req(DEL), boxCtx('o1'))
     expect(res.status).toBe(200)
     expect(deleteMany).toHaveBeenCalled()
-    expect(syncPrimaryOfferToItem).not.toHaveBeenCalled()
+    // No main box: the sync writes nothing to the item, but settles its notes.
+    expect(syncPrimaryOfferToItem).toHaveBeenCalledWith('i1', expect.anything())
     expect(propagatePrepCostChanges).not.toHaveBeenCalled()
   })
 

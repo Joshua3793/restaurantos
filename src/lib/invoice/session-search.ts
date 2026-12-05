@@ -90,17 +90,8 @@ export function invoiceSessionHref(id: string): string {
   return `/invoices?session=${encodeURIComponent(id)}`
 }
 
-/**
- * Format a date-only value ("2026-12-03" or a UTC-midnight ISO string) for
- * display. Always in UTC: a date-only string parses as UTC midnight, and
- * formatting it in Pacific time shows the day before.
- */
-export function formatDateOnly(s: string | null | undefined): string {
-  if (!s) return '—'
-  const d = new Date(YMD.test(s) && s.length === 10 ? `${s}T00:00:00Z` : s)
-  if (isNaN(d.getTime())) return s
-  return d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
-}
+// Date-only display — one implementation app-wide, src/lib/format-day.ts.
+export { formatDateOnly } from '@/lib/format-day'
 
 // ── Weekly digest ─────────────────────────────────────────────────────────────
 

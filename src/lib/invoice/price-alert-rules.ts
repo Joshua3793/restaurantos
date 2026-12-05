@@ -8,7 +8,12 @@ export type MoveDirection = 'UP' | 'DOWN'
  * A NON-primary supplier's box is now notably cheaper than the primary's.
  * Stored in `PriceAlert.direction` (a free string column — no schema change):
  * `previousPrice` = the primary's $/base, `newPrice` = this supplier's $/base,
- * `changePct` = how much cheaper (negative), `sessionId` = the cheaper invoice.
+ * `changePct` = how much cheaper (negative), `sessionId` = the invoice that
+ * FIRST raised it (a later invoice refreshes the prices but never re-points the
+ * row: PriceAlert.session cascades on delete, so deleting the newer invoice must
+ * not take a still-true note with it). A note that stops being true is marked
+ * seen (staleCheaperAlertIds). It is a note, not a jump: never counted in the
+ * approve response's `priceAlerts`.
  * Readers that only want spine moves already filter on `direction === 'UP'`.
  */
 export const CHEAPER_ELSEWHERE = 'CHEAPER_ELSEWHERE'
@@ -58,8 +63,8 @@ export type AlertWrite =
  *    reads it as such), only the new price and % move.
  *  • CHEAPER_ELSEWHERE only: an UNSEEN cheaper alert for this item from an
  *    earlier invoice of the same supplier (the caller passes only those) is
- *    refreshed and moved to this invoice — Snow Cap's weekly delivery must not
- *    stack one "cheaper than Sysco" row per week.
+ *    refreshed (prices only — its sessionId is kept, see CHEAPER_ELSEWHERE) —
+ *    Snow Cap's weekly delivery must not stack one "cheaper than Sysco" row per week.
  *  • Otherwise create.
  */
 export function decideAlertWrite(a: {
@@ -104,6 +109,50 @@ export function cheaperElsewhere(a: {
   if (!(a.offerPpb > 0) || !(a.primaryPpb > 0)) return null
   const changePct = pctChange(a.primaryPpb, a.offerPpb)
   return changePct <= -CHEAPER_ELSEWHERE_PCT ? { changePct } : null
+}
+
+export interface OpenCheaperAlert {
+  id: string
+  /** The supplier of the invoice the note sits on. */
+  supplierId: string | null
+  /** That supplier's $/base as last written on the note (PriceAlert.newPrice). */
+  offerPpb: unknown
+}
+
+/**
+ * Which open "cheaper than the primary" notes on ONE item are no longer true
+ * and should be marked seen. Rules, in order:
+ *  • `keep` ids (the note this line just wrote) are never touched.
+ *  • No primary any more → nothing to be cheaper than: stale.
+ *  • The note's supplier IS the primary now (primary switched to it): stale.
+ *  • The line being approved is from the note's supplier (not the primary) and
+ *    its fresh price is no longer ≥ CHEAPER_ELSEWHERE_PCT under the primary: stale.
+ *  • Otherwise re-test the note's stored price against the primary's price now
+ *    (the primary may have dropped): stale when no longer ≥ 10 % cheaper.
+ *    Unknown prices keep the note.
+ */
+export function staleCheaperAlertIds(a: {
+  open: ReadonlyArray<OpenCheaperAlert>
+  primarySupplierId: string | null
+  primaryPpb: number
+  line?: { supplierId: string; stillCheaper: boolean } | null
+  keep?: ReadonlyArray<string>
+}): string[] {
+  const keep = new Set(a.keep ?? [])
+  const out: string[] = []
+  for (const o of a.open) {
+    if (keep.has(o.id)) continue
+    if (!a.primarySupplierId) { out.push(o.id); continue }
+    if (o.supplierId && o.supplierId === a.primarySupplierId) { out.push(o.id); continue }
+    if (a.line && o.supplierId && o.supplierId === a.line.supplierId) {
+      if (!a.line.stillCheaper) out.push(o.id)
+      continue
+    }
+    const ppb = Number(o.offerPpb)
+    if (!(a.primaryPpb > 0) || !Number.isFinite(ppb) || !(ppb > 0)) continue
+    if (pctChange(a.primaryPpb, ppb) > -CHEAPER_ELSEWHERE_PCT) out.push(o.id)
+  }
+  return out
 }
 
 /** Most ids one "Acknowledge all" may carry. The page shows far fewer. */

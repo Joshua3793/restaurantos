@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  decideAlertWrite, cheaperElsewhere, parseAckScope, pctChange, isPriceJump,
+  decideAlertWrite, cheaperElsewhere, staleCheaperAlertIds, parseAckScope, pctChange, isPriceJump,
   CHEAPER_ELSEWHERE, ACK_MAX_IDS, PRICE_JUMP_WHERE, type ExistingAlert,
 } from '@/lib/invoice/price-alert-rules'
 import { foodCostView, fmtAlertDate, perReadableUnit, FOOD_COST_ALERT_FRACTION } from '@/lib/invoice/alert-format'
@@ -69,6 +69,37 @@ describe('decideAlertWrite — one alert per item + invoice + direction', () => 
   it('cheaper-elsewhere: a seen one from an earlier invoice → new alert', () => {
     const e = [row({ sessionId: 'S0', direction: CHEAPER_ELSEWHERE, acknowledged: true })]
     expect(decideAlertWrite({ existing: e, sessionId: 'S1', direction: CHEAPER_ELSEWHERE }).kind).toBe('create')
+  })
+})
+
+describe('staleCheaperAlertIds — notes that stopped being true', () => {
+  const SNOW = 'snowcap', SYSCO = 'sysco', GFS = 'gfs'
+  const note = (id: string, supplierId: string, offerPpb: number) => ({ id, supplierId, offerPpb })
+  it('Snow Cap is still 20% cheaper → kept', () => {
+    expect(staleCheaperAlertIds({ open: [note('a', SNOW, 0.8)], primarySupplierId: SYSCO, primaryPpb: 1 })).toEqual([])
+  })
+  it('Sysco dropped its price → Snow Cap only 5% cheaper → stale', () => {
+    expect(staleCheaperAlertIds({ open: [note('a', SNOW, 0.95)], primarySupplierId: SYSCO, primaryPpb: 1 })).toEqual(['a'])
+  })
+  it('Snow Cap became the primary → stale', () => {
+    expect(staleCheaperAlertIds({ open: [note('a', SNOW, 0.5)], primarySupplierId: SNOW, primaryPpb: 0.5 })).toEqual(['a'])
+  })
+  it('a fresh Snow Cap invoice that is no longer cheaper → its old notes are stale', () => {
+    const r = staleCheaperAlertIds({
+      open: [note('a', SNOW, 0.5), note('b', GFS, 0.5)], primarySupplierId: SYSCO, primaryPpb: 1,
+      line: { supplierId: SNOW, stillCheaper: false },
+    })
+    expect(r).toEqual(['a'])
+  })
+  it('the note this line just wrote is kept', () => {
+    expect(staleCheaperAlertIds({
+      open: [note('a', SNOW, 0.95)], primarySupplierId: SYSCO, primaryPpb: 1,
+      line: { supplierId: SNOW, stillCheaper: true }, keep: ['a'],
+    })).toEqual([])
+  })
+  it('no primary → stale; unknown prices → kept', () => {
+    expect(staleCheaperAlertIds({ open: [note('a', SNOW, 0.5)], primarySupplierId: null, primaryPpb: 0 })).toEqual(['a'])
+    expect(staleCheaperAlertIds({ open: [note('a', SNOW, 0)], primarySupplierId: SYSCO, primaryPpb: 1 })).toEqual([])
   })
 })
 
