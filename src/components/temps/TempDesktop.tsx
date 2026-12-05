@@ -1,7 +1,7 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
-  Plus, X, Trash2, Clock, Download, Thermometer, Wand2,
+  Plus, X, Clock, Download, Thermometer, Wand2, Settings2,
 } from 'lucide-react'
 import {
   TEMP_TYPES, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
@@ -13,7 +13,7 @@ import type { DueBoard, UnitDue } from '@/lib/temps/due'
 import { BucketSection, DueHeadline, SlotChips, clock, BUCKETS } from './DueBits'
 import { TempEquipmentView } from './TempEquipmentView'
 import { ActionPicker } from './ActionPicker'
-import { RecheckControl } from './RecheckControl'
+import { UnitSetup } from './UnitSetup'
 import { useHydrated } from '@/lib/use-hydrated'
 
 export interface TempDesktopProps {
@@ -28,8 +28,8 @@ export interface TempDesktopProps {
   today: string
   /** The last load failed: the page shows the error, so don't claim "No units yet". */
   loadFailed?: boolean
-  view: 'today' | 'history'
-  setView: (v: 'today' | 'history') => void
+  view: 'today' | 'history' | 'setup'
+  setView: (v: 'today' | 'history' | 'setup') => void
   addOpen: boolean
   setAddOpen: (b: boolean) => void
   rcLabel: string
@@ -77,12 +77,6 @@ export function TempDesktop(p: TempDesktopProps) {
               >
                 <Wand2 size={13} className="text-gold-2" /> {p.backfilling ? 'Reading…' : 'Read'}
               </button>
-              <button
-                onClick={() => p.setAddOpen(!p.addOpen)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[9px] text-[13px] font-medium bg-ink text-paper border border-ink hover:bg-[#18181b]"
-              >
-                <span className="text-gold font-semibold">+</span> Add unit
-              </button>
             </>
           )}
         </div>
@@ -96,14 +90,25 @@ export function TempDesktop(p: TempDesktopProps) {
         <Tab active={view === 'history'} onClick={() => setView('history')} icon={<Clock size={14} />}>
           History <span className="font-mono text-[10px] text-ink-4 ml-1">{p.histDays} day{p.histDays === 1 ? '' : 's'}</span>
         </Tab>
+        {p.canManage && (
+          <>
+            <span className="flex-1" />
+            <Tab active={view === 'setup'} onClick={() => setView('setup')} icon={<Settings2 size={14} />}>
+              Set up units
+            </Tab>
+          </>
+        )}
       </div>
 
-      {p.canManage && p.addOpen && <AddUnitBar handlers={handlers} rcLabel={p.rcLabel} onDone={() => p.setAddOpen(false)} />}
-
-      {view === 'today' ? (
-        <TodayView board={board} handlers={handlers} canManage={p.canManage} canRemove={p.canRemove} loadFailed={p.loadFailed} />
-      ) : (
+      {view === 'setup' && p.canManage ? (
+        <>
+          {p.addOpen && <AddUnitBar handlers={handlers} rcLabel={p.rcLabel} onDone={() => p.setAddOpen(false)} />}
+          <UnitSetup units={p.units} handlers={handlers} onAdd={() => p.setAddOpen(true)} />
+        </>
+      ) : view === 'history' ? (
         <HistoryView {...p} />
+      ) : (
+        <TodayView board={board} handlers={handlers} canManage={p.canManage} canRemove={p.canRemove} loadFailed={p.loadFailed} />
       )}
 
     </div>
@@ -150,7 +155,7 @@ function TodayView({
 
       {board.total === 0 && !loadFailed && (
         <div className="bg-paper border border-line rounded-xl px-4 py-3.5 text-[14px] text-ink-3">
-          No units yet{canManage ? ' — add one to start logging.' : '.'}
+          No units yet{canManage ? ' — add one under Set up units.' : '.'}
         </div>
       )}
 
@@ -158,7 +163,7 @@ function TodayView({
       {BUCKETS.map(b => (
         <BucketSection key={b.key} bucket={b.key} count={board[b.key].length}>
           {board[b.key].map(({ unit, due }) => (
-            <DesktopUnitRow key={unit.id} u={unit} due={due} handlers={handlers} canManage={canManage} canRemove={canRemove} />
+            <DesktopUnitRow key={unit.id} u={unit} due={due} handlers={handlers} canRemove={canRemove} />
           ))}
         </BucketSection>
       ))}
@@ -166,8 +171,8 @@ function TodayView({
   )
 }
 
-// ── one desktop unit row (inline editable + log control) ──────────────────────
-function DesktopUnitRow({ u, due, handlers, canManage, canRemove }: { u: TempUnit; due: UnitDue; handlers: TempHandlers; canManage: boolean; canRemove: boolean }) {
+// ── one desktop unit row (read + log only; setup lives in UnitSetup) ──────────────────────
+function DesktopUnitRow({ u, due, handlers, canRemove }: { u: TempUnit; due: UnitDue; handlers: TempHandlers; canRemove: boolean }) {
   const readings = u.readings ?? []
   const st = unitStatus(u, readings)
   const miss = backInRange(u, readings)
@@ -178,20 +183,10 @@ function DesktopUnitRow({ u, due, handlers, canManage, canRemove }: { u: TempUni
   const [time, setTime] = useState(nowHM())
   const [timeTouched, setTimeTouched] = useState(false)
   const typedOut = temp.trim() !== '' && !Number.isNaN(Number(temp)) && isSafe(u, Number(temp)) === false
-  const [name, setName] = useState(u.name)
-  const [min, setMin] = useState(u.safeMin == null ? '' : String(u.safeMin))
-  const [max, setMax] = useState(u.safeMax == null ? '' : String(u.safeMax))
-  const [times, setTimes] = useState((u.checkTimes ?? []).join(', '))
-  const savedTimes = (u.checkTimes ?? []).join(', ')
-  useEffect(() => setTimes(savedTimes), [savedTimes])
-  const commitTimes = () => {
-    if (times !== (u.checkTimes ?? []).join(', ')) handlers.updateUnit(u.id, { checkTimes: times })
-  }
 
   const [saving, setSaving] = useState(false)
   // In-page confirms (no window.confirm — the app shell has none).
   const [confirmId, setConfirmId] = useState<string | null>(null)
-  const [confirmUnit, setConfirmUnit] = useState(false)
   const doLog = async () => {
     const raw = temp.trim()
     if (saving || raw === '' || Number.isNaN(Number(raw))) return
@@ -203,17 +198,6 @@ function DesktopUnitRow({ u, due, handlers, canManage, canRemove }: { u: TempUni
     setNote('')
     setTime(nowHM())
     setTimeTouched(false)
-  }
-  const commitName = () => {
-    const n = name.trim()
-    if (n && n !== u.name) handlers.updateUnit(u.id, { name: n })
-    else setName(u.name)
-  }
-  const commitRange = () => {
-    handlers.updateUnit(u.id, {
-      safeMin: min.trim() === '' ? null : Number(min),
-      safeMax: max.trim() === '' ? null : Number(max),
-    })
   }
 
   const statusBadge =
@@ -229,66 +213,11 @@ function DesktopUnitRow({ u, due, handlers, canManage, canRemove }: { u: TempUni
       style={st === 'bad' ? { borderColor: '#fca5a5', boxShadow: 'inset 4px 0 0 #dc2626' } : due.bucket === 'due' ? { borderColor: '#fcd34d', boxShadow: 'inset 4px 0 0 #d97706' } : { borderColor: '#e4e4e7' }}
     >
       <div className="flex items-center gap-3">
-        <input
-          value={name}
-          onChange={e => setName(e.target.value)}
-          onBlur={commitName}
-          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-          readOnly={!canManage}
-          aria-label="Unit name"
-          className="text-[15.5px] font-semibold tracking-[-0.015em] text-ink bg-transparent border border-transparent rounded-md px-[7px] -mx-[7px] w-[190px] outline-none hover:border-line focus:border-ink-3 focus:bg-bg"
-        />
-        <div className="flex items-center gap-1.5 font-mono text-[11px] text-ink-3">
-          <span className="uppercase tracking-[0.03em] text-ink-4">Safe</span>
-          <input
-            value={min} type="number" step="0.1" placeholder="min" aria-label="Minimum safe temp"
-            onChange={e => setMin(e.target.value)} onBlur={commitRange} disabled={!canManage}
-            className="font-mono text-[12px] font-semibold border border-line bg-bg rounded-md py-1 px-[5px] w-12 text-center text-ink-2 outline-none focus:border-ink-3 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-          />
-          <span>–</span>
-          <input
-            value={max} type="number" step="0.1" placeholder="max" aria-label="Maximum safe temp"
-            onChange={e => setMax(e.target.value)} onBlur={commitRange} disabled={!canManage}
-            className="font-mono text-[12px] font-semibold border border-line bg-bg rounded-md py-1 px-[5px] w-12 text-center text-ink-2 outline-none focus:border-ink-3 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-          />
-          <span>°C</span>
-        </div>
-        {(canManage || times) && (
-          <label className="flex items-center gap-1.5 font-mono text-[11px] text-ink-3" title="Phones remind 15 min before and ring at each time until someone logs a temp">
-            <span className="uppercase tracking-[0.03em] text-ink-4">Check at</span>
-            <input
-              value={times} placeholder="10:00, 15:00" aria-label="Check times"
-              onChange={e => setTimes(e.target.value)} onBlur={commitTimes} readOnly={!canManage}
-              onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-              className="font-mono text-[12px] font-semibold border border-line bg-bg rounded-md py-1 px-[7px] w-[150px] text-ink-2 outline-none focus:border-ink-3"
-            />
-          </label>
-        )}
-        <label className="flex items-center gap-1.5 font-mono text-[11px] text-ink-3" title="After an out-of-range reading, phones ring for a re-check this many minutes later">
-          <span className="uppercase tracking-[0.03em] text-ink-4">Re-check</span>
-          <RecheckControl
-            value={u.recheckMin === undefined ? 30 : u.recheckMin}
-            onChange={v => handlers.updateUnit(u.id, { recheckMin: v })}
-            disabled={!canManage}
-          />
-        </label>
+        <span className="w-[9px] h-[9px] rounded-full shrink-0" style={{ background: TEMP_TYPES[u.type].color }} aria-hidden />
+        <span className="text-[16px] font-semibold tracking-[-0.015em] text-ink">{u.name}</span>
+        <span className="text-[13px] text-ink-3">{TEMP_TYPES[u.type].label} · safe {rangeText(u)}</span>
         <span className="flex-1" />
         {statusBadge}
-        {canManage && (confirmUnit ? (
-          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] shrink-0">
-            <span className="text-red-text font-semibold">Delete unit? Readings stay in History.</span>
-            <button onClick={() => { setConfirmUnit(false); handlers.deleteUnit(u.id) }} className="px-2 py-1 rounded-md bg-red text-white font-semibold">Delete</button>
-            <button onClick={() => setConfirmUnit(false)} className="px-2 py-1 rounded-md border border-line text-ink-2">Keep</button>
-          </span>
-        ) : (
-          <button
-            onClick={() => setConfirmUnit(true)}
-            aria-label="Delete unit"
-            className="w-7 h-7 rounded-[7px] grid place-items-center text-ink-4 hover:bg-red-soft hover:text-red-text shrink-0"
-          >
-            <Trash2 size={14} />
-          </button>
-        ))}
       </div>
 
       {(due.slots.length > 0 || due.out || due.notRead) && (

@@ -77,7 +77,7 @@ export default function TempChartsPage() {
   const [, setLoading] = useState(true)
   // The last load failed: keep showing the last good list, and say so.
   const [loadError, setLoadError] = useState(false)
-  const [view, setView] = useState<'today' | 'history'>('today')
+  const [view, setView] = useState<'today' | 'history' | 'setup'>('today')
   const [addOpen, setAddOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [backfilling, setBackfilling] = useState(false)

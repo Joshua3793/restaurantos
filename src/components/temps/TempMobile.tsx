@@ -1,11 +1,11 @@
 'use client'
 import { useState, useEffect } from 'react'
 import {
-  Plus, Minus, X, Trash2, Clock, Download, ArrowRight, AlertTriangle, Check, ChevronDown, ChevronRight, Wand2, CloudOff,
+  Plus, Minus, X, Clock, Download, ArrowRight, AlertTriangle, Check, ChevronDown, ChevronRight, Wand2, CloudOff, Settings2,
 } from 'lucide-react'
 import { Sheet } from './Sheet'
 import { ActionPicker } from './ActionPicker'
-import { RecheckControl } from './RecheckControl'
+import { UnitSetup } from './UnitSetup'
 import {
   TEMP_TYPES, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
   latestReading, backInRange,
@@ -20,6 +20,7 @@ type SheetState =
   | { kind: 'log'; uid: string }
   | { kind: 'add'; type: TempType }
   | { kind: 'history' }
+  | { kind: 'setup' }
   | null
 
 export interface TempMobileProps {
@@ -93,7 +94,7 @@ export function TempMobile(p: TempMobileProps) {
 
       {units.length === 0 && !p.loadFailed && (
         <div className="rounded-2xl border border-line bg-paper px-4 py-4 text-[14px] text-ink-3 mb-4">
-          No units yet{p.canManage ? ' — add one below to start logging.' : '.'}
+          No units yet{p.canManage ? ' — add one under Set up units below.' : '.'}
         </div>
       )}
 
@@ -108,10 +109,10 @@ export function TempMobile(p: TempMobileProps) {
 
       {p.canManage && (
         <button
-          onClick={() => setSheet({ kind: 'add', type: 'FRIDGE' })}
+          onClick={() => setSheet({ kind: 'setup' })}
           className="inline-flex items-center justify-center gap-1.5 w-full h-[46px] rounded-xl bg-transparent border border-dashed border-line-2 text-ink-3 text-[14px] font-medium"
         >
-          <Plus size={16} /> Add unit
+          <Settings2 size={16} /> Set up units
         </button>
       )}
       <div className="h-3" />
@@ -123,7 +124,6 @@ export function TempMobile(p: TempMobileProps) {
             u={openUnit}
             readings={openUnit.readings ?? []}
             handlers={handlers}
-            canManage={p.canManage}
             canRemove={p.canRemove}
             onClose={() => setSheet(null)}
           />
@@ -138,6 +138,13 @@ export function TempMobile(p: TempMobileProps) {
             rcLabel={p.rcLabel}
             onAdd={u => { handlers.addUnit(u); setSheet(null) }}
           />
+        )}
+      </Sheet>
+
+      {/* setup sheet — MANAGER+; ranges, check times, re-check, delete */}
+      <Sheet open={p.canManage && sheet?.kind === 'setup'} onClose={() => setSheet(null)} title="Set up units">
+        {p.canManage && sheet?.kind === 'setup' && (
+          <UnitSetup units={units} handlers={handlers} onAdd={() => setSheet({ kind: 'add', type: 'FRIDGE' })} />
         )}
       </Sheet>
 
@@ -231,11 +238,10 @@ const parseTemp = (raw: string): number | null => {
   return Number.isFinite(n) ? +n.toFixed(1) : null
 }
 
-function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
+function LogBody({ u, readings, handlers, canRemove, onClose }: {
   u: TempUnit
   readings: TempUnit['readings']
   handlers: TempHandlers
-  canManage: boolean
   canRemove: boolean
   onClose: () => void
 }) {
@@ -248,17 +254,12 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
   const [note, setNote] = useState('')
   const [time, setTime] = useState(nowHM())
   const [editTime, setEditTime] = useState(false)
-  const [showRange, setShowRange] = useState(false)
-  const [minBuf, setMinBuf] = useState(u.safeMin == null ? '' : String(u.safeMin))
-  const [maxBuf, setMaxBuf] = useState(u.safeMax == null ? '' : String(u.safeMax))
-  const [timesBuf, setTimesBuf] = useState((u.checkTimes ?? []).join(', '))
   const [editing, setEditing] = useState(false)
   const [buf, setBuf] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
-  const [confirmUnit, setConfirmUnit] = useState(false)
 
   // While typing, the box is the number.
   const current = editing ? parseTemp(buf) : val
@@ -282,9 +283,6 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
     setError(null)
     if (editing) setBuf(flipSign)
     else setVal(v => (v == null ? v : +(-v).toFixed(1)))
-  }
-  const commitRange = () => {
-    handlers.updateUnit(u.id, { safeMin: minBuf.trim() === '' ? null : Number(minBuf), safeMax: maxBuf.trim() === '' ? null : Number(maxBuf) })
   }
   const onLog = async () => {
     if (current == null || saving) return
@@ -466,67 +464,6 @@ function LogBody({ u, readings, handlers, canManage, canRemove, onClose }: {
             </>}
       </button>
 
-      {/* settings — MANAGER+ (the server refuses anyone else) */}
-      {canManage && (
-        <>
-          <button onClick={() => setShowRange(s => !s)} className="mt-4 w-full flex items-center justify-between px-0.5 py-1.5 text-ink-3">
-            <span className="font-mono text-[10px] uppercase tracking-[0.04em]">Unit settings</span>
-            {showRange ? <ChevronDown size={15} className="text-ink-4" /> : <ChevronRight size={15} className="text-ink-4" />}
-          </button>
-          {showRange && (
-            <div className="bg-bg rounded-xl p-3.5 mt-1">
-              <div className="font-mono text-[10.5px] text-ink-3 mb-2.5 uppercase tracking-[0.02em]">Safe range — leave a side blank for one-sided limits</div>
-              <div className="flex items-center gap-2.5 mb-3">
-                <RangeField label="MIN °C" value={minBuf} onChange={setMinBuf} onCommit={commitRange} />
-                <span className="text-ink-4 mt-3.5">–</span>
-                <RangeField label="MAX °C" value={maxBuf} onChange={setMaxBuf} onCommit={commitRange} />
-              </div>
-              <div className="font-mono text-[10.5px] text-ink-3 mb-1.5 uppercase tracking-[0.02em]">Check at — phones ring for cooks on shift</div>
-              <input
-                value={timesBuf} placeholder="10:00, 15:00, 21:00" aria-label="Check times"
-                onChange={e => setTimesBuf(e.target.value)}
-                onBlur={() => { if (timesBuf !== (u.checkTimes ?? []).join(', ')) handlers.updateUnit(u.id, { checkTimes: timesBuf }) }}
-                onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-                className="w-full h-11 mb-3 px-3 font-mono text-[15px] font-semibold text-ink bg-paper border border-line rounded-[10px] outline-none"
-              />
-              <div className="font-mono text-[10.5px] text-ink-3 mb-1.5 uppercase tracking-[0.02em]">Re-check alarm after an out-of-range reading</div>
-              <div className="mb-3">
-                <RecheckControl
-                  size="lg"
-                  value={u.recheckMin === undefined ? 30 : u.recheckMin}
-                  onChange={v => handlers.updateUnit(u.id, { recheckMin: v })}
-                />
-              </div>
-              {confirmUnit ? (
-                <div className="flex flex-col gap-2">
-                  <span className="text-[13.5px] font-semibold text-red-text">Delete &ldquo;{u.name}&rdquo;? Its readings stay in History.</span>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => { handlers.deleteUnit(u.id); onClose() }}
-                      className="flex-1 h-11 rounded-[10px] bg-red text-white text-[14px] font-semibold"
-                    >
-                      Delete unit
-                    </button>
-                    <button
-                      onClick={() => setConfirmUnit(false)}
-                      className="flex-1 h-11 rounded-[10px] bg-paper border border-line text-ink-2 text-[14px] font-medium"
-                    >
-                      Keep it
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  onClick={() => setConfirmUnit(true)}
-                  className="inline-flex items-center gap-1.5 font-mono text-[12px] font-semibold text-red-text bg-red-soft rounded-[10px] px-3 py-2.5"
-                >
-                  <Trash2 size={14} /> Delete unit
-                </button>
-              )}
-            </div>
-          )}
-        </>
-      )}
     </div>
   )
 }
