@@ -105,3 +105,14 @@ describe('buildOpeningLines', () => {
     expect(buildOpeningLines('r2', groups, { status: 'OPEN', lines: closeLines })).toHaveLength(3)
   })
 })
+
+describe('dates for the hand-over', () => {
+  it('a close at 00:30 belongs to the day before, so the next opening finds it', async () => {
+    const { shiftBusinessDate, minusDays } = await import('../checklists/rules')
+    // 00:30 Pacific on 6 Dec = 08:30 UTC (UTC-8)
+    const closeDate = shiftBusinessDate('CLOSE', new Date('2026-12-06T08:30:00Z'))
+    expect(closeDate).toBe('2026-12-05')
+    // the opening on 6 Dec looks for the close of minusDays('2026-12-06', 1)
+    expect(minusDays('2026-12-06', 1)).toBe(closeDate)
+  })
+})

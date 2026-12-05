@@ -32,6 +32,14 @@ export function asksChef(line: { prepItemId: string | null }, s: LineState | nul
   return !!line.prepItemId && (s === 'PREP' || s === 'URGENT')
 }
 
+/** The ask after a state change: a new Prep/911 on a recipe item asks the chef; leaving it drops a pending ask. */
+export function nextAsk(line: { prepItemId: string | null; state: LineState | null; askStatus: AskStatus | null }, next: LineState | null): AskStatus | null {
+  const was = asksChef(line, line.state)
+  const now = asksChef(line, next)
+  if (now) return was ? (line.askStatus ?? 'PENDING') : 'PENDING'
+  return line.askStatus === 'PENDING' ? null : line.askStatus
+}
+
 export function allMarked(lines: { state: LineState | null }[]): boolean {
   return lines.every(l => l.state !== null)
 }

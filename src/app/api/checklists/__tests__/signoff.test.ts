@@ -141,6 +141,22 @@ describe('POST /api/checklists/runs/[id]/signoff', () => {
     expect(res.status).toBe(400)
     expect(runUpdate).not.toHaveBeenCalled()
   })
+
+  it('409 while a Prep-tab line is unmarked; singular and plural', async () => {
+    runFindUnique.mockResolvedValue(run({ phase: 'CLOSE', lineChecks: [{ state: 'PAR' }, { state: null }] }))
+    let res = await sign()
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('1 line item left to check')
+    runFindUnique.mockResolvedValue(run({ phase: 'CLOSE', lineChecks: [{ state: null }, { state: null }] }))
+    res = await sign()
+    expect((await res.json()).error).toBe('2 line items left to check')
+    expect(runUpdate).not.toHaveBeenCalled()
+  })
+
+  it('signs when every Prep-tab line is marked', async () => {
+    runFindUnique.mockResolvedValue(run({ phase: 'CLOSE', lineChecks: [{ state: 'PAR' }, { state: 'PREP' }] }))
+    expect((await sign()).status).toBe(200)
+  })
 })
 
 describe('POST /api/checklists/runs/[id]/reopen', () => {
