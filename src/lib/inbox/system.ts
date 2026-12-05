@@ -216,6 +216,25 @@ function loaders(rcId: string | null, now: Date): Loaders {
         })),
       }
     },
+    missedClose: async () => {
+      // Last night's close, as the opening sees it. Only stations with a Prep
+      // list; an unsigned close that has checklist jobs is close-unsigned's.
+      const businessDate = minusDays(shiftBusinessDate('OPEN', now), 1)
+      const stations = await prisma.checklistStation.findMany({
+        where: { revenueCenterId: rcId, isActive: true, isShared: false, lineGroups: { some: { isActive: true, items: { some: { isActive: true } } } } },
+        select: { id: true, name: true },
+      })
+      if (stations.length === 0) return { businessDate, list: [] }
+      const runs = await prisma.checklistRun.findMany({
+        where: { stationId: { in: stations.map(s => s.id) }, phase: 'CLOSE', businessDate },
+        select: { stationId: true, status: true, _count: { select: { lines: true } } },
+      })
+      const covered = new Set(runs.filter(r => r.status === 'SIGNED' || r._count.lines > 0).map(r => r.stationId))
+      return {
+        businessDate,
+        list: stations.filter(s => !covered.has(s.id)).map(s => ({ stationId: s.id, stationName: s.name, revenueCenterId: rcId })),
+      }
+    },
     closeRuns: async () => {
       const closeDate = shiftBusinessDate('CLOSE', now)
       const rows = await prisma.checklistRun.findMany({

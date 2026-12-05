@@ -206,12 +206,12 @@ describe('collectConditions — phones', () => {
 
 describe('which items a sync may clear', () => {
   const everything = base({
-    temps: [], stations: { phase: 'OPEN', businessDate: DATE, list: [] }, closeRuns: [], closeAged: [], prep: [],
+    temps: [], stations: { phase: 'OPEN', businessDate: DATE, list: [] }, missedClose: { businessDate: DATE, list: [] }, closeRuns: [], closeAged: [], prep: [],
     priceAlerts: [], invoices: { awaiting: 0 }, count: { days: 1 }, phones: [],
   })
 
-  it('a sync that read every source owns all nine families', () => {
-    expect(loadedFamilies(everything).size).toBe(9)
+  it('a sync that read every source owns all ten families', () => {
+    expect(loadedFamilies(everything).size).toBe(10)
   })
 
   it('never another kitchen’s item', () => {
@@ -281,5 +281,30 @@ describe('clearNote — why an absent condition closed its item', () => {
   it('a closing list that aged out unsigned: "Older than 2 days — never signed"; a signed one cleared itself', () => {
     expect(clearNote('close-unsigned:r1', open)).toBe('Older than 2 days — never signed')
     expect(clearNote('close-unsigned:r2', open)).toBe(CLEAR_NOTES.resolved)
+  })
+})
+
+describe('collectConditions — no one closed a station last night', () => {
+  const missed = (dates: string[]) => base({
+    missedClose: { businessDate: dates[dates.length - 1], list: [{ stationId: 's1', stationName: 'Grill', revenueCenterId: 'rcA' }] },
+  })
+  it('noclose:<stationId>:<date>, Checklists, NOW, to the station opening', () => {
+    const [c] = collectConditions(missed(['2026-10-29']))
+    expect(c).toMatchObject({
+      sourceKey: 'noclose:s1:2026-10-29', tagBuiltIn: 'CHECKLISTS', severity: 'NOW',
+      title: 'No one closed Grill last night', place: 'Grill',
+      href: '/checklist/today?phase=OPEN&station=s1',
+    })
+  })
+  it('two missed nights leave one open item: the older one clears as the day ended', () => {
+    const input = missed(['2026-10-28', '2026-10-29'])
+    const keys = collectConditions(input).map(c => c.sourceKey)
+    expect(keys).toEqual(['noclose:s1:2026-10-29'])
+    const older = { sourceKey: 'noclose:s1:2026-10-28', revenueCenterId: 'rcA' }
+    expect(ownsItem(older, 'rcA', loadedFamilies(input))).toBe(true)
+    expect(clearNote(older.sourceKey, input)).toBe(CLEAR_NOTES.dayEnded)
+  })
+  it('a sync that did not read the stations clears nothing', () => {
+    expect(ownsItem({ sourceKey: 'noclose:s1:2026-10-29', revenueCenterId: 'rcA' }, 'rcA', loadedFamilies(base()))).toBe(false)
   })
 })

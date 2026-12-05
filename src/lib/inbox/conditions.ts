@@ -27,7 +27,7 @@ export type Condition = {
 
 /** Each kind of system alert; the sourceKey starts with `<family>:`. */
 export const FAMILIES = [
-  'temp-bad', 'temp-missing', 'station-open', 'close-unsigned', 'prep',
+  'temp-bad', 'temp-missing', 'station-open', 'noclose', 'close-unsigned', 'prep',
   'price', 'invoices', 'count-stale', 'phone',
 ] as const
 export type Family = (typeof FAMILIES)[number]
@@ -58,6 +58,9 @@ export type StationIn = {
   /** Jobs that would apply today (only read when there is no run). */
   jobCount: number
 }
+
+/** A station with a Prep list whose close for `businessDate` was never signed. */
+export type MissedCloseIn = { stationId: string; stationName: string; revenueCenterId: string }
 
 export type CloseRunIn = {
   id: string
@@ -92,6 +95,8 @@ export type ConditionsInput = {
   date: string
   temps?: TempUnitIn[]
   stations?: { phase: Phase; businessDate: string; list: StationIn[] }
+  /** Last night (businessDate = the close date) — stations no one closed. */
+  missedClose?: { businessDate: string; list: MissedCloseIn[] }
   closeRuns?: CloseRunIn[]
   /** Run ids of open close-unsigned items whose run is still unsigned but has left the window. */
   closeAged?: string[]
@@ -161,6 +166,22 @@ function stationConditions(s: NonNullable<ConditionsInput['stations']>): Conditi
       managerOnly: false,
       revenueCenterId: st.revenueCenterId,
     }))
+}
+
+// Only the latest night is raised; an older night's item clears ("Day ended")
+// because its key is absent — two missed nights never stack up.
+function missedCloseConditions(m: NonNullable<ConditionsInput['missedClose']>): Condition[] {
+  return m.list.map(st => ({
+    sourceKey: `noclose:${st.stationId}:${m.businessDate}`,
+    tagBuiltIn: 'CHECKLISTS' as const,
+    severity: 'NOW' as const,
+    title: `No one closed ${st.stationName} last night`,
+    body: 'The opening cook is checking the whole station',
+    place: st.stationName,
+    href: `/checklist/today?phase=OPEN&station=${encodeURIComponent(st.stationId)}`,
+    managerOnly: false,
+    revenueCenterId: st.revenueCenterId,
+  }))
 }
 
 /** '2026-10-29' → 'Thu 29 Oct' (read as a calendar day, no timezone drift). */
@@ -271,6 +292,7 @@ export function collectConditions(input: ConditionsInput): Condition[] {
   const all: Condition[] = []
   if (input.temps) all.push(...tempConditions(input, input.temps))
   if (input.stations) all.push(...stationConditions(input.stations))
+  if (input.missedClose) all.push(...missedCloseConditions(input.missedClose))
   if (input.closeRuns) all.push(...closeConditions(input.closeRuns))
   if (input.prep) all.push(...prepConditions(input, input.prep))
   if (input.priceAlerts) all.push(...priceConditions(input.priceAlerts))
@@ -289,6 +311,7 @@ export function loadedFamilies(input: ConditionsInput): Set<Family> {
     if (input.rcId) f.add('temp-missing')
   }
   if (input.stations && input.rcId) f.add('station-open')
+  if (input.missedClose && input.rcId) f.add('noclose')
   // Both halves are needed to clear one honestly: closeRuns says it is gone
   // from the window, closeAged says whether it was signed or just aged out.
   // Without the age check a clear would claim "Cleared itself" (Ruling Q4).
@@ -341,6 +364,10 @@ export function keyDate(sourceKey: string): string | null {
 export function clearNote(sourceKey: string, input: ConditionsInput): string {
   const family = familyOf(sourceKey)
   const date = keyDate(sourceKey)
+  // A missed close is keyed on last night: it ends when a newer night replaces it.
+  if (family === 'noclose') {
+    return date && input.missedClose && date < input.missedClose.businessDate ? CLEAR_NOTES.dayEnded : CLEAR_NOTES.resolved
+  }
   if (date && date < input.date) return CLEAR_NOTES.dayEnded
   if (family === 'station-open' && input.stations && input.stations.phase !== 'OPEN') {
     return CLEAR_NOTES.openingEnded
