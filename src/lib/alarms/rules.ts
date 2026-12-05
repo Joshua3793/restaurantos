@@ -81,10 +81,16 @@ export function shiftMs(businessDate: string, hhmm: string): number {
  * from the previous check time on (the first owns the whole morning), so two
  * readings before 9:00 answer only the 9:00 check, and the 16:00 check needs a
  * reading taken after 9:00. A late reading still answers its own open check first.
+ *
+ * A re-check — a reading right after an out-of-range one — is about the
+ * problem, not the next round: it answers a later check only when taken from
+ * that check's reminder on (so a 9:30 re-check leaves the 16:00 check open).
+ * Needs the unit's range and each reading's temp; without them every reading
+ * counts as a round.
  */
 export function tempSlots(
-  unit: { id: string; name: string; checkTimes: string[] },
-  readings: { time: string }[],
+  unit: { id: string; name: string; checkTimes: string[]; safeMin?: number | null; safeMax?: number | null },
+  readings: { time: string; temp?: number }[],
   date: string,
 ): Alarm[] {
   const times = [...unit.checkTimes].sort()
@@ -105,9 +111,13 @@ export function tempSlots(
       href: '/temps',
     }
   })
+  const isOut = (t: number | undefined) =>
+    t != null && ((unit.safeMin != null && t < unit.safeMin) || (unit.safeMax != null && t > unit.safeMax))
+  let prevOut = false
   for (const r of [...readings].sort((a, b) => a.time.localeCompare(b.time))) {
-    const slot = slotForReading(slots, pacificMs(date, r.time))
+    const slot = slotForReading(slots, pacificMs(date, r.time), { recheck: prevOut })
     if (slot) slot.done = true
+    prevOut = isOut(r.temp)
   }
   return slots
 }
@@ -153,11 +163,19 @@ function hhmmAt(ms: number): string {
 /**
  * The check a reading taken at `atMs` answers: the earliest open check whose
  * window holds it — from the previous check's time (any time for the first)
- * to the check's end. null when none is open.
+ * to the check's end. A re-check (`recheck`: the reading before it was out of
+ * range) only opens a later check from that check's reminder on. null when
+ * none is open.
  */
-export function slotForReading<T extends Pick<Alarm, 'dueMs' | 'endMs' | 'done'>>(slots: T[], atMs: number): T | null {
+export function slotForReading<T extends Pick<Alarm, 'remindMs' | 'dueMs' | 'endMs' | 'done'>>(
+  slots: T[], atMs: number, opts: { recheck?: boolean } = {},
+): T | null {
   const sorted = [...slots].sort((a, b) => a.dueMs - b.dueMs)
-  return sorted.find((s, i) => !s.done && (i === 0 || atMs >= sorted[i - 1].dueMs) && atMs < s.endMs) ?? null
+  return sorted.find((s, i) => {
+    if (s.done || atMs >= s.endMs) return false
+    if (i === 0) return true
+    return atMs >= (opts.recheck ? s.remindMs : sorted[i - 1].dueMs)
+  }) ?? null
 }
 
 /** The alarm for one checklist line, or null when it has no due time. */

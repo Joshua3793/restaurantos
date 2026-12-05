@@ -43,10 +43,12 @@ describe('unitDue', () => {
     expect(unitDue(walkIn, [{ time: '09:00', temp: 7 }], D, at('09:31')).recheckLate).toBe(true)
   })
 
-  it('a good re-read clears fix now (and, per the alarm rule, answers the next check)', () => {
+  it('a good re-read clears fix now but leaves the 16:00 check open', () => {
     const d = unitDue(walkIn, [{ time: '09:00', temp: 7 }, { time: '09:30', temp: 3 }], D, at('10:00'))
     expect(d.out).toBe(false)
-    expect(d.bucket).toBe('done')
+    expect(d.bucket).toBe('next')
+    expect(d.nextAt).toBe('16:00')
+    expect(unitDue(walkIn, [{ time: '09:00', temp: 7 }, { time: '09:30', temp: 3 }], D, at('16:05')).bucket).toBe('due')
   })
 
   it('no check times: unread = due, read = done', () => {
