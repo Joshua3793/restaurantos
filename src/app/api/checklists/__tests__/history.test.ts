@@ -172,6 +172,24 @@ describe('GET /api/checklists/history', () => {
   })
 })
 
+describe('GET /api/checklists/history — station line counts', () => {
+  it('a signed close with 9 par, 2 backup, 2 prep (1 added), 1 911 counts each', async () => {
+    const lc = (state: string, askStatus: string | null = null) => ({ state, askStatus })
+    runFindMany.mockImplementation(async (arg: { select?: unknown }) => arg.select ? [] : [
+      fullRun('grill', station('Grill', 1), {
+        lineChecks: [
+          ...Array.from({ length: 9 }, () => lc('PAR')), lc('BACKUP'), lc('BACKUP'),
+          lc('PREP', 'ADDED'), lc('PREP', 'PENDING'), lc('URGENT', 'DECLINED'),
+        ],
+      }),
+      fullRun('bar', station('Bar', 2)),
+    ])
+    const body = await (await getHistory('rcId=rc1')).json()
+    expect(body.runs[0].lineCounts).toEqual({ par: 9, backup: 2, prep: 2, urgent: 1, unmarked: 0, asked: 3, added: 1 })
+    expect(body.runs[1].lineCounts).toBeNull()
+  })
+})
+
 describe('GET /api/checklists/history/people', () => {
   it('needs a LEAD session, an rcId and a kitchen in scope', async () => {
     expect((await getPeople('x=1')).status).toBe(400)

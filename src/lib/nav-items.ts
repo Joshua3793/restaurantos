@@ -37,10 +37,10 @@ export const navGroups: NavGroup[] = [
       // Pre-shift and the Inbox page left the menu (the Pass's "Ready for
       // doors" and "See all" replaced them).
       { href: '/pass',       label: 'Pass',       icon: Sun, badgeKey: 'inbox', staffHref: '/today' },
-      { href: '/prep',       label: 'Prep',       icon: ChefHat },
+      { href: '/prep',       label: 'Production', icon: ChefHat },
       { href: '/count',      label: 'Count',      icon: ClipboardList },
       { href: '/temps',      label: 'Temps',      icon: Thermometer },
-      { href: '/checklist',  label: 'Checklist', icon: ListChecks },
+      { href: '/checklist',  label: 'Station',   icon: ListChecks },
       // LEAD+ (route-access gates it; the menu dims it for STAFF).
     ],
   },

@@ -12,10 +12,10 @@ import type { LucideIcon } from 'lucide-react'
 
 const CORE_LEFT = [
   { href: '/today',     label: 'Today',     icon: Sun },
-  { href: '/checklist', label: 'Checklist', icon: ListChecks },
+  { href: '/checklist', label: 'Station', icon: ListChecks },
 ]
 const CORE_RIGHT = [
-  { href: '/prep', label: 'Prep', icon: ChefHat },
+  { href: '/prep', label: 'Production', icon: ChefHat },
 ]
 const CORE_HREFS = [...CORE_LEFT, ...CORE_RIGHT].map(t => t.href)
 

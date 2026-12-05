@@ -2,10 +2,11 @@
 // it in the browser from the runs it is showing. Type-only import of RunView:
 // runs.ts is server-only, but a type import is erased.
 import type { RunView } from './runs'
+import type { LineCounts } from '@/lib/line-check/rules'
 import { pacificHHMM } from './rules'
 
 /** A run as the History screen reads it: the run plus its station's name and colour. */
-export type HistoryRun = RunView & { stationName: string; color: string; isShared: boolean }
+export type HistoryRun = RunView & { stationName: string; color: string; isShared: boolean; lineCounts?: LineCounts | null }
 
 const HEADER = [
   'date', 'phase', 'station', 'job', 'status', 'value', 'unit', 'by', 'at', 'flag', 'note', 'signed_by', 'signed_at',

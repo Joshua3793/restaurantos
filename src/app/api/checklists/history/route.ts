@@ -4,6 +4,7 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { isRcInScope } from '@/lib/rc-scope'
 import { minusDays, shiftBusinessDate } from '@/lib/checklists/rules'
 import { toRunView } from '@/lib/checklists/runs'
+import { lineCounts } from '@/lib/line-check/rules'
 import type { HistoryRun } from '@/lib/checklists/history-csv'
 import type { HistoryDay, HistoryView } from '@/lib/checklists/history-types'
 
@@ -60,6 +61,7 @@ export async function GET(req: NextRequest) {
         include: {
           lines: { orderBy: { sortOrder: 'asc' } },
           crew: { orderBy: { joinedAt: 'asc' } },
+          lineChecks: { select: { state: true, askStatus: true } },
           station: { select: { name: true, color: true, isShared: true, sortOrder: true } },
         },
       }),
@@ -91,6 +93,7 @@ export async function GET(req: NextRequest) {
         stationName: r.station.name,
         color: r.station.color,
         isShared: r.station.isShared,
+        lineCounts: lineCounts(r.lineChecks ?? []),
       }))
 
     const body: HistoryView = { date, days, runs, stations }

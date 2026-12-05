@@ -109,3 +109,29 @@ export function buildOpeningLines(
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map(l => ({ ...l, runId }))
 }
+
+// ── History ───────────────────────────────────────────────────────────────
+
+export type LineCounts = { par: number; backup: number; prep: number; urgent: number; unmarked: number; asked: number; added: number }
+
+/** One station-day's line marks, for History. null when the run had no line list. */
+export function lineCounts(lines: { state: LineState | null; askStatus: AskStatus | null }[]): LineCounts | null {
+  if (lines.length === 0) return null
+  const n = (s: LineState | null) => lines.filter(l => l.state === s).length
+  return {
+    par: n('PAR'), backup: n('BACKUP'), prep: n('PREP'), urgent: n('URGENT'), unmarked: n(null),
+    asked: lines.filter(l => l.askStatus !== null).length,
+    added: lines.filter(l => l.askStatus === 'ADDED').length,
+  }
+}
+
+/** "9 par · 2 backup · 2 prep · 1 × 911 · Chef added 1 of 3" */
+export function lineCountsText(c: LineCounts): string {
+  const bits = [
+    c.par ? `${c.par} par` : null, c.backup ? `${c.backup} backup` : null,
+    c.prep ? `${c.prep} prep` : null, c.urgent ? `${c.urgent} × 911` : null,
+    c.unmarked ? `${c.unmarked} not checked` : null,
+    c.asked ? `Chef added ${c.added} of ${c.asked}` : null,
+  ]
+  return bits.filter(Boolean).join(' · ')
+}

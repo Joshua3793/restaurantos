@@ -26,7 +26,7 @@ export type ChecklistTabCounts = { behind?: number; phones?: number }
 export function checklistTabs(role: Role | null, counts: ChecklistTabCounts = {}): SectionTab[] {
   if (!role || !atLeast(role, 'LEAD')) return []
   const tabs: SectionTab[] = [
-    { key: 'mine', label: 'My list', href: '/checklist' },
+    { key: 'mine', label: 'My station', href: '/checklist' },
     { key: 'board', label: 'Stations', href: '/checklist/today', count: counts.behind, alert: true },
   ]
   tabs.push({ key: 'history', label: 'History', href: '/checklist/history' })

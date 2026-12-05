@@ -47,7 +47,7 @@ describe('nav tables', () => {
     const today = navGroups.find(g => g.label === 'TODAY')!.items
     const i = today.findIndex(x => x.href === '/checklist')
     expect(i).toBeGreaterThanOrEqual(0)
-    expect(today[i].label).toBe('Checklist')
+    expect(today[i].label).toBe('Station')
     expect(today.some(x => x.href === '/end-of-day')).toBe(false)
   })
 
@@ -95,7 +95,7 @@ describe('nav <-> middleware clearance parity', () => {
 describe('navLabelFor', () => {
   it('names the page behind a gated path', () => {
     expect(navLabelFor('/pass')).toBe('Pass')
-    expect(navLabelFor('/checklist/today')).toBe('Checklist')
+    expect(navLabelFor('/checklist/today')).toBe('Station')
     expect(navLabelFor('/setup/revenue-centers')).toBe('Revenue centers')
   })
 
