@@ -1,7 +1,7 @@
 'use client'
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef, Suspense } from 'react'
 import dynamic from 'next/dynamic'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { QUICKADD_INVOICE } from '@/components/mobile/QuickAddSheet'
 import { Mail, Clock } from 'lucide-react'
 import { InvoiceKpiStripV2 } from '@/components/invoices/InvoiceKpiStripV2'
@@ -26,6 +26,18 @@ import { useNativeScan } from '@/hooks/useNativeScan'
 import { processQueue, onScanSettled } from '@/lib/scan-queue'
 import { useBackDismiss } from '@/lib/back-stack'
 import { useAppRefresh } from '@/lib/app-refresh'
+import { countNeedsYou, hasOpenInvoice } from '@/lib/invoice/needs-you'
+import { pollWhileVisible } from '@/lib/poll-visible'
+
+// Reports the page's search string whenever it changes — on first load AND when
+// a link (global search, spine audit, exceptions) lands on /invoices?session=…
+// while the page is already open. Kept in its own Suspense boundary so
+// useSearchParams doesn't force the whole page to client-render only.
+function UrlParamsWatcher({ onChange }: { onChange: (qs: string) => void }) {
+  const qs = useSearchParams().toString()
+  useEffect(() => { onChange(qs) }, [qs, onChange])
+  return null
+}
 
 const InvoiceDrawer = dynamic<{
   sessionId: string | null
@@ -105,6 +117,17 @@ export default function InvoicesPage() {
     return () => setDrawerOpen(false)
   }, [selectedSessionId, quickCheckId, setDrawerOpen])
 
+  const fetchSignals = useCallback(() => {
+    fetch('/api/signals', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(j => { if (j?.signals) setSignals(j.signals) })
+      .catch(() => {})
+  }, [])
+  const isPhoneRef = useRef(isPhone)
+  isPhoneRef.current = isPhone
+  // Becoming a phone layout (first paint, or a window narrowed) loads them once.
+  useEffect(() => { if (isPhone) fetchSignals() }, [isPhone, fetchSignals])
+
   const fetchSessions = useCallback(async () => {
     if (!scopeReady) return   // wait for the scope, or this fires an unscoped load first
     try {
@@ -149,11 +172,9 @@ export default function InvoicesPage() {
 
       setSessions(data)
       setSessionsLoaded(true)
-      // Mobile inbox also surfaces signals (prices / variance / exceptions).
-      fetch('/api/signals', { cache: 'no-store' })
-        .then(r => r.ok ? r.json() : null)
-        .then(j => { if (j?.signals) setSignals(j.signals) })
-        .catch(() => {})
+      // Only the phone inbox shows signals (prices / variance / exceptions);
+      // desktop shows none, so it never asks for them.
+      if (isPhoneRef.current) fetchSignals()
       return data
     } catch {
       // silent — keeps existing sessions on screen, polling continues
@@ -190,15 +211,15 @@ export default function InvoicesPage() {
   // ?session=<id> (see below) is read here too: both one-shot params are stripped
   // together with ONE replace, so neither survives the other's cleanup.
   const [sessionWanted, setSessionWanted] = useState<string | null>(null)
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
+  const handleUrlParams = useCallback((qs: string) => {
+    const params = new URLSearchParams(qs)
     const capture = params.get('capture') === '1'
     const id = params.get('session')
     if (!capture && !id) return
     params.delete('capture')
     params.delete('session')
-    const qs = params.toString()
-    router.replace(qs ? `/invoices?${qs}` : '/invoices', { scroll: false })
+    const rest = params.toString()
+    router.replace(rest ? `/invoices?${rest}` : '/invoices', { scroll: false })
     if (capture) setCaptureWanted(true)
     if (id) setSessionWanted(id)
   }, [router])
@@ -260,33 +281,18 @@ export default function InvoicesPage() {
     handleOpenSession(sessionWanted)
   }, [sessionWanted, sessionsLoaded, isPhone, handleOpenSession])
 
-  // Depend on the transient FLAG (not the sessions array) so the timer is only
-  // rescheduled when the cadence should actually change — the fast poll engages
-  // the moment a session goes transient instead of waiting out a pending 15s
-  // timer, while ordinary list updates still leave the timer untouched.
-  const hasTransient = sessions.some(s =>
-    s.status === 'UPLOADING' || s.status === 'PROCESSING' || s.status === 'APPROVING'
-  )
-
-  useEffect(() => {
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout>
-    const schedule = () => {
-      timer = setTimeout(async () => {
-        await fetchRef.current()
-        if (!cancelled) schedule()
-      }, hasTransient ? 3000 : 15000)
-    }
-    schedule()
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [hasTransient])
-
-  // Refresh whenever the tab regains focus (covers status changes made elsewhere)
-  useEffect(() => {
-    const onVisible = () => { if (document.visibilityState === 'visible') fetchSessions() }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [fetchSessions])
+  // One visible-only poll. Every 15 s while any invoice is still open (sending,
+  // unsorted, being read or applied), otherwise every 60 s. Nothing runs while
+  // the tab is hidden; coming back refreshes at once. (A scan this page started
+  // also refreshes the moment it settles — see onScanSettled below.)
+  // The poll restarts when "something open" flips, so the new cadence applies
+  // from that moment — an invoice that starts reading is checked again within
+  // 15 s and every 15 s after, never left behind a 60 s wait already running.
+  const hasOpen = hasOpenInvoice(sessions)
+  useEffect(() => pollWhileVisible(
+    () => fetchRef.current(),
+    hasOpen ? 15_000 : 60_000,
+  ), [hasOpen])
 
   const handleApproveOrReject = useCallback((optimistic?: { id: string; status: SessionStatus }) => {
     if (optimistic) {
@@ -399,8 +405,8 @@ export default function InvoicesPage() {
   }), [fetchSessions, toast])
 
   const handleRetry = useCallback(async (id: string) => {
-    // Show PROCESSING immediately; this also engages the fast (3s) poll so the
-    // row updates promptly when OCR finishes, instead of waiting up to 15s.
+    // Show PROCESSING immediately; this also engages the 15 s poll, and the
+    // read queue refreshes the list the moment the scan settles.
     setSessions(prev => prev.map(s => (s.id === id ? { ...s, status: 'PROCESSING' } : s)))
     startReading([id])
     await fetchSessions()
@@ -422,14 +428,12 @@ export default function InvoicesPage() {
     finally { setDiscarding(false); setDiscardTarget(null) }
   }, [discardTarget, handleDelete])
 
-  // A batch is in the queue too — it is work waiting on someone.
-  const queueCount = sessions.filter(s =>
-    s.status === 'REVIEW' || s.status === 'GROUPING' || s.status === 'PROCESSING' || s.status === 'UPLOADING' ||
-    s.status === 'APPROVING' || s.status === 'ERROR'
-  ).length
+  // "Needs you" — the ONE rule every invoice badge uses (src/lib/invoice/needs-you.ts).
+  const queueCount = countNeedsYou(sessions)
 
   return (
     <>
+    <Suspense fallback={null}><UrlParamsWatcher onChange={handleUrlParams} /></Suspense>
     <div className="hidden md:block"><InboxSubNav /></div>
     <div className="p-4 md:p-6 md:px-8 max-w-7xl mx-auto w-full">
 
@@ -469,7 +473,7 @@ export default function InvoicesPage() {
         title="Invoices"
         sub={
           view === 'inbox'
-            ? <>OCR → review → approve. <b>{queueCount}</b> {queueCount === 1 ? 'session' : 'sessions'} in queue.</>
+            ? <>Scan → check → approve. <b>{queueCount}</b> {queueCount === 1 ? 'invoice needs' : 'invoices need'} you.</>
             : <>All invoice sessions — sortable, searchable, filterable by status.</>
         }
         actions={
@@ -500,6 +504,8 @@ export default function InvoicesPage() {
       <InvoiceKpiStripV2
         refreshKey={kpiRefreshKey}
         scope={{ activeKind, activeRcId, activeRc, activeLocationId }}
+        onOpenInbox={() => setView('inbox')}
+        onOpenHistory={() => setView('history')}
       />
 
       {view === 'inbox' ? (

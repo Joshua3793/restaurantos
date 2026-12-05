@@ -4,6 +4,7 @@ import { PRICING_SELECT, asChainItem } from '@/lib/item-model'
 import { alertBuyingPrice } from '@/lib/price-alert-display'
 import { lastCost } from '@/lib/cost-basis'
 import { requireSession, AuthError } from '@/lib/auth'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
 
 // Spend, price changes and item prices for one supplier — shown only on
 // Setup → Suppliers (same gate as GET /api/suppliers/[id]).
@@ -48,7 +49,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         select: { approvedAt: true },
       }),
       prisma.priceAlert.findMany({
-        where: { session: { supplierId: id }, createdAt: { gte: ninetyDaysAgo } },
+        where: { session: { supplierId: id }, createdAt: { gte: ninetyDaysAgo }, ...PRICE_JUMP_WHERE },
         select: {
           previousPrice: true,
           newPrice: true,

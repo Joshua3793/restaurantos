@@ -3,8 +3,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { invoiceSpendByRc, type RcSpendResult } from '@/lib/invoice-spend'
 import { requireSession, AuthError } from '@/lib/auth'
-import { resolveLocationRcIds } from '@/lib/rc-scope'
-import { invoiceRcWhere, countInvoicesAwaiting } from '@/lib/invoice-awaiting'
+import type { Prisma } from '@prisma/client'
+import { scopeWhereFromParams } from '@/lib/rc-scope'
+import { needsYouWhere } from '@/lib/invoice/needs-you'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
+import { unlinkedLineWhere } from '@/lib/invoice/unlinked-lines'
+import { spendWindows, comparedDaysLabel, changePct } from '@/lib/invoice/spend-windows'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,68 +22,74 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url)
   const rcId      = searchParams.get('rcId')
-  const isDefault = searchParams.get('isDefault') === 'true'
-  const locationId = searchParams.get('locationId')
-  const locRcIds = locationId ? await resolveLocationRcIds(user, locationId) : null
+  // ?counts=1 — the badges (side menu, sub-nav) only need the counts; skip the spend maths.
+  const countsOnly = searchParams.get('counts') === '1'
 
-  // Session-scoped RC filter for the secondary counts (alerts / review / exceptions).
-  // Default RC also sees legacy null-RC sessions; non-default RC sees only its own.
-  const rcWhere = invoiceRcWhere({ rcId, isDefault, locRcIds })
+  // Kitchen scope for the counts — built exactly the way the invoice list builds
+  // it (scopeWhereFromParams), so every badge counts the invoices the list shows.
+  const scopeWhere = (await scopeWhereFromParams(user, searchParams, { nullable: true })) as Prisma.InvoiceSessionWhereInput
+  const scoped = !!(rcId || searchParams.get('locationId'))
 
-  const now = new Date()
+  const nowDate = new Date()
+  const now = nowDate.getTime()
 
-  // ISO week: Monday-based
-  const dayOfWeek = now.getDay()
-  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
-  const weekStart = new Date(now)
-  weekStart.setDate(now.getDate() + diffToMonday)
-  weekStart.setHours(0, 0, 0, 0)
+  const counts = Promise.all([
+    // "Price jumps": unseen real moves only (not "cheaper elsewhere"). The
+    // sub-nav and side-menu badges read THIS number, so all three agree.
+    prisma.priceAlert.count({
+      where: {
+        acknowledged: false,
+        ...PRICE_JUMP_WHERE,
+        ...(scoped ? { session: scopeWhere } : {}),
+      },
+    }),
+    // The ONE "Needs you" rule (src/lib/invoice/needs-you.ts).
+    prisma.invoiceSession.count({ where: { AND: [needsYouWhere(now), scopeWhere] } }),
+    prisma.invoiceSession.count({ where: { AND: [{ status: 'REVIEW' }, { parentSessionId: null }, scopeWhere] } }),
+    // Batches nobody has sorted into invoices yet (any age) — shown as a note.
+    prisma.invoiceSession.count({ where: { AND: [{ status: 'GROUPING' }, scopeWhere] } }),
+    // Exceptions: lines not linked to a stock item, by the review drawer's own
+    // rule (src/lib/invoice/unlinked-lines.ts), in invoices waiting for review in
+    // this kitchen.
+    prisma.invoiceScanItem.count({
+      where: { AND: [unlinkedLineWhere(), { session: { AND: [{ status: 'REVIEW' }, scopeWhere] } }] },
+    }),
+  ])
 
-  const weekEnd = new Date(weekStart)
-  weekEnd.setDate(weekStart.getDate() + 7)  // Sunday 23:59:59 (exclusive upper bound = next Monday)
+  const [priceAlertCount, needsYouCount, awaitingCount, unsortedBatchCount, exceptionsCount] = await counts
+  const countBody = {
+    needsYouCount,
+    priceAlertCount,
+    awaitingApprovalCount: awaitingCount,
+    unsortedBatchCount,
+    exceptionsCount,
+  }
+  if (countsOnly) {
+    return NextResponse.json(countBody, { headers: { 'Cache-Control': 'no-store' } })
+  }
 
-  const prevWeekStart = new Date(weekStart)
-  prevWeekStart.setDate(weekStart.getDate() - 7)
-  const prevWeekEnd = new Date(weekStart) // prevWeekEnd === weekStart (exclusive end for previous ISO week)
-
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+  // Windows in RESTAURANT time on the invoice's own date: Monday through today,
+  // compared with Monday through the same weekday last week.
+  const win = spendWindows(nowDate)
 
   // Spend is attributed per-RC by `invoiceSpendByRc` (the single source of truth):
   // each line → its effective RC, skip/pending → default RC, invoice tax/extra →
   // the invoice's active RC. This matches what lands in the RC's expenses.
-  const [week, prevWeek, month, priceAlertCount, awaitingCount, unsortedBatchCount, catLines] = await Promise.all([
-    invoiceSpendByRc(weekStart, weekEnd),
-    invoiceSpendByRc(prevWeekStart, prevWeekEnd),
-    invoiceSpendByRc(monthStart, monthEnd),
-    prisma.priceAlert.count({
-      where: {
-        acknowledged: false,
-        ...(rcId || locRcIds ? { session: rcWhere } : {}),
-      },
-    }),
-    countInvoicesAwaiting(rcWhere),
-    // Batches nobody has sorted into invoices yet. Reported separately — they
-    // are not "awaiting approval"; there is nothing to approve until sorted.
-    prisma.invoiceSession.count({
-      where: { AND: [{ status: 'GROUPING' }, rcWhere] },
-    }),
+  const [week, prevWeek, month, catLines] = await Promise.all([
+    invoiceSpendByRc(win.week.start, win.week.end),
+    invoiceSpendByRc(win.prevWeek.start, win.prevWeek.end),
+    invoiceSpendByRc(win.month.start, win.month.end),
     // Category breakdown for the month, scoped to the requested RC via the line-level
     // split (clone) mechanism — approved, non-split lines grouped by item category.
     prisma.invoiceScanItem.findMany({
       where: {
         approved: true, action: { not: 'CHARGE' },
         splitToSessionId: null,
-        session: { status: 'APPROVED', purchaseDate: { gte: monthStart, lt: monthEnd }, ...rcWhere },
+        session: { AND: [{ status: 'APPROVED', purchaseDate: { gte: win.month.start, lt: win.month.end } }, scopeWhere] },
       },
       select: { rawLineTotal: true, matchedItem: { select: { category: true } } },
     }),
   ])
-
-  // Exceptions: unmatched scan items in REVIEW sessions
-  const exceptionsCount = await prisma.invoiceScanItem.count({
-    where: { matchedItemId: null, action: { not: 'CHARGE' }, session: { status: 'REVIEW' } },
-  })
 
   const pickSpend = (r: RcSpendResult): number => {
     if (!rcId) {
@@ -94,9 +104,7 @@ export async function GET(req: NextRequest) {
 
   const weekSpend = pickSpend(week)
   const prevWeekSpend = pickSpend(prevWeek)
-  const weekSpendChangePct = prevWeekSpend === 0
-    ? 0
-    : Math.round(((weekSpend - prevWeekSpend) / prevWeekSpend) * 100)
+  const weekSpendChangePct = changePct(weekSpend, prevWeekSpend)
 
   // Group line items by category
   const categoryMap: Record<string, number> = {}
@@ -111,17 +119,17 @@ export async function GET(req: NextRequest) {
     .map(([category, spend]) => ({ category, spend }))
 
   return NextResponse.json({
+    ...countBody,
     weekSpend,
+    prevWeekSpend,
+    // null when last week had no spend on those days (nothing to compare with).
     weekSpendChangePct,
+    comparedDays: comparedDaysLabel(win.daysSoFar),
     monthSpend: pickSpend(month),
     monthInvoiceCount: pickCount(month),
-    priceAlertCount,
-    awaitingApprovalCount: awaitingCount,
-    unsortedBatchCount,
-    exceptionsCount,
     topCategories,
   }, {
-    // no-store: awaitingApprovalCount/exceptions must reflect an approve
+    // no-store: needsYouCount/exceptions must reflect an approve
     // immediately — the page bumps refreshKey right after approving, and a
     // cached body here would show the pre-approve counts.
     headers: { 'Cache-Control': 'no-store' },

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Search, Package, BookOpen, FileText, Truck, X, ArrowRight, UtensilsCrossed } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
+import { formatDateOnly, type InvoiceSearchHit } from '@/lib/invoice/session-search'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -18,16 +19,20 @@ interface SearchResult {
 interface RawResults {
   inventory: Array<{ id: string; itemName: string; category: string; stockOnHand: number; baseUnit: string; pricePerBaseUnit: number | null }>  // null for STAFF
   recipes: Array<{ id: string; name: string; type: string; menuPrice: number | null; totalCost: number | null; category: { name: string } | null }>
-  invoices: Array<{ id: string; invoiceNumber: string; status: string; invoiceDate: string; totalAmount: number; supplier: { name: string } }>
+  invoices: InvoiceSearchHit[]
   suppliers: Array<{ id: string; name: string }>
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 const STATUS_COLORS: Record<string, string> = {
-  COMPLETE: 'bg-green-soft text-green-text',
-  PROCESSING: 'bg-gold/15 text-gold',
-  PENDING: 'bg-gold-soft text-gold-2',
+  APPROVED: 'bg-green-soft text-green-text',
+  REVIEW: 'bg-gold-soft text-gold-2',
+}
+
+const INVOICE_STATUS_LABEL: Record<string, string> = {
+  APPROVED: 'Approved',
+  REVIEW: 'Needs review',
 }
 
 function buildResults(raw: RawResults): { group: string; items: SearchResult[] }[] {
@@ -75,11 +80,12 @@ function buildResults(raw: RawResults): { group: string; items: SearchResult[] }
       group: 'Invoices',
       items: raw.invoices.map(inv => ({
         id: inv.id,
-        href: `/invoices`,
+        href: inv.href,
         icon: <FileText size={14} className="text-ink-3 shrink-0" />,
         title: inv.invoiceNumber || '(No number)',
-        subtitle: `${inv.supplier.name} · ${new Date(inv.invoiceDate).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })} · ${formatCurrency(parseFloat(String(inv.totalAmount)))}`,
-        badge: { label: inv.status, color: STATUS_COLORS[inv.status] ?? 'bg-bg-2 text-ink-3' },
+        // invoiceDate is date-only — formatDateOnly reads it in UTC (local time showed the day before)
+        subtitle: [inv.supplierName, formatDateOnly(inv.invoiceDate), inv.total !== null ? formatCurrency(inv.total) : null].filter(Boolean).join(' · '),
+        badge: { label: INVOICE_STATUS_LABEL[inv.status] ?? inv.status, color: STATUS_COLORS[inv.status] ?? 'bg-bg-2 text-ink-3' },
       })),
     })
   }

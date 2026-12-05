@@ -5,6 +5,9 @@ import { AlertTriangle, Check, ExternalLink } from 'lucide-react'
 import { InboxSubNav } from '@/components/invoices/InboxSubNav'
 import { PageHead } from '@/components/layout/PageHead'
 import { formatCurrency } from '@/lib/utils'
+import { foodCostView, fmtAlertDate } from '@/lib/invoice/alert-format'
+import { useRc } from '@/contexts/RevenueCenterContext'
+import { setScopeParams } from '@/lib/scope-params'
 
 interface PriceAlert {
   id: string
@@ -29,8 +32,22 @@ interface RecipeAlert {
   session: { id: string; supplierName: string | null }
 }
 
+/** A non-primary supplier's box is now notably cheaper than the primary's. */
+interface SupplierAlert {
+  id: string
+  createdAt: string
+  changePct: string | number | null
+  inventoryItem: { id: string; itemName: string }
+  session: { id: string; supplierName: string | null; invoiceDate: string | null }
+  primarySupplierName: string | null
+  unit: string
+  primaryPrice: number
+  cheaperPrice: number
+}
+
 interface AlertsData {
   priceAlerts: PriceAlert[]
+  supplierAlerts?: SupplierAlert[]
   recipeAlerts: RecipeAlert[]
   totalUnread: number
 }
@@ -38,13 +55,23 @@ interface AlertsData {
 export default function PriceAlertsPage() {
   const [data, setData] = useState<AlertsData | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [confirmAll, setConfirmAll] = useState(false)
 
+  const { activeKind, activeRcId, activeRc, activeLocationId, ready } = useRc()
+  const isDefault = !!activeRc?.isDefault
+
+  // The kitchen picked — the same scope params the "Price jumps" badge sends,
+  // so the badge number is the number of price jumps listed here.
   const load = useCallback(async () => {
+    if (!ready) return
+    const p = new URLSearchParams()
+    setScopeParams(p, { activeKind, activeRcId, activeRc: { isDefault }, activeLocationId })
+    const qs = p.toString()
     try {
-      const json: AlertsData = await fetch('/api/invoices/alerts', { cache: 'no-store' }).then(r => r.json())
+      const json: AlertsData = await fetch(`/api/invoices/alerts${qs ? `?${qs}` : ''}`, { cache: 'no-store' }).then(r => r.json())
       setData(json)
     } catch {}
-  }, [])
+  }, [ready, activeKind, activeRcId, isDefault, activeLocationId])
 
   useEffect(() => { load() }, [load])
 
@@ -60,21 +87,28 @@ export default function PriceAlertsPage() {
     } finally { setBusyId(null) }
   }
 
+  const priceAlerts    = data?.priceAlerts    ?? []
+  const supplierAlerts = data?.supplierAlerts ?? []
+  const recipeAlerts   = data?.recipeAlerts   ?? []
+  const total = priceAlerts.length + supplierAlerts.length + recipeAlerts.length
+
+  // "Acknowledge all" marks only the rows on this screen — never an alert that
+  // arrived after the page loaded — and only after an in-page yes.
   const ackAll = async () => {
     setBusyId('all')
     try {
       await fetch('/api/invoices/alerts', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acknowledgeAll: true }),
+        body: JSON.stringify({
+          priceAlertIds:  [...priceAlerts, ...supplierAlerts].map(a => a.id),
+          recipeAlertIds: recipeAlerts.map(a => a.id),
+        }),
       })
+      setConfirmAll(false)
       await load()
     } finally { setBusyId(null) }
   }
-
-  const priceAlerts  = data?.priceAlerts  ?? []
-  const recipeAlerts = data?.recipeAlerts ?? []
-  const total = priceAlerts.length + recipeAlerts.length
 
   return (
     <>
@@ -85,14 +119,31 @@ export default function PriceAlertsPage() {
           title="Price alerts"
           sub={<>Ingredients whose <b>purchase price</b> moved ≥15% on approval — this re-costs every recipe that uses them.</>}
           actions={
-            total > 0 ? (
-              <button onClick={ackAll} disabled={busyId === 'all'}
+            total > 0 && !confirmAll ? (
+              <button onClick={() => setConfirmAll(true)} disabled={busyId === 'all'}
                 className="inline-flex items-center gap-1.5 bg-ink text-paper px-4 py-[9px] rounded-[9px] text-[13px] font-medium hover:bg-[#18181b] disabled:opacity-50 transition-colors">
                 <Check size={13} className="text-gold" /> Acknowledge all
               </button>
             ) : null
           }
         />
+
+        {confirmAll && total > 0 && (
+          <div role="alertdialog" aria-label="Confirm acknowledge all"
+            className="bg-paper border border-line rounded-[12px] px-[18px] py-3.5 mb-5 flex flex-wrap items-center gap-3">
+            <p className="text-[14px] text-ink flex-1 min-w-[200px]">
+              Mark {total} {total === 1 ? 'alert' : 'alerts'} as seen? They leave this list.
+            </p>
+            <button onClick={() => setConfirmAll(false)} disabled={busyId === 'all'}
+              className="font-mono text-[11px] px-3 py-1.5 rounded-full bg-bg-2 text-ink-2 border border-line hover:border-ink-3 disabled:opacity-50 transition-colors">
+              Cancel
+            </button>
+            <button onClick={ackAll} disabled={busyId === 'all'}
+              className="inline-flex items-center gap-1.5 bg-ink text-paper px-4 py-[7px] rounded-[9px] text-[13px] font-medium hover:bg-[#18181b] disabled:opacity-50 transition-colors">
+              <Check size={13} className="text-gold" /> {busyId === 'all' ? 'Marking…' : `Mark ${total} as seen`}
+            </button>
+          </div>
+        )}
 
         {total === 0 ? (
           <div className="bg-paper border border-line rounded-[12px] p-12 text-center">
@@ -129,7 +180,7 @@ export default function PriceAlertsPage() {
                             {a.inventoryItem.itemName} <ExternalLink size={11} className="text-ink-4" />
                           </Link>
                           <div className="font-mono text-[10.5px] text-ink-3 mt-0.5">
-                            {a.session.supplierName ?? '—'} · {fmtDate(a.session.invoiceDate ?? a.createdAt)}
+                            {a.session.supplierName ?? '—'} · {fmtAlertDate(a.session.invoiceDate ?? a.createdAt)}
                           </div>
                         </div>
                         <div className="min-w-0">
@@ -155,13 +206,61 @@ export default function PriceAlertsPage() {
               </section>
             )}
 
+            {supplierAlerts.length > 0 && (
+              <section>
+                <h2 className="font-mono text-[11px] uppercase tracking-[0.04em] text-ink-3 mb-2">Cheaper elsewhere · {supplierAlerts.length}</h2>
+                <div className="bg-paper border border-line rounded-[12px] overflow-hidden">
+                  {supplierAlerts.map(a => {
+                    const pct = a.changePct != null && Number.isFinite(Number(a.changePct)) ? Number(a.changePct) : null
+                    const cheaperName = a.session.supplierName ?? 'Another supplier'
+                    const primaryName = a.primarySupplierName ?? 'your main supplier'
+                    return (
+                      <div key={a.id} className="grid grid-cols-[36px_1.4fr_1.2fr_1fr_auto] items-center gap-3 px-[18px] py-3.5 border-b border-line last:border-0">
+                        <div className="w-9 h-9 rounded-[9px] bg-green-soft text-green-text grid place-items-center shrink-0">
+                          <AlertTriangle size={15} />
+                        </div>
+                        <div className="min-w-0">
+                          <Link href={`/inventory?item=${a.inventoryItem.id}`}
+                            className="text-[14px] font-medium text-ink tracking-[-0.01em] hover:text-gold-2 inline-flex items-center gap-1">
+                            {a.inventoryItem.itemName} <ExternalLink size={11} className="text-ink-4" />
+                          </Link>
+                          <div className="text-[12px] text-ink-2 mt-0.5">
+                            {cheaperName} now cheaper than {primaryName}
+                          </div>
+                          <div className="font-mono text-[10.5px] text-ink-3 mt-0.5">
+                            {fmtAlertDate(a.session.invoiceDate ?? a.createdAt)}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-mono text-[12px] text-ink-3">
+                            <span className="text-ink font-medium">{formatCurrency(a.cheaperPrice)}</span>{' '}
+                            <span className="text-ink-4">vs</span> {formatCurrency(a.primaryPrice)}
+                          </div>
+                          <div className="font-mono text-[10px] text-ink-4 uppercase tracking-[0.02em] mt-0.5">
+                            per {a.unit}
+                          </div>
+                        </div>
+                        <div className="font-mono text-[13px] font-semibold tabular-nums text-green-text">
+                          {pct !== null ? pct.toFixed(1) + '%' : '—'}
+                        </div>
+                        <button onClick={() => ackOne('price', a.id)} disabled={busyId === a.id}
+                          className="font-mono text-[11px] px-3 py-1.5 rounded-full bg-bg-2 text-ink-2 border border-line hover:border-ink-3 disabled:opacity-50 transition-colors">
+                          {busyId === a.id ? '…' : 'Ack'}
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            )}
+
             {recipeAlerts.length > 0 && (
               <section>
                 <h2 className="font-mono text-[11px] uppercase tracking-[0.04em] text-ink-3 mb-2">Recipe drift · {recipeAlerts.length}</h2>
                 <div className="bg-paper border border-line rounded-[12px] overflow-hidden">
                   {recipeAlerts.map(a => {
-                    const fcPct = a.newFoodCostPct !== null ? Number(a.newFoodCostPct) : null
-                    const overTarget = fcPct !== null && fcPct > 28
+                    // Stored as a fraction (0.32); shown as a percent (32.0 %).
+                    const { pct: fcPct, over: overTarget } = foodCostView(a.newFoodCostPct)
                     return (
                       <div key={a.id} className="grid grid-cols-[36px_1.4fr_1fr_auto] items-center gap-3 px-[18px] py-3.5 border-b border-line last:border-0">
                         <div className="w-9 h-9 rounded-[9px] bg-gold-soft text-gold-2 grid place-items-center shrink-0">
@@ -173,7 +272,7 @@ export default function PriceAlertsPage() {
                             {a.recipe.name} <ExternalLink size={11} className="text-ink-4" />
                           </Link>
                           <div className="font-mono text-[10.5px] text-ink-3 mt-0.5">
-                            triggered by {a.session.supplierName ?? '—'} · {fmtDate(a.createdAt)}
+                            triggered by {a.session.supplierName ?? '—'} · {fmtAlertDate(a.createdAt)}
                           </div>
                         </div>
                         <div className={`font-mono text-[13px] font-semibold tabular-nums ${overTarget ? 'text-red-text' : 'text-ink-2'}`}>
@@ -196,6 +295,3 @@ export default function PriceAlertsPage() {
   )
 }
 
-function fmtDate(d: string): string {
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-}

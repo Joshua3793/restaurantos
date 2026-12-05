@@ -2,34 +2,41 @@
 import { useEffect, useState } from 'react'
 import { Mail, AlertCircle, AlertTriangle } from 'lucide-react'
 import { SubNav } from '@/components/layout/SubNav'
+import { useRc } from '@/contexts/RevenueCenterContext'
+import { setScopeParams } from '@/lib/scope-params'
+import { pollWhileVisible } from '@/lib/poll-visible'
 
 interface Counts {
-  invoices: number      // awaiting approval
-  priceAlerts: number   // unacknowledged
-  exceptions: number    // unmatched lines + dupes
+  invoices: number      // "Needs you" — src/lib/invoice/needs-you.ts
+  priceAlerts: number   // unseen price jumps — the kpis "Price jumps" number
+  exceptions: number    // unlinked lines in invoices waiting for review
 }
 
 export function InboxSubNav() {
   const [counts, setCounts] = useState<Counts>({ invoices: 0, priceAlerts: 0, exceptions: 0 })
+  const { activeKind, activeRcId, activeRc, activeLocationId, ready } = useRc()
+  const isDefault = !!activeRc?.isDefault
 
   useEffect(() => {
+    if (!ready) return   // wait for the kitchen, or the first count is unscoped
+    const p = new URLSearchParams({ counts: '1' })
+    setScopeParams(p, { activeKind, activeRcId, activeRc: { isDefault }, activeLocationId })
     const load = async () => {
       try {
-        const [k, a] = await Promise.all([
-          fetch('/api/invoices/kpis', { cache: 'no-store' }).then(r => r.ok ? r.json() : null),
-          fetch('/api/invoices/alerts', { cache: 'no-store' }).then(r => r.ok ? r.json() : null),
-        ])
+        // One source for all three badges: the same counts (and kitchen scope)
+        // as the top boxes, so "Price jumps" and this badge can never differ.
+        const k = await fetch(`/api/invoices/kpis?${p}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null)
+        if (!k) return
         setCounts({
-          invoices:    k?.awaitingApprovalCount ?? 0,
-          priceAlerts: a?.priceAlerts?.length ?? 0,
-          exceptions:  k?.exceptionsCount ?? 0,
+          invoices:    k.needsYouCount ?? 0,
+          priceAlerts: k.priceAlertCount ?? 0,
+          exceptions:  k.exceptionsCount ?? 0,
         })
       } catch {}
     }
-    load()
-    const t = setInterval(load, 60_000)
-    return () => clearInterval(t)
-  }, [])
+    // Only while the page is on screen; catches up the moment it is visible again.
+    return pollWhileVisible(load, 60_000, { immediate: true })
+  }, [ready, activeKind, activeRcId, isDefault, activeLocationId])
 
   return (
     <SubNav

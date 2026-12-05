@@ -5,6 +5,8 @@ import { scopeWhereFromParams, assertRcWritable } from '@/lib/rc-scope'
 import { deleteSession, RollbackRefused, type DeleteSessionResult } from '@/lib/invoice/rollback-load'
 import { UPLOAD_NEVER_FINISHED, APPROVE_NEVER_FINISHED } from '@/lib/invoices/inbox-items'
 import { Prisma } from '@prisma/client'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
+import { parseHistoryParams, buildHistoryWhere, buildHistoryOrderBy, historyPaging } from '@/lib/invoices/history-query'
 
 /** A client-minted session id: a canonical UUID (crypto.randomUUID shape). */
 const CLIENT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -63,12 +65,43 @@ export async function GET(req: NextRequest) {
     data: { status: 'REVIEW', errorMessage: APPROVE_NEVER_FINISHED },
   })
 
+  const include = {
+    files: { select: { id: true, fileName: true, ocrStatus: true }, orderBy: { createdAt: 'asc' as const } },
+    // Per-invoice alert count = real price moves (as the approved report lists
+    // them) + recipe alerts; "cheaper elsewhere" notes are not counted here.
+    _count: { select: { scanItems: true, priceAlerts: { where: PRICE_JUMP_WHERE }, recipeAlerts: true } },
+  }
+
+  // History view (opt-in): server-side search, filters and paging. Same scope
+  // fragment as the plain list below, so role/RC rules are identical.
+  if (searchParams.get('view') === 'history') {
+    const p = parseHistoryParams(searchParams)
+    const where = buildHistoryWhere(p, scopeWhere)
+    const [rows, total] = await Promise.all([
+      prisma.invoiceSession.findMany({
+        where,
+        orderBy: buildHistoryOrderBy(p),
+        ...historyPaging(p),
+        include: {
+          ...include,
+          // How many RC copies hang off this invoice (the copies themselves are hidden).
+          _count: { select: { ...include._count.select, clones: true } },
+        },
+      }),
+      prisma.invoiceSession.count({ where }),
+    ])
+    return NextResponse.json(
+      { sessions: rows, total, page: p.page, pageSize: p.pageSize },
+      { headers: { 'Cache-Control': 'no-store' } },
+    )
+  }
+
   const sessions = await prisma.invoiceSession.findMany({
     where: { AND: [scopeWhere] },
     orderBy: { createdAt: 'desc' },
     include: {
-      files: { select: { id: true, fileName: true, ocrStatus: true }, orderBy: { createdAt: 'asc' } },
-      _count: { select: { scanItems: true, priceAlerts: true, recipeAlerts: true } },
+      files: include.files,
+      _count: include._count,
     },
   })
   // no-store: this list drives the live status pills — the page polls it every

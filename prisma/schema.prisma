@@ -560,6 +560,11 @@ model InvoiceSession {
   approveUndos    InvoiceApproveUndo[]
 
   @@index([purchaseDate])
+  @@index([status])
+  @@index([createdAt])
+  @@index([revenueCenterId])
+  @@index([parentSessionId])
+  @@index([invoiceDate])
 }
 
 // Undo records for an invoice approval. Approve captures, per row it touches,

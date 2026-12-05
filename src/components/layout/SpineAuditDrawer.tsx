@@ -149,7 +149,7 @@ export function SpineAuditDrawer({ open, rcId = null, onClose }: SpineAuditDrawe
                 {data.recentInvoices.map(inv => (
                   <Link
                     key={inv.id}
-                    href={`/invoices/${inv.id}`}
+                    href={`/invoices?session=${encodeURIComponent(inv.id)}`}
                     onClick={onClose}
                     className="grid grid-cols-[1fr_auto_auto] gap-3 items-center px-4 py-2.5 border-b border-line last:border-0 hover:bg-bg-2/60 transition-colors"
                   >

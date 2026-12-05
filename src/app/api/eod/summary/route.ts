@@ -6,6 +6,7 @@ import { netSalesForecast } from '@/lib/eod-forecast'
 import { businessDateLocal } from '@/lib/eod-close'
 import { PRICING_SELECT, asChainItem } from '@/lib/item-model'
 import { alertBuyingPrice } from '@/lib/price-alert-display'
+import { PRICE_JUMP_WHERE } from '@/lib/invoice/price-alert-rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,7 +63,7 @@ export async function GET(req: NextRequest) {
     // Intentionally GLOBAL (not RC/location-scoped): PriceAlert has no revenueCenterId,
     // so — like the sibling reports/dashboard price-signal queries — it is deliberately unscoped.
     prisma.priceAlert.findMany({
-      where: { createdAt: win },
+      where: { createdAt: win, ...PRICE_JUMP_WHERE },
       orderBy: { createdAt: 'desc' },
       take: 6,
       select: {
