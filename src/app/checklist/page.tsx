@@ -18,6 +18,8 @@ import { StationPicker } from '@/components/checklists/StationPicker'
 import { ChecklistView } from '@/components/checklists/ChecklistView'
 import { LineSheet } from '@/components/checklists/LineSheet'
 import { SignOffFooter } from '@/components/checklists/SignOffFooter'
+import { LinePrep, useLineBlocks } from '@/components/checklists/line/LinePrep'
+import { PhaseTabs, type StationTab } from '@/components/checklists/line/PhaseTabs'
 import { closingLede } from '@/lib/checklists/lede'
 import { ReportSheet } from '@/components/inbox/ReportSheet'
 import { ChecklistTabs } from '@/components/checklists/ChecklistTabs'
@@ -398,8 +400,13 @@ function ChecklistScreen() {
       body: JSON.stringify(handoverNote !== undefined ? { handoverNote } : {}),
     }))
     reloadOnConflict(r)
-    if (!r.ok) { showError(r.error); return false }
+    if (!r.ok) {
+      showError(r.error)
+      if (r.error.includes('left to check')) setTab('prep')
+      return false
+    }
     setView(v => (v ? replaceRun(v, r.data.run) : v))
+    line.load()
     return true
   }
 
@@ -407,14 +414,32 @@ function ChecklistScreen() {
     const r = await mutate(() => call<{ run: RunView }>(`/api/checklists/runs/${run.id}/reopen`, { method: 'POST' }))
     if (!r.ok) { showError(r.error); return false }
     setView(v => (v ? replaceRun(v, r.data.run) : v))
+    line.load()
     return true
   }
 
   const phase: Phase = view?.phase ?? paramPhase ?? defaultPhase()
+  const paramTab = params.get('tab')
   const setPhase = (p: Phase) => {
     if (p === phase) return
-    router.replace(`/checklist?phase=${p}${paramStation ? `&station=${encodeURIComponent(paramStation)}` : ''}`, { scroll: false })
+    router.replace(`/checklist?phase=${p}${paramStation ? `&station=${encodeURIComponent(paramStation)}` : ''}${paramTab ? `&tab=${paramTab}` : ''}`, { scroll: false })
   }
+
+  // ── Station Prep tab (the line check) ────────────────────────────────────
+  const lineRunIds = (view?.mine ?? []).map(r => r.id)
+  const line = useLineBlocks(lineRunIds)
+  const showTabs = line.loaded && line.hasAny
+  const tab: StationTab = !showTabs ? 'list' : paramTab === 'list' ? 'list' : 'prep'
+  const setTab = (t: StationTab) => {
+    const qs = new URLSearchParams(params.toString())
+    qs.set('tab', t)
+    router.replace(`/checklist?${qs.toString()}`, { scroll: false })
+  }
+  const prepLeft = Object.values(line.blocks).reduce((n, b) => n + (
+    b.phase === 'CLOSE' || (b.mode === 'FULL_CHECK' && b.lines.some(l => l.state === null))
+      ? b.lines.filter(l => l.state === null).length
+      : b.lines.filter(l => !l.doneAt).length
+  ), 0)
 
   // ── Derived ──────────────────────────────────────────────────────────────
   const name = (cookName?.trim() || user?.name?.trim() || 'chef').split(' ')[0]
@@ -697,6 +722,11 @@ function ChecklistScreen() {
             <button type="button" onClick={() => setPickerOpen(true)} className="h-[50px] rounded-xl bg-ink text-paper text-[14px] font-medium">Pick your station</button>
           </div>
         ) : (
+          <>
+          {showTabs && <PhaseTabs tab={tab} onTab={setTab} prepLeft={prepLeft} />}
+          {tab === 'prep' ? (
+            <LinePrep runIds={lineRunIds} blocks={line.blocks} patchLine={line.patchLine} reload={line.load} onError={showError} />
+          ) : (
           <ChecklistView
             phase={phase}
             mine={mine}
@@ -709,20 +739,22 @@ function ChecklistScreen() {
             onMore={l => setSheetLineId(l.id)}
             {...deskProps}
           />
+          )}
+          </>
         )}
       </div>
 
       {desk && view && (
         <aside className="sticky top-[60px] max-h-[calc(100dvh-76px)] overflow-y-auto flex flex-col gap-3">
-          <JobPanel
+          {tab === 'list' && <JobPanel
             line={selectedLine}
             phase={phase}
             placeLabel={selectedRun ? stationName(selectedRun.stationId) : ''}
             locked={selectedRun?.status === 'SIGNED'}
             onAction={sheetAction}
             onNext={nextOpen}
-          />
-          {flaggedTonight.length > 0 && (
+          />}
+          {tab === 'list' && flaggedTonight.length > 0 && (
             <section aria-label="Flagged tonight" className="bg-paper border border-line rounded-[14px] px-4 py-3.5 flex flex-col gap-2">
               <span className="font-mono text-[10px] font-medium tracking-[0.08em] text-ink-3">FLAGGED TONIGHT · ALREADY IN THE INBOX</span>
               {flaggedTonight.map(l => (
