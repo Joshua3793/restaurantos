@@ -19,6 +19,7 @@ import { InventoryItemDrawer } from '@/components/inventory/InventoryItemDrawer'
 import { AdoptFormatModal } from './AdoptFormatModal'
 import { ApproveSummary } from './ApproveSummary'
 import { ApprovedView } from './ApprovedReport'
+import { formatLongDay } from '@/lib/invoice/delivered-day'
 import type { Session, ScanItem, SessionSummary, SessionStatus, LineItemAction } from '@/components/invoices/types'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { tieOutInvoice, type InvoiceTieOut } from '@/lib/invoice/calculations'
@@ -179,11 +180,12 @@ function HeaderSupplierPicker({
 // months. The picker stores "YYYY-MM-DD"; the spelled-out month beside it makes
 // a day/month swap obvious, and a future or months-old date is flagged.
 
+// "Dec 2, 2026" — the drawer's one date style (src/lib/invoice/delivered-day.ts).
 function formatInvoiceDay(ymd: string): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null
   const d = new Date(`${ymd}T00:00:00Z`)
   if (isNaN(d.getTime())) return null
-  return d.toLocaleDateString('en-CA', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+  return formatLongDay(ymd)
 }
 
 function InvoiceIdentityFields({
@@ -310,7 +312,8 @@ function InvoiceHeader({
   const total    = session.total    ? Number(session.total)    : null
   const subtotal = session.subtotal ? Number(session.subtotal) : null
   const tax      = session.tax      ? Number(session.tax)      : null
-  const itemCount = session.scanItems.filter(i => !isCharge(i)).length
+  // Every line on the paper — the same count the invoice lists show.
+  const itemCount = session.scanItems.length
 
   const metaParts: string[] = []
   metaParts.push(`${itemCount} line${itemCount !== 1 ? 's' : ''}`)
@@ -1637,6 +1640,29 @@ export function InvoiceReviewDrawer({
     return () => window.removeEventListener('keydown', onKey)
   }, [session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, approveSheet, canApprove, mayApprove, navPrev, navNext, focusLine, goNextProblem, onClose])
 
+  // Escape closes the drawer when it is NOT reviewing — an approved or rejected
+  // invoice, or one still loading. (The review's own keys above handle Escape
+  // while reviewing.) Inside a field, Escape just leaves the field.
+  useEffect(() => {
+    if (sessionId === null) return
+    // Mid-approve the drawer stays open: a blocked approve comes back with a
+    // warning sheet or error the chef must see.
+    if (approving) return
+    const reviewing = !!session && !approved && !approving
+      && session.status !== 'APPROVED' && session.status !== 'REJECTED'
+    if (reviewing) return
+    if (creatingNewForItem || editingInventoryItemId || adoptingForItem || approveSheet) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) { t.blur(); return }
+      e.preventDefault()
+      onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sessionId, session, approved, approving, creatingNewForItem, editingInventoryItemId, adoptingForItem, approveSheet, onClose])
+
   // Keep the J/K navigation order in sync with what's actually rendered.
   useEffect(() => {
     const ids: string[] = []
@@ -1863,7 +1889,7 @@ export function InvoiceReviewDrawer({
       {isOpen && (
         <div
           className="fixed inset-0 bg-black/25 z-40 transition-opacity"
-          onClick={onClose}
+          onClick={approving ? undefined : onClose}
         />
       )}
 

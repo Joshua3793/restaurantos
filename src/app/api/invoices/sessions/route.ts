@@ -67,6 +67,8 @@ export async function GET(req: NextRequest) {
 
   const include = {
     files: { select: { id: true, fileName: true, ocrStatus: true }, orderBy: { createdAt: 'asc' as const } },
+    // The linked Supplier record's own name — lists show it over the scanned spelling.
+    supplier: { select: { name: true } },
     // Per-invoice alert count = real price moves (as the approved report lists
     // them) + recipe alerts; "cheaper elsewhere" notes are not counted here.
     _count: { select: { scanItems: true, priceAlerts: { where: PRICE_JUMP_WHERE }, recipeAlerts: true } },
@@ -76,7 +78,17 @@ export async function GET(req: NextRequest) {
   // fragment as the plain list below, so role/RC rules are identical.
   if (searchParams.get('view') === 'history') {
     const p = parseHistoryParams(searchParams)
-    const where = buildHistoryWhere(p, scopeWhere)
+    const supplier = p.supplierId
+      ? await prisma.supplier.findUnique({ where: { id: p.supplierId }, select: { id: true, name: true } })
+      : null
+    // An unknown supplier id matches nothing — never silently "every supplier".
+    if (p.supplierId && !supplier) {
+      return NextResponse.json(
+        { sessions: [], total: 0, page: p.page, pageSize: p.pageSize },
+        { headers: { 'Cache-Control': 'no-store' } },
+      )
+    }
+    const where = buildHistoryWhere(p, scopeWhere, supplier)
     const [rows, total] = await Promise.all([
       prisma.invoiceSession.findMany({
         where,
@@ -101,6 +113,7 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: 'desc' },
     include: {
       files: include.files,
+      supplier: include.supplier,
       _count: include._count,
     },
   })

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { AlertCircle, Copy, ExternalLink } from 'lucide-react'
 import { InboxSubNav } from '@/components/invoices/InboxSubNav'
+import { ReportsPhoneNav } from '@/components/invoices/ReportsPhoneNav'
 import { PageHead } from '@/components/layout/PageHead'
 import { formatCurrency } from '@/lib/utils'
 import { formatDay } from '@/lib/format-day'
@@ -60,8 +61,9 @@ export default function ExceptionsPage() {
     <>
       <InboxSubNav />
       <div className="p-4 md:p-6 md:px-8 max-w-7xl mx-auto w-full">
+        <ReportsPhoneNav />
         <PageHead
-          crumbs={<span>INBOX / EXCEPTIONS</span>}
+          crumbs={<Link href="/invoices" className="hover:text-ink-2">INVOICES / EXCEPTIONS</Link>}
           title="Exceptions"
           sub={<>Invoice lines the matcher couldn&apos;t resolve, and duplicate invoices waiting for cleanup.</>}
         />

@@ -1,35 +1,32 @@
 'use client'
+// The phone's ONE tab row for the invoice pages: Invoices · History, as a pill
+// toggle (the computer shows the same two as InboxSubNav).
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useUser } from '@/contexts/UserContext'
-import { atLeast } from '@/lib/roles'
+import { INVOICE_TABS, activeInvoiceTab, useNeedsYouCount } from './InboxSubNav'
 
-const TABS = [
-  { href: '/invoices', label: 'Invoices' },
-  { href: '/invoices/prices', label: 'Prices' },
-]
-
-/**
- * Phone-only pills to reach Prices (the desktop sub-nav is hidden below md).
- * Managers and up only — the page is money.
- */
 export function ReportsPhoneNav() {
-  const pathname = usePathname()
-  const { role } = useUser()
-  if (!role || !atLeast(role, 'MANAGER')) return null
+  const active = activeInvoiceTab(usePathname())
+  const needs = useNeedsYouCount()
   return (
-    <nav className="md:hidden flex gap-1.5 mb-3 overflow-x-auto" aria-label="Invoice reports">
-      {TABS.map(t => {
-        const active = pathname === t.href
-        return (
-          <Link key={t.href} href={t.href}
-            className={`shrink-0 font-mono text-[11px] uppercase tracking-[0.02em] px-3 py-1.5 rounded-full border transition-colors ${
-              active ? 'bg-ink text-paper border-ink' : 'bg-paper text-ink-3 border-line'
-            }`}>
-            {t.label}
-          </Link>
-        )
-      })}
+    <nav aria-label="Invoices" className="md:hidden flex justify-end mb-3">
+      <div className="flex bg-bg-2 rounded-full p-[3px]">
+        {INVOICE_TABS.map(t => {
+          const on = t.id === active
+          return (
+            <Link key={t.id} href={t.href} aria-current={on ? 'page' : undefined}
+              className={`inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-full text-[13px] transition-colors ${
+                on ? 'bg-ink text-paper font-medium' : 'text-ink-2'}`}>
+              {t.label}
+              {t.id === 'invoices' && needs > 0 && (
+                <span className={`font-mono text-[10px] font-semibold px-1.5 rounded-full leading-[16px] ${on ? 'bg-gold text-ink' : 'bg-gold-soft text-gold-2'}`}>
+                  {needs > 99 ? '99+' : needs}
+                </span>
+              )}
+            </Link>
+          )
+        })}
+      </div>
     </nav>
   )
 }

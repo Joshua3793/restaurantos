@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
         rawUnit: true,
         rawLineTotal: true,
         session: {
-          select: { id: true, supplierName: true, invoiceNumber: true, invoiceDate: true, createdAt: true },
+          select: { id: true, supplierName: true, invoiceNumber: true, invoiceDate: true, createdAt: true, supplier: { select: { name: true } } },
         },
       },
     }),
@@ -97,7 +97,8 @@ export async function GET(req: NextRequest) {
       createdAt: u.session.createdAt,
       session: {
         id: u.session.id,
-        supplierName: u.session.supplierName,
+        // The linked Supplier record's name over the scanned spelling.
+        supplierName: u.session.supplier?.name ?? u.session.supplierName,
         invoiceNumber: u.session.invoiceNumber,
         invoiceDate: u.session.invoiceDate,
       },

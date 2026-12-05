@@ -18,6 +18,9 @@ import type { Session, ScanItem } from '@/components/invoices/types'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { formatCurrency } from '@/lib/invoice/formatters'
 import { foodCostView } from '@/lib/invoice/alert-format'
+import { formatDayValue } from '@/lib/format-day'
+import { deliveredDay, formatLongDay } from '@/lib/invoice/delivered-day'
+import { supplierLabel } from '@/lib/invoice/supplier-label'
 import { derivePricingMode, isCatchweight, isNonStockLine, shippedMeasure } from '@/lib/invoice/predicates'
 import { computeCostPerUOM, tieOutInvoice } from '@/lib/invoice/calculations'
 import { lineReceivedCountQty } from '@/lib/invoice/line-qty'
@@ -40,12 +43,9 @@ const qty = (v: number, dp = 2): string =>
 const money4 = (v: number): string =>
   v >= 0.1 ? formatCurrency(v) : `$${v.toFixed(4)}`
 
-const shortDate = (d: string | null | undefined): string | null => {
-  if (!d) return null
-  const parsed = new Date(d)
-  if (Number.isNaN(parsed.getTime())) return d   // OCR strings may be free-form
-  return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
+/** An instant (approvedAt) as "Dec 4, 2026" in the viewer's day. */
+const shortDate = (d: string | null | undefined): string | null =>
+  d ? formatDayValue(d, { format: { month: 'short', day: 'numeric', year: 'numeric' }, onInvalid: 'raw' }) : null
 
 /** approvedBy stores the account email; the local part is enough to identify who. */
 const personName = (v: string | null | undefined): string | null =>
@@ -478,14 +478,20 @@ export function ApprovedView({
   const rcNameFor = (id: string) => revenueCenters.find(r => r.id === id)?.name ?? 'Unknown RC'
   const sessionRcName = session.revenueCenterId ? rcNameFor(session.revenueCenterId) : null
 
+  // One date (the delivered day — the same one the invoice lists show) and one
+  // line count (every line on the paper — the same as the lists and "Line items").
+  const delivered = deliveredDay(session)
   const metaParts: string[] = []
   if (session.invoiceNumber) metaParts.push(`#${session.invoiceNumber}`)
-  if (session.invoiceDate)   metaParts.push(session.invoiceDate)
+  if (delivered)             metaParts.push(formatLongDay(delivered))
+  else if (session.invoiceDate) metaParts.push(session.invoiceDate)
   if (session.poNumber)      metaParts.push(`PO ${session.poNumber}`)
-  metaParts.push(`${activeItems.length} line${activeItems.length !== 1 ? 's' : ''}`)
+  metaParts.push(`${session.scanItems.length} line${session.scanItems.length !== 1 ? 's' : ''}`)
 
   const approvedAt   = shortDate(session.approvedAt)
-  const purchaseDate = shortDate(session.purchaseDate)
+  // Only worth saying when the spend landed on a different day than the paper's.
+  const invoiceDay   = deliveredDay({ invoiceDate: session.invoiceDate })
+  const paperDate    = delivered && invoiceDay && delivered !== invoiceDay ? formatLongDay(invoiceDay) : null
 
   // Charge rows — only the ones the invoice actually carried.
   const charges: Array<{ label: string; value: number; tone?: 'credit' | 'muted' }> = []
@@ -553,15 +559,15 @@ export function ApprovedView({
               )}
             </div>
             <h2 className="text-[19px] font-semibold text-ink leading-[1.2] truncate">
-              {session.supplierName ?? 'Unknown supplier'}
+              {supplierLabel(session)}
             </h2>
             <p className="text-[12.5px] text-ink-4 mt-[3px]">{metaParts.join(' · ')}</p>
-            {!rejected && (approvedAt || purchaseDate || session.approvedBy) && (
+            {!rejected && (approvedAt || paperDate || session.approvedBy) && (
               <p className="text-[11px] text-ink-4 mt-[3px]">
                 {[
                   session.approvedBy ? `Approved by ${personName(session.approvedBy)}` : approvedAt ? 'Approved' : null,
                   approvedAt,
-                  purchaseDate ? `counts to ${purchaseDate}` : null,
+                  paperDate ? `paper dated ${paperDate}` : null,
                 ].filter(Boolean).join(' · ')}
               </p>
             )}

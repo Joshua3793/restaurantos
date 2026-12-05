@@ -9,7 +9,9 @@ import type { Prisma } from '@prisma/client'
  * the KPI boxes and the page's polling keep the plain array response.
  */
 
-export const HISTORY_STATUSES = ['all', 'REVIEW', 'APPROVED', 'REJECTED', 'ERROR', 'UNSORTED'] as const
+// TO_CHECK and PROBLEMS are the History tab's chips (src/lib/invoice/delivered-day.ts
+// `invoiceBucket`): to check = review or a batch to sort; problems = failed or rejected.
+export const HISTORY_STATUSES = ['all', 'REVIEW', 'APPROVED', 'REJECTED', 'ERROR', 'UNSORTED', 'TO_CHECK', 'PROBLEMS'] as const
 export type HistoryStatus = typeof HISTORY_STATUSES[number]
 
 export const HISTORY_SORTS = ['invoiceDate', 'uploaded', 'total', 'supplier'] as const
@@ -30,6 +32,8 @@ export interface HistoryParams {
   dir: 'asc' | 'desc'
   page: number
   pageSize: number
+  /** A Supplier record id: invoices linked to it (or, unlinked, scanned with its exact name). */
+  supplierId: string | null
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -61,6 +65,7 @@ export function parseHistoryParams(sp: URLSearchParams): HistoryParams {
     dir,
     page: intIn(sp.get('page'), 1, 1, 100_000),
     pageSize: intIn(sp.get('pageSize'), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE),
+    supplierId: (sp.get('supplierId') ?? '').trim().slice(0, 64) || null,
   }
 }
 
@@ -69,6 +74,8 @@ function statusWhere(status: HistoryStatus): Prisma.InvoiceSessionWhereInput | n
     case 'all': return null
     // Unsorted = a photo batch not split yet, or an upload that never sorted.
     case 'UNSORTED': return { status: { in: ['GROUPING', 'UPLOADING'] } }
+    case 'TO_CHECK': return { status: { in: ['REVIEW', 'GROUPING'] } }
+    case 'PROBLEMS': return { status: { in: ['ERROR', 'REJECTED'] } }
     default: return { status }
   }
 }
@@ -84,6 +91,8 @@ function statusWhere(status: HistoryStatus): Prisma.InvoiceSessionWhereInput | n
 export function buildHistoryWhere(
   p: HistoryParams,
   scopeWhere: Record<string, unknown>,
+  /** The picked supplier (looked up from `p.supplierId`); null = every supplier. */
+  supplier: { id: string; name: string } | null = null,
 ): Prisma.InvoiceSessionWhereInput {
   const scope = scopeWhere as Prisma.InvoiceSessionWhereInput
   const and: Prisma.InvoiceSessionWhereInput[] = [
@@ -107,12 +116,28 @@ export function buildHistoryWhere(
       ],
     })
   }
+  if (supplier) {
+    and.push({
+      OR: [
+        { supplierId: supplier.id },
+        { supplierId: null, supplierName: { equals: supplier.name, mode: 'insensitive' } },
+      ],
+    })
+  }
   if (p.amount != null) {
     and.push({ total: { gte: p.amount - AMOUNT_TOLERANCE, lte: p.amount + AMOUNT_TOLERANCE } })
   }
-  // invoiceDate is the OCR "YYYY-MM-DD" string, so day strings compare in order.
+  // The When filter uses the delivered day each row SHOWS (delivered-day.ts):
+  // purchaseDate once approved (a UTC-midnight calendar day; re-dated and
+  // undated invoices included), else the OCR "YYYY-MM-DD" invoiceDate string.
   if (p.from || p.to) {
-    and.push({ invoiceDate: { ...(p.from ? { gte: p.from } : {}), ...(p.to ? { lte: p.to } : {}) } })
+    const dayAfter = (ymd: string) => new Date(Date.parse(`${ymd}T00:00:00.000Z`) + 86_400_000)
+    and.push({
+      OR: [
+        { purchaseDate: { ...(p.from ? { gte: new Date(`${p.from}T00:00:00.000Z`) } : {}), ...(p.to ? { lt: dayAfter(p.to) } : {}) } },
+        { purchaseDate: null, invoiceDate: { ...(p.from ? { gte: p.from } : {}), ...(p.to ? { lte: p.to } : {}) } },
+      ],
+    })
   }
   return { AND: and }
 }
