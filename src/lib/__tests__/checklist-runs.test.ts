@@ -31,6 +31,10 @@ vi.mock('@/lib/prisma', () => ({
     $transaction: (...a: unknown[]) => transaction(...a),
   },
 }))
+vi.mock('@/lib/line-check/snapshot', () => ({
+  snapshotLineChecks: async () => {},
+  topUpLineChecks: async () => {},
+}))
 vi.mock('@prisma/client', () => ({
   Prisma: { PrismaClientKnownRequestError: MockPrismaClientKnownRequestError },
 }))

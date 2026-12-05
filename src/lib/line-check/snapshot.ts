@@ -1,0 +1,76 @@
+import 'server-only'
+import type { Prisma } from '@prisma/client'
+import { prisma } from '@/lib/prisma'
+import { minusDays, type Phase } from '@/lib/checklists/rules'
+import { buildCloseLines, buildOpeningLines, openingMode, type GroupTemplate } from './rules'
+
+type Db = Prisma.TransactionClient | typeof prisma
+
+async function templates(db: Db, stationId: string): Promise<GroupTemplate[]> {
+  return db.lineGroup.findMany({
+    where: { stationId },
+    orderBy: { sortOrder: 'asc' },
+    select: {
+      name: true, sortOrder: true, isActive: true,
+      items: { select: { id: true, name: true, prepItemId: true, container: true, par: true, sortOrder: true, isActive: true } },
+    },
+  })
+}
+
+/** Last night's close for an opening on `businessDate`. */
+export async function previousClose(db: Db, stationId: string, businessDate: string) {
+  return db.checklistRun.findUnique({
+    where: { stationId_phase_businessDate: { stationId, phase: 'CLOSE', businessDate: minusDays(businessDate, 1) } },
+    select: {
+      id: true, status: true, signedOffByName: true, signedOffAt: true,
+      lineChecks: {
+        select: {
+          lineItemId: true, groupName: true, groupOrder: true, name: true, prepItemId: true, container: true, par: true,
+          sortOrder: true, state: true, markedById: true, markedByName: true, markedAt: true, askStatus: true,
+        },
+      },
+    },
+  })
+}
+
+/** Writes the run's line list. Called inside ensureRun's transaction for a new run. */
+export async function snapshotLineChecks(
+  tx: Db, runId: string, stationId: string, phase: Phase, businessDate: string,
+): Promise<void> {
+  const groups = await templates(tx, stationId)
+  const rows = phase === 'CLOSE'
+    ? buildCloseLines(runId, groups)
+    : buildOpeningLines(runId, groups, await previousClose(tx, stationId, businessDate))
+  if (rows.length) await tx.lineCheck.createMany({ data: rows, skipDuplicates: true })
+}
+
+/**
+ * An existing open run catches up with its line list:
+ * - a run opened before the station had a list (or before this shipped) gets one;
+ * - an opening built as a full check, untouched, is rebuilt once last night's
+ *   close is signed (someone peeked at Opening before the closer signed).
+ */
+export async function topUpLineChecks(runId: string): Promise<void> {
+  const run = await prisma.checklistRun.findUnique({
+    where: { id: runId },
+    select: {
+      id: true, stationId: true, phase: true, businessDate: true, status: true,
+      lineChecks: { select: { state: true, markedAt: true, doneAt: true } },
+    },
+  })
+  if (!run || run.status === 'SIGNED') return
+  const lines = run.lineChecks
+  if (lines.length === 0) {
+    await snapshotLineChecks(prisma, run.id, run.stationId, run.phase, run.businessDate)
+    return
+  }
+  if (run.phase !== 'OPEN') return
+  const untouched = lines.every(l => l.state === null && !l.markedAt && !l.doneAt)
+  if (!untouched) return
+  const prev = await previousClose(prisma, run.stationId, run.businessDate)
+  if (openingMode(prev) !== 'FROM_CLOSE') return
+  await prisma.$transaction(async tx => {
+    await tx.lineCheck.deleteMany({ where: { runId: run.id } })
+    await snapshotLineChecks(tx, run.id, run.stationId, 'OPEN', run.businessDate)
+  })
+}

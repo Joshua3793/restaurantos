@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import type { Phase } from './rules'
 import { snapshotLines } from './snapshot'
 import { sharedState } from './links'
+import { snapshotLineChecks, topUpLineChecks } from '@/lib/line-check/snapshot'
 
 type RunKey = { stationId: string; phase: Phase; businessDate: string }
 const keyWhere = (k: RunKey) => ({ stationId_phase_businessDate: k })
@@ -26,7 +27,10 @@ export async function ensureRun(
   const key: RunKey = { stationId, phase, businessDate }
 
   const existing = await prisma.checklistRun.findUnique({ where: keyWhere(key), select: { id: true } })
-  if (existing) return { id: existing.id, created: false }
+  if (existing) {
+    await topUpLineChecks(existing.id)
+    return { id: existing.id, created: false }
+  }
 
   // Read the template outside the transaction; only the two writes need to be atomic.
   const categories = await prisma.checklistCategory.findMany({
@@ -53,6 +57,7 @@ export async function ensureRun(
       const lines = snapshotLines(run.id, categories, businessDate)
       await tx.checklistRunLine.createMany({ data: lines, skipDuplicates: true })
       await catchUpSharedLines(tx, run.id, phase, businessDate, lines.map(l => l.linkId))
+      await snapshotLineChecks(tx, run.id, stationId, phase, businessDate)
       return run.id
     })
     return { id: runId, created: true }
