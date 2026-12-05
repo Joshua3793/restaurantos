@@ -64,6 +64,12 @@ export async function loadLineBlock(runId: string): Promise<LineBlock | null> {
     if (prev && mode === 'FROM_CLOSE') {
       parCount = prev.lineChecks.filter(l => l.state === 'PAR').length
       closedBy = { name: prev.signedOffByName, at: iso(prev.signedOffAt) }
+      // The chef answers the ask on last night's line; the opening shows that answer.
+      const asked = new Map(prev.lineChecks.filter(c => c.lineItemId).map(c => [c.lineItemId as string, c]))
+      for (const l of lines) {
+        const c = l.lineItemId ? asked.get(l.lineItemId) : undefined
+        if (c && !l.askStatus) { l.askStatus = c.askStatus; l.askNote = c.askNote; l.askByName = c.askByName }
+      }
     }
     const prepIds = Array.from(new Set(lines.filter(l => l.state === 'PREP' && l.prepItemId).map(l => l.prepItemId as string)))
     if (prepIds.length) {

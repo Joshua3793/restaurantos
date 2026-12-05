@@ -2,7 +2,7 @@ import 'server-only'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { minusDays, type Phase } from '@/lib/checklists/rules'
-import { buildCloseLines, buildOpeningLines, openingMode, type GroupTemplate } from './rules'
+import { buildCloseLines, buildOpeningLines, openingMode, type CloseLine, type GroupTemplate } from './rules'
 
 type Db = Prisma.TransactionClient | typeof prisma
 
@@ -26,11 +26,20 @@ export async function previousClose(db: Db, stationId: string, businessDate: str
       lineChecks: {
         select: {
           lineItemId: true, groupName: true, groupOrder: true, name: true, prepItemId: true, container: true, par: true,
-          sortOrder: true, state: true, markedById: true, markedByName: true, markedAt: true, askStatus: true,
+          sortOrder: true, state: true, markedById: true, markedByName: true, markedAt: true, askStatus: true, askNote: true, askByName: true,
         },
       },
     },
   })
+}
+
+/** A close line as the opening copies it: the chef's answer stays on the close row. */
+function closeLine(c: CloseLine & { askNote?: string | null; askByName?: string | null }): CloseLine {
+  return {
+    lineItemId: c.lineItemId, groupName: c.groupName, groupOrder: c.groupOrder, name: c.name, prepItemId: c.prepItemId,
+    container: c.container, par: c.par, sortOrder: c.sortOrder, state: c.state,
+    markedById: c.markedById, markedByName: c.markedByName, markedAt: c.markedAt, askStatus: c.askStatus,
+  }
 }
 
 /** Writes the run's line list. Called inside ensureRun's transaction for a new run. */
@@ -40,7 +49,7 @@ export async function snapshotLineChecks(
   const groups = await templates(tx, stationId)
   const rows = phase === 'CLOSE'
     ? buildCloseLines(runId, groups)
-    : buildOpeningLines(runId, groups, await previousClose(tx, stationId, businessDate).then(c => (c ? { status: c.status, lines: c.lineChecks } : null)))
+    : buildOpeningLines(runId, groups, await previousClose(tx, stationId, businessDate).then(c => (c ? { status: c.status, lines: c.lineChecks.map(closeLine) } : null)))
   if (rows.length) await tx.lineCheck.createMany({ data: rows, skipDuplicates: true })
 }
 

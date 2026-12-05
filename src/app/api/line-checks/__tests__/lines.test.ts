@@ -91,4 +91,11 @@ describe('PATCH /api/line-checks/lines/[id]', () => {
     findUnique.mockResolvedValue(lineWith({}))
     expect((await patch({ state: 'LOW' })).status).toBe(400)
   })
+  it('Rest on par (onlyIfUnmarked) never overwrites a line another cook already marked', async () => {
+    findUnique.mockResolvedValue(lineWith({ state: 'URGENT', askStatus: 'PENDING' }))
+    const res = await patch({ state: 'PAR', onlyIfUnmarked: true })
+    expect(res.status).toBe(200)
+    expect(update).not.toHaveBeenCalled()
+    expect((await res.json()).line.state).toBe('URGENT')
+  })
 })

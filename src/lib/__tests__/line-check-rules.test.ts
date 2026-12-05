@@ -93,7 +93,8 @@ describe('buildOpeningLines', () => {
     const out = buildOpeningLines('r2', groups, { status: 'SIGNED', lines: closeLines })
     expect(out.map(x => x.lineItemId)).toEqual(['i1', 'i3'])
     expect(out.map(x => x.state)).toEqual(['BACKUP', 'PREP'])
-    expect(out[1].askStatus).toBe('PENDING')
+    // The ask stays on the close row (the chef answers it once); the copy carries none.
+    expect(out[1].askStatus).toBeNull()
     expect(out.every(x => x.runId === 'r2')).toBe(true)
   })
   it('no close: the full list, unmarked', () => {
@@ -114,5 +115,13 @@ describe('dates for the hand-over', () => {
     expect(closeDate).toBe('2026-12-05')
     // the opening on 6 Dec looks for the close of minusDays('2026-12-06', 1)
     expect(minusDays('2026-12-06', 1)).toBe(closeDate)
+  })
+})
+
+describe('lastClosedNight', () => {
+  it('after midnight it names the night before tonight’s close, never the close in progress', async () => {
+    const { lastClosedNight } = await import('../line-check/rules')
+    expect(lastClosedNight(new Date('2026-12-06T08:30:00Z'))).toBe('2026-12-04') // 00:30 Pacific, 6 Dec
+    expect(lastClosedNight(new Date('2026-12-06T17:00:00Z'))).toBe('2026-12-05') // 09:00 Pacific, 6 Dec
   })
 })

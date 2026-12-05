@@ -1,6 +1,8 @@
 // Station line list rules: states, opening priorities and the run snapshot.
 // Pure (no Prisma, no React) so the screens and the routes share one rule.
 
+import { minusDays, shiftBusinessDate } from '@/lib/checklists/rules'
+
 export type LineState = 'PAR' | 'BACKUP' | 'PREP' | 'URGENT'
 export type AskStatus = 'PENDING' | 'ADDED' | 'DECLINED'
 export type OpeningMode = 'FROM_CLOSE' | 'FULL_CHECK'
@@ -107,7 +109,13 @@ export function buildOpeningLines(
   return prevClose.lines
     .filter(l => l.state !== null && l.state !== 'PAR')
     .sort((a, b) => a.sortOrder - b.sortOrder)
-    .map(l => ({ ...l, runId }))
+    // The ask lives on the close row: the chef answers it once, History counts it once.
+    .map(l => ({ ...l, runId, askStatus: null }))
+}
+
+/** The last night whose close is finished: before 05:00 tonight's close is still running. */
+export function lastClosedNight(now: Date = new Date()): string {
+  return minusDays(shiftBusinessDate('CLOSE', now), 1)
 }
 
 // ── History ───────────────────────────────────────────────────────────────

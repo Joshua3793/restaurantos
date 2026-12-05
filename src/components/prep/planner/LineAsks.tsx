@@ -17,7 +17,11 @@ export function LineAsks({ rcId, canDecide, onChanged }: { rcId: string; canDeci
     const d = res && res.ok ? await res.json().catch(() => null) : null
     if (d) setData(d)
   }, [rcId])
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    const id = setInterval(load, 60_000)
+    return () => clearInterval(id)
+  }, [load])
 
   const decide = async (asks: LineAsk[], decision: 'ADD' | 'DECLINE', why?: string) => {
     setBusy(true); setError(null)
@@ -62,10 +66,15 @@ export function LineAsks({ rcId, canDecide, onChanged }: { rcId: string; canDeci
             <span className="text-[15px] font-medium">{a.name}</span>
             <span className="font-mono text-[11.5px] text-ink-3">{meta(a)}</span>
           </span>
-          {canDecide && a.prepEnabled && (
-            <button type="button" disabled={busy} onClick={() => decide([a], 'ADD')} className="min-h-[44px] px-3.5 rounded-[9px] bg-gold text-paper text-[13.5px] font-semibold">
-              Prep it now →
-            </button>
+          {canDecide && (
+            <span className="flex flex-col gap-1.5">
+              {a.prepEnabled && !a.onDraft && (
+                <button type="button" disabled={busy} onClick={() => decide([a], 'ADD')} className="min-h-[44px] px-3.5 rounded-[9px] bg-gold text-paper text-[13.5px] font-semibold">
+                  Prep it now →
+                </button>
+              )}
+              <button type="button" disabled={busy} onClick={() => { setDeclining(a); setNote('') }} className="min-h-[44px] px-3 rounded-[9px] border border-line-2 text-[13px] text-ink-2">Not needed</button>
+            </span>
           )}
         </div>
       ))}
@@ -77,7 +86,7 @@ export function LineAsks({ rcId, canDecide, onChanged }: { rcId: string; canDeci
           </span>
           {canDecide && (
             <span className="flex gap-1.5">
-              {a.prepEnabled && (
+              {a.prepEnabled && !a.onDraft && (
                 <button type="button" disabled={busy} onClick={() => decide([a], 'ADD')} className="min-h-[44px] px-3 rounded-[9px] bg-ink text-paper text-[13px] font-medium">Add to prep</button>
               )}
               <button type="button" disabled={busy} onClick={() => { setDeclining(a); setNote('') }} className="min-h-[44px] px-3 rounded-[9px] border border-line-2 text-[13px] text-ink-2">Not needed</button>

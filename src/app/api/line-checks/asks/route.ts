@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
+import { isRcInScope } from '@/lib/rc-scope'
 import { minusDays, pacificDate } from '@/lib/checklists/rules'
 
 export const dynamic = 'force-dynamic'
@@ -17,9 +18,10 @@ export type LineAsk = {
  */
 export async function GET(req: NextRequest) {
   try {
-    await requireSession()
+    const user = await requireSession()
     const rcId = req.nextUrl.searchParams.get('rcId')
     if (!rcId) return NextResponse.json({ error: 'rcId is required' }, { status: 400 })
+    if (!(await isRcInScope(user, rcId))) return NextResponse.json({ error: 'Revenue center is outside your access.' }, { status: 403 })
     const today = pacificDate(new Date())
     const rows = await prisma.lineCheck.findMany({
       where: {

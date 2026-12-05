@@ -2,6 +2,7 @@
 // stock, phones) into the Inbox for one kitchen. Each alert opens when its
 // condition appears, clears itself when it goes, and reopens if it comes back.
 // Throttled to once a minute per kitchen; never throws to the caller.
+import { lastClosedNight } from '@/lib/line-check/rules'
 import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
@@ -219,7 +220,7 @@ function loaders(rcId: string | null, now: Date): Loaders {
     missedClose: async () => {
       // Last night's close, as the opening sees it. Only stations with a Prep
       // list; an unsigned close that has checklist jobs is close-unsigned's.
-      const businessDate = minusDays(shiftBusinessDate('OPEN', now), 1)
+      const businessDate = lastClosedNight(now)
       const stations = await prisma.checklistStation.findMany({
         where: { revenueCenterId: rcId, isActive: true, isShared: false, lineGroups: { some: { isActive: true, items: { some: { isActive: true } } } } },
         select: { id: true, name: true },

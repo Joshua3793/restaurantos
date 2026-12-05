@@ -23,7 +23,8 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 vi.mock('@/lib/auth', () => ({ requireSession: (...a: unknown[]) => requireSession(...(a as [string?])), AuthError: MockAuthError }))
-vi.mock('@/lib/rc-scope', () => ({ assertRcWritable: async () => {} }))
+let inScope = true
+vi.mock('@/lib/rc-scope', () => ({ assertRcWritable: async () => {}, isRcInScope: async () => inScope }))
 vi.mock('@/lib/checklists/who', () => ({ whoOf: async () => ({ id: 'u1', name: 'Chef Ana' }) }))
 vi.mock('@/lib/prep-draft', () => ({ putOnDraft: (...a: unknown[]) => putOnDraft(...a) }))
 
@@ -37,7 +38,7 @@ const pending = (id: string, prepItemId: string | null, over: Record<string, unk
   run: { businessDate: '2026-12-04', phase: 'CLOSE', station: { name: 'Grill', revenueCenterId: 'rc1' } }, ...over,
 })
 
-beforeEach(() => { vi.clearAllMocks(); role = 'LEAD' })
+beforeEach(() => { vi.clearAllMocks(); role = 'LEAD'; inScope = true })
 
 describe('POST /api/line-checks/asks/decide', () => {
   it('a cook (STAFF) cannot decide (403)', async () => {
@@ -83,5 +84,14 @@ describe('GET /api/line-checks/asks', () => {
     expect(d.urgent.map((a: { lineId: string }) => a.lineId)).toEqual(['l2'])
     expect(d.urgent[0].onDraft).toBe(true)
     expect(d.prep.map((a: { lineId: string }) => a.lineId)).toEqual(['l1'])
+  })
+})
+
+describe('GET /api/line-checks/asks — scope', () => {
+  it('a kitchen outside your access is a 403', async () => {
+    inScope = false
+    const res = await asks.GET({ nextUrl: new URL('http://x/api/line-checks/asks?rcId=rcB') } as unknown as NextRequest)
+    expect(res.status).toBe(403)
+    expect(findMany).not.toHaveBeenCalled()
   })
 })

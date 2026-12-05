@@ -19,13 +19,18 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const user = await requireSession()
     const line = await prisma.lineCheck.findUnique({
       where: { id: params.id },
-      include: { run: { select: { id: true, status: true, phase: true, businessDate: true, station: { select: { name: true, revenueCenterId: true } } } } },
+      include: { run: { select: { id: true, status: true, phase: true, businessDate: true, station: { select: { id: true, name: true, revenueCenterId: true } } } } },
     })
     if (!line) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     await assertRcWritable(user, line.run.station.revenueCenterId)
     if (line.run.status === 'SIGNED') return NextResponse.json({ error: 'This list is signed off' }, { status: 409 })
 
     const body = await req.json().catch(() => null)
+    // Rest on par: never overwrite a line another phone has already marked.
+    if (body?.onlyIfUnmarked === true && line.state !== null) {
+      const { run: _run, ...current } = line
+      return NextResponse.json({ line: toLineView(current) })
+    }
     const who = await whoOf(user)
     const now = new Date()
     const data: Record<string, unknown> = {}
@@ -50,7 +55,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
     const saved = await prisma.$transaction(async tx => {
       const row = await tx.lineCheck.update({ where: { id: line.id }, data })
-      await syncLineUrgentItem(tx, { line: { id: row.id, name: row.name, state: row.state, doneAt: row.doneAt }, station: line.run.station, who })
+      await syncLineUrgentItem(tx, { line: { id: row.id, lineItemId: row.lineItemId, name: row.name, state: row.state, doneAt: row.doneAt }, station: line.run.station, who })
       return row
     })
     return NextResponse.json({ line: toLineView(saved) })

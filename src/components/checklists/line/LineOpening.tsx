@@ -14,6 +14,8 @@ function clock(iso: string | null): string {
 }
 
 function productionMeta(l: LineView): string {
+  if (l.askStatus === 'DECLINED') return `Chef: not needed${l.askNote ? ` · ${l.askNote}` : ''}`
+  if (l.askStatus === 'PENDING' && !l.production) return 'Waiting for the chef'
   const p = l.production
   if (!p) return 'Not on today’s production list yet'
   if (p.status === 'DONE') return 'Made · bring it to the station'

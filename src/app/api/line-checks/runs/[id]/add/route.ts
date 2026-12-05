@@ -18,7 +18,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const user = await requireSession()
     const run = await prisma.checklistRun.findUnique({
       where: { id: params.id },
-      select: { id: true, status: true, stationId: true, station: { select: { name: true, revenueCenterId: true } }, _count: { select: { lineChecks: true } } },
+      select: { id: true, status: true, stationId: true, station: { select: { id: true, name: true, revenueCenterId: true } }, _count: { select: { lineChecks: true } } },
     })
     if (!run) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     await assertRcWritable(user, run.station.revenueCenterId)
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         },
         update: { state, markedById: who.id, markedByName: who.name, markedAt: new Date() },
       })
-      await syncLineUrgentItem(tx, { line: { id: row.id, name: row.name, state: row.state, doneAt: row.doneAt }, station: run.station, who })
+      await syncLineUrgentItem(tx, { line: { id: row.id, lineItemId: row.lineItemId, name: row.name, state: row.state, doneAt: row.doneAt }, station: run.station, who })
       return row
     })
     return NextResponse.json({ line: toLineView(saved) }, { status: 201 })

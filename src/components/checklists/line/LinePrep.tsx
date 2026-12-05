@@ -36,7 +36,12 @@ export function useLineBlocks(runIds: string[]) {
     setBlocks(next)
     setLoaded(true)
   }, [key])
-  useEffect(() => { setLoaded(false); load() }, [load])
+  useEffect(() => {
+    setLoaded(false); load()
+    // Another phone on the same station: pick up its marks.
+    const id = setInterval(load, 30_000)
+    return () => clearInterval(id)
+  }, [load])
   const patchLine = (line: LineView) => setBlocks(b => {
     const blk = b[line.runId]
     if (!blk) return b
@@ -60,6 +65,7 @@ export function LinePrep({ runIds, blocks, patchLine, reload, onError }: {
   const mark = (id: string, on: boolean) => setBusy(s => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n })
 
   const save = async (line: LineView, body: Record<string, unknown>, optimistic: Partial<LineView>) => {
+    if (body.onlyIfUnmarked && line.state !== null) return
     patchLine({ ...line, ...optimistic })
     mark(line.id, true)
     const r = await send<{ line: LineView }>(`/api/line-checks/lines/${line.id}`, { method: 'PATCH', body: JSON.stringify(body) })
@@ -69,7 +75,8 @@ export function LinePrep({ runIds, blocks, patchLine, reload, onError }: {
   }
   const onMark = (l: LineView, s: LineState | null) => save(l, { state: s }, { state: s })
   const onTick = (l: LineView) => save(l, { done: !l.doneAt }, { doneAt: l.doneAt ? null : new Date().toISOString() })
-  const onRestPar = (ls: LineView[]) => { for (const l of ls) onMark(l, 'PAR') }
+  // Only lines still unmarked on the server: a 911 marked on another phone is never overwritten.
+  const onRestPar = (ls: LineView[]) => { for (const l of ls) save(l, { state: 'PAR', onlyIfUnmarked: true }, { state: 'PAR' }) }
   const onAdd = async (runId: string, lineItemId: string, state: LineState) => {
     const r = await send<{ line: LineView }>(`/api/line-checks/runs/${runId}/add`, { method: 'POST', body: JSON.stringify({ lineItemId, state }) })
     if (r.ok) patchLine(r.data.line)
