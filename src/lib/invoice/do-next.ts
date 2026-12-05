@@ -152,6 +152,14 @@ function invoiceRow(s: DoNextInvoice): DoNextRow {
       when: s.when, cta: 'Delete',
     }
   }
+  if (s.status === 'UPLOADING') {
+    return {
+      kind: 'invoice', key: `inv-${s.id}`, sessionId: s.id, status: s.status, deadUpload,
+      pill: 'Sending', title: head || 'Invoice',
+      meta: `${plural(s.files, 'photo')} still arriving · it opens when they are in`,
+      when: s.when, cta: 'Still sending',
+    }
+  }
   if (s.status === 'ERROR') {
     return {
       kind: 'invoice', key: `inv-${s.id}`, sessionId: s.id, status: s.status, deadUpload,
@@ -200,13 +208,13 @@ function priceRow(g: PriceGroup): DoNextRow {
   if (n === 1) {
     const per = top.unit ? `/${top.unit}` : ''
     meta = top.previous != null && top.next != null
-      ? `${top.itemName} ${money(top.previous)} → ${money(top.next)}${per}${top.pct != null ? ` (${pctOne(top.pct)})` : ''}`
-      : `${top.itemName}${top.pct != null ? ` ${pctOne(top.pct)}` : ''}`
+      ? `${shortItemName(top.itemName)} ${money(top.previous)} → ${money(top.next)}${per}${top.pct != null ? ` (${pctOne(top.pct)})` : ''}`
+      : `${shortItemName(top.itemName)}${top.pct != null ? ` ${pctOne(top.pct)}` : ''}`
     when = top.previous != null && top.next != null
       ? `+${money(top.next - top.previous)}${top.unit ? ` a ${top.unit}` : ''}`
       : top.pct != null ? pctWhole(top.pct) : 'up'
   } else {
-    meta = g.up.slice(0, 3).map(m => `${m.itemName}${m.pct != null ? ` ${pctWhole(m.pct)}` : ''}`).join(' · ')
+    meta = g.up.slice(0, 3).map(m => `${shortItemName(m.itemName)}${m.pct != null ? ` ${pctWhole(m.pct)}` : ''}`).join(' · ')
       + (n > 3 ? ` · +${n - 3} more` : '')
     when = `${plural(n, 'item')} up`
   }
@@ -291,7 +299,7 @@ export function buildDoNext(input: {
     more: Math.max(0, all.length - max),
     alsoFine: {
       pricesDown: downs.length,
-      downExamples: downs.slice(0, 2).map(d => `${d.m.itemName}${d.pct != null ? ` ${pctOne(d.pct)}` : ''}`),
+      downExamples: downs.slice(0, 2).map(d => `${shortItemName(d.m.itemName)}${d.pct != null ? ` ${pctOne(d.pct)}` : ''}`),
       cheaperElsewhere: input.cheaperElsewhere,
       unlinked: input.unlinkedLines,
     },
@@ -318,6 +326,14 @@ export type LedePart = { text: string; strong?: boolean; tone?: 'bad' }
  * rise. "2 invoices to check. Salmon is up 33% at Intercity." — or, all clear,
  * "Nothing needs you — every invoice is checked."
  */
+/** Name for a one-line summary: drops a trailing "(from Rootdown Farm in
+ *  Pemberton, BC)"-style note so "Celeriac O/S" reads at a glance. A name that
+ *  is only brackets keeps them. */
+export function shortItemName(name: string): string {
+  const short = name.replace(/\s*\([^()]*\)\s*$/, '').trim()
+  return short || name
+}
+
 export function buildLede(input: { toCheck: number; priceMoves: PriceMove[] }): LedePart[] {
   const parts: LedePart[] = []
   let top: (PriceMove & { pct: number }) | null = null
@@ -336,7 +352,7 @@ export function buildLede(input: { toCheck: number; priceMoves: PriceMove[] }): 
   if (top) {
     parts.push(
       { text: ' ' },
-      { text: `${top.itemName} is up ${Math.round(top.pct)}%`, strong: true, tone: 'bad' },
+      { text: `${shortItemName(top.itemName)} is up ${Math.round(top.pct)}%`, strong: true, tone: 'bad' },
       { text: ` at ${top.supplier}.` },
     )
   }

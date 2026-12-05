@@ -77,9 +77,16 @@ describe('buildHistoryWhere', () => {
   it('amount matches within 50 cents; date range is inclusive', () => {
     const w = buildHistoryWhere(parse('amount=412.50&from=2026-11-01&to=2026-11-30'), {}) as { AND: unknown[] }
     expect(w.AND).toContainEqual({ total: { gte: 412, lte: 413 } })
-    expect(w.AND).toContainEqual({ invoiceDate: { gte: '2026-11-01', lte: '2026-11-30' } })
+    // Delivered day: purchaseDate once approved (whole Nov 30 included), else the paper date.
+    expect(w.AND).toContainEqual({ OR: [
+      { purchaseDate: { gte: new Date('2026-11-01T00:00:00.000Z'), lt: new Date('2026-12-01T00:00:00.000Z') } },
+      { purchaseDate: null, invoiceDate: { gte: '2026-11-01', lte: '2026-11-30' } },
+    ] })
     const only = buildHistoryWhere(parse('from=2026-11-01'), {}) as { AND: unknown[] }
-    expect(only.AND).toContainEqual({ invoiceDate: { gte: '2026-11-01' } })
+    expect(only.AND).toContainEqual({ OR: [
+      { purchaseDate: { gte: new Date('2026-11-01T00:00:00.000Z') } },
+      { purchaseDate: null, invoiceDate: { gte: '2026-11-01' } },
+    ] })
   })
 })
 

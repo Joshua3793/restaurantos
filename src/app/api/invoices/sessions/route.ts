@@ -81,6 +81,13 @@ export async function GET(req: NextRequest) {
     const supplier = p.supplierId
       ? await prisma.supplier.findUnique({ where: { id: p.supplierId }, select: { id: true, name: true } })
       : null
+    // An unknown supplier id matches nothing — never silently "every supplier".
+    if (p.supplierId && !supplier) {
+      return NextResponse.json(
+        { sessions: [], total: 0, page: p.page, pageSize: p.pageSize },
+        { headers: { 'Cache-Control': 'no-store' } },
+      )
+    }
     const where = buildHistoryWhere(p, scopeWhere, supplier)
     const [rows, total] = await Promise.all([
       prisma.invoiceSession.findMany({

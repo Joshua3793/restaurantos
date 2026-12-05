@@ -12,6 +12,7 @@
 //   drawer → "Dec 2, 2026"
 
 import { formatDayValue } from '@/lib/format-day'
+import { prepDayKey } from '@/lib/prep-day'
 
 const YMD = /^(\d{4})-(\d{2})-(\d{2})/
 
@@ -20,10 +21,24 @@ export interface DeliveredDated {
   invoiceDate?: string | null
 }
 
+// A calendar day is stored as UTC midnight. Anything else is an instant — an
+// undated invoice's purchaseDate falls back to its approve time — and its day is
+// the restaurant's day, not UTC's (9:30 pm on Dec 4 is Dec 4, not Dec 5).
+const INSTANT = /^\d{4}-\d{2}-\d{2}T(?!00:00:00(?:\.0+)?Z$)/
+
 function ymdOf(v: string | Date | null | undefined): string | null {
   if (!v) return null
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10)
-  const m = YMD.exec(String(v).trim())
+  if (v instanceof Date) {
+    if (Number.isNaN(v.getTime())) return null
+    const iso = v.toISOString()
+    return INSTANT.test(iso) ? prepDayKey(v) : iso.slice(0, 10)
+  }
+  const str = String(v).trim()
+  if (INSTANT.test(str)) {
+    const d = new Date(str)
+    return Number.isNaN(d.getTime()) ? null : prepDayKey(d)
+  }
+  const m = YMD.exec(str)
   if (!m) return null
   const d = new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00.000Z`)
   return Number.isNaN(d.getTime()) ? null : `${m[1]}-${m[2]}-${m[3]}`

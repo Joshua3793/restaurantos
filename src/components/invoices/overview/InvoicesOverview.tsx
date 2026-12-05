@@ -125,6 +125,8 @@ function useRowAction(actions: OverviewActions) {
     switch (r.kind) {
       case 'invoice':
         if (r.deadUpload) return actions.onDiscard(r.sessionId)
+        // Photos still arriving: nothing to open yet.
+        if (r.status === 'UPLOADING') return
         if (r.status === 'ERROR') return actions.onRetry(r.sessionId)
         return actions.onOpen(r.sessionId)
       case 'unlinked': return router.push('/invoices/exceptions')
@@ -363,7 +365,7 @@ function wholeDollars(n: number | undefined): string {
 
 function DoNextCard({ r, first, act, onDiscard }: { r: DoNextRow; first: boolean; act: (r: DoNextRow) => void; onDiscard?: () => void }) {
   return (
-    <div role="button" tabIndex={0} onClick={() => act(r)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') act(r) }}
+    <div role="button" tabIndex={0} onClick={() => act(r)} onKeyDown={e => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(r) } }}
       className="block bg-paper border border-line rounded-[14px] p-4 active:bg-bg-2 transition-colors">
       <div className="flex justify-between items-center gap-2">
         <span className={`font-mono text-[11px] font-medium uppercase px-[9px] py-[3px] rounded-full ${rowPillClass(r)}`}>{r.pill}</span>
@@ -398,7 +400,6 @@ export function InvoicesOverviewPhone({ sessions, overview, actions, banner }: {
   const k = overview.kpis
   const pct = k?.weekSpendChangePct ?? null
   const byId = useMemo(() => new Map(sessions.map(s => [s.id, s])), [sessions])
-  const weekTotal = m.week.reduce((sum, s) => sum + (s.status === 'APPROVED' && Number.isFinite(Number(s.total)) ? Number(s.total) : 0), 0)
   return (
     <div className="flex flex-col gap-5 pb-28">
       <div className="flex flex-col gap-2">
@@ -453,7 +454,6 @@ export function InvoicesOverviewPhone({ sessions, overview, actions, banner }: {
       <section aria-labelledby="pweek" className="flex flex-col gap-2.5">
         <div className="flex justify-between items-baseline">
           <h2 id="pweek" className="text-[13.5px] font-semibold text-ink">This week</h2>
-          {weekTotal > 0 && <span className="font-mono text-[13px] font-medium text-ink">{formatCurrency(weekTotal)}</span>}
         </div>
         {m.week.length === 0 ? (
           <p className="text-[14px] text-ink-3 bg-paper border border-line rounded-[14px] px-4 py-3.5">No invoices delivered this week yet.</p>

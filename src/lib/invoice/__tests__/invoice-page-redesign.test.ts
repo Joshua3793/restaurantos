@@ -218,3 +218,24 @@ describe('History filters', () => {
     expect(productStrip(rows).others.map(o => o.supplier)).toEqual(['Snow Cap'])
   })
 })
+
+describe('shortItemName', () => {
+  it('drops a trailing bracket note', async () => {
+    const { shortItemName } = await import('../do-next')
+    expect(shortItemName('Celeriac O/S (from Rootdown Farm in Pemberton, BC)')).toBe('Celeriac O/S')
+    expect(shortItemName('Goats Cheese')).toBe('Goats Cheese')
+    expect(shortItemName('(misc)')).toBe('(misc)')
+  })
+})
+
+describe('deliveredDay for an undated invoice approved in the evening', () => {
+  it('uses the restaurant day, not the UTC day', async () => {
+    const { deliveredDay } = await import('../delivered-day')
+    // 9:30 pm Dec 4 restaurant time = 04:30 Dec 5 UTC
+    expect(deliveredDay({ purchaseDate: '2026-12-05T04:30:00.000Z', invoiceDate: null })).toBe('2026-12-04')
+    expect(deliveredDay({ purchaseDate: new Date('2026-12-05T04:30:00.000Z') })).toBe('2026-12-04')
+    // a real calendar day stays put
+    expect(deliveredDay({ purchaseDate: '2026-12-04T00:00:00.000Z' })).toBe('2026-12-04')
+    expect(deliveredDay({ purchaseDate: null, invoiceDate: '2026-12-04' })).toBe('2026-12-04')
+  })
+})

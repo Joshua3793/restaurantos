@@ -1645,6 +1645,9 @@ export function InvoiceReviewDrawer({
   // while reviewing.) Inside a field, Escape just leaves the field.
   useEffect(() => {
     if (sessionId === null) return
+    // Mid-approve the drawer stays open: a blocked approve comes back with a
+    // warning sheet or error the chef must see.
+    if (approving) return
     const reviewing = !!session && !approved && !approving
       && session.status !== 'APPROVED' && session.status !== 'REJECTED'
     if (reviewing) return
@@ -1886,7 +1889,7 @@ export function InvoiceReviewDrawer({
       {isOpen && (
         <div
           className="fixed inset-0 bg-black/25 z-40 transition-opacity"
-          onClick={onClose}
+          onClick={approving ? undefined : onClose}
         />
       )}
 

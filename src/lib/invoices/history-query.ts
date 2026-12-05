@@ -127,9 +127,17 @@ export function buildHistoryWhere(
   if (p.amount != null) {
     and.push({ total: { gte: p.amount - AMOUNT_TOLERANCE, lte: p.amount + AMOUNT_TOLERANCE } })
   }
-  // invoiceDate is the OCR "YYYY-MM-DD" string, so day strings compare in order.
+  // The When filter uses the delivered day each row SHOWS (delivered-day.ts):
+  // purchaseDate once approved (a UTC-midnight calendar day; re-dated and
+  // undated invoices included), else the OCR "YYYY-MM-DD" invoiceDate string.
   if (p.from || p.to) {
-    and.push({ invoiceDate: { ...(p.from ? { gte: p.from } : {}), ...(p.to ? { lte: p.to } : {}) } })
+    const dayAfter = (ymd: string) => new Date(Date.parse(`${ymd}T00:00:00.000Z`) + 86_400_000)
+    and.push({
+      OR: [
+        { purchaseDate: { ...(p.from ? { gte: new Date(`${p.from}T00:00:00.000Z`) } : {}), ...(p.to ? { lt: dayAfter(p.to) } : {}) } },
+        { purchaseDate: null, invoiceDate: { ...(p.from ? { gte: p.from } : {}), ...(p.to ? { lte: p.to } : {}) } },
+      ],
+    })
   }
   return { AND: and }
 }
