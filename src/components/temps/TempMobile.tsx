@@ -174,8 +174,8 @@ function MobileUnitRow({ u, due, readings, onTap }: { u: TempUnit; due: UnitDue;
   // The latest reading is fine but an earlier one wasn't: keep the miss in sight.
   const miss = backInRange(u, rs)
   const color = TEMP_TYPES[u.type].color
-  // A check is ringing (or the unit was never read): the row asks for a reading.
-  const askLog = due.bucket === 'due' || !last
+  // Out of range, a check is ringing, or never read: the row asks for a reading.
+  const askLog = due.bucket === 'fix' || due.bucket === 'due' || !last
   return (
     <button
       onClick={onTap}
@@ -210,7 +210,7 @@ function MobileUnitRow({ u, due, readings, onTap }: { u: TempUnit; due: UnitDue;
         )}
         {askLog && (
           <span className="mt-1 inline-flex items-center gap-1.5 text-[14px] font-semibold text-gold bg-ink h-[40px] px-3.5 rounded-xl">
-            Log <ArrowRight size={14} className="text-gold" />
+            {due.bucket === 'fix' ? 'Re-check' : 'Log'} <ArrowRight size={14} className="text-gold" />
           </span>
         )}
       </div>
