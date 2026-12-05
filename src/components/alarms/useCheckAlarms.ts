@@ -128,7 +128,10 @@ export function useCheckAlarms(rcId: string | null, enabled: boolean): CheckAlar
           .filter(a => a.key.startsWith(`temp:${d.unitId}:`))
           .map(a => ({ ...a, done: a.done || doneHereRef.current.has(a.key) }))
         const date = mine[0]?.key.split(':')[2]
-        if (date) hit = slotForReading(mine, pacificMs(date, d.time))
+        // A re-check is open on the unit: this reading answers it, and only
+        // counts for a scheduled check from that check's reminder on.
+        const recheck = alarmsRef.current.some(a => a.key.startsWith(`recheck:${d.unitId}:`) && !a.done)
+        if (date) hit = slotForReading(mine, pacificMs(date, d.time), { recheck })
       }
       // Any new reading on the unit answers its re-check (the server re-judges the new one).
       const rechecks = d.kind === 'TEMP'

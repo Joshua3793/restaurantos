@@ -99,7 +99,11 @@ export async function loadMyAlarms(user: User, rcId: string, now: Date = new Dat
     if (re) out.push(re)
     const checkTimes = parseCheckTimes(u.checkTimes) ?? []
     if (checkTimes.length === 0) continue
-    out.push(...tempSlots({ id: u.id, name: u.name, checkTimes }, u.readings, date))
+    out.push(...tempSlots(
+      { id: u.id, name: u.name, checkTimes, safeMin: u.safeMin == null ? null : Number(u.safeMin), safeMax: u.safeMax == null ? null : Number(u.safeMax) },
+      u.readings.map(r => ({ time: r.time, temp: Number(r.temp) })),
+      date,
+    ))
   }
 
   return out.sort((a, b) => a.dueMs - b.dueMs)

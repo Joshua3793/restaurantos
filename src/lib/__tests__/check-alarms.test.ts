@@ -60,7 +60,29 @@ describe('tempSlots', () => {
   })
 })
 
+describe('re-checks do not answer the next round', () => {
+  const two = { ...walkIn, checkTimes: ['09:00', '16:00'], safeMin: 0, safeMax: 4 }
+  it('a 9:30 re-check after a 9:00 out-of-range reading leaves 16:00 open', () => {
+    expect(tempSlots(two, [{ time: '09:00', temp: 7 }, { time: '09:30', temp: 3 }], '2026-12-03').map(s => s.done)).toEqual([true, false])
+  })
+  it('a re-check taken in the 16:00 window still counts for 16:00', () => {
+    expect(tempSlots(two, [{ time: '09:00', temp: 3 }, { time: '15:30', temp: 7 }, { time: '15:50', temp: 3 }], '2026-12-03').map(s => s.done)).toEqual([true, true])
+  })
+  it('an ordinary in-range reading after 9:00 still answers 16:00', () => {
+    expect(tempSlots(two, [{ time: '09:00', temp: 3 }, { time: '10:20', temp: 3 }], '2026-12-03').map(s => s.done)).toEqual([true, true])
+  })
+  it('the reading after a re-check is a normal round again', () => {
+    expect(tempSlots(two, [{ time: '09:00', temp: 7 }, { time: '09:30', temp: 3 }, { time: '11:00', temp: 3 }], '2026-12-03').map(s => s.done)).toEqual([true, true])
+  })
+})
+
 describe('slotForReading', () => {
+  it('a re-check only opens a later check from its reminder', () => {
+    const slots = tempSlots({ ...walkIn, checkTimes: ['09:00', '16:00'] }, [{ time: '08:00' }], '2026-12-03')
+    expect(slotForReading(slots, pacificMs('2026-12-03', '09:30'), { recheck: true })).toBeNull()
+    expect(slotForReading(slots, pacificMs('2026-12-03', '15:45'), { recheck: true })!.at).toBe('16:00')
+  })
+
   it('a new reading goes to the open check it belongs to', () => {
     const slots = tempSlots(walkIn, [{ time: '08:00' }], '2026-12-03')
     expect(slotForReading(slots, pacificMs('2026-12-03', '08:30'))).toBeNull()

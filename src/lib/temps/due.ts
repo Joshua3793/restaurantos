@@ -51,7 +51,7 @@ export function unitDue(u: DueUnit, readings: DueReading[], date: string, nowMs:
   for (const r of readings) if (!last || r.time >= last.time) last = r
   const out = !!last && isOut(u, last.temp)
 
-  const slots: DueSlot[] = tempSlots({ id: u.id, name: u.name, checkTimes: u.checkTimes ?? [] }, readings, date)
+  const slots: DueSlot[] = tempSlots({ id: u.id, name: u.name, checkTimes: u.checkTimes ?? [], safeMin: u.safeMin, safeMax: u.safeMax }, readings, date)
     .map(a => {
       if (a.done) return { at: a.at, state: 'done' as const }
       const s = alarmState(a, nowMs)
