@@ -128,6 +128,26 @@ export function buildHistoryOrderBy(p: HistoryParams): Prisma.InvoiceSessionOrde
   }
 }
 
+/**
+ * Re-fetching what the History list already shows (`shownPages` pages of
+ * `pageSize`) as ONE logical reload: the fewest requests the server's
+ * MAX_PAGE_SIZE cap allows. Each request is `{ page, pageSize }` with the same
+ * `pageSize`, so the pages tile with no gaps; the caller keeps the first `want`
+ * rows. With pages of 50 this is one request up to 4 pages shown.
+ */
+export function reloadRequests(
+  shownPages: number,
+  pageSize: number = DEFAULT_PAGE_SIZE,
+  maxPageSize: number = MAX_PAGE_SIZE,
+): { want: number; requests: { page: number; pageSize: number }[] } {
+  const pages = Math.max(1, Math.floor(shownPages))
+  const want = pages * pageSize
+  const size = Math.min(want, maxPageSize)
+  const requests: { page: number; pageSize: number }[] = []
+  for (let n = 1; (n - 1) * size < want; n++) requests.push({ page: n, pageSize: size })
+  return { want, requests }
+}
+
 export function historyPaging(p: Pick<HistoryParams, 'page' | 'pageSize'>): { skip: number; take: number } {
   return { skip: (p.page - 1) * p.pageSize, take: p.pageSize }
 }

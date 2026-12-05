@@ -59,4 +59,16 @@ describe('pollWhileVisible', () => {
     expect(tick).toHaveBeenCalledTimes(1)
     expect(doc.listeners.size).toBe(0)
   })
+  it('restarting at a faster cadence ticks continuously, not once', async () => {
+    // The invoice page restarts its poll when an invoice becomes open: 60 s → 15 s.
+    const doc = fakeDoc(); const tick = vi.fn()
+    let stop = pollWhileVisible(tick, 60_000, { doc: doc as never })
+    await vi.advanceTimersByTimeAsync(10_000)
+    stop()
+    stop = pollWhileVisible(tick, 15_000, { doc: doc as never })
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(tick).toHaveBeenCalledTimes(3)
+    expect(doc.listeners.size).toBe(1)
+    stop()
+  })
 })

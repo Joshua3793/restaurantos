@@ -6,19 +6,32 @@ import { alertBuyingPrice } from '@/lib/price-alert-display'
 import { withLastCost } from '@/lib/cost-basis'
 import { CHEAPER_ELSEWHERE, parseAckScope } from '@/lib/invoice/price-alert-rules'
 import { perReadableUnit } from '@/lib/invoice/alert-format'
+import { scopeWhereFromParams } from '@/lib/rc-scope'
+import type { Prisma } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
 
 // GET /api/invoices/alerts — get all unacknowledged alerts
-export async function GET() {
-  try { await requireSession('LEAD') }
+//
+// ?rcId / ?locationId (/ ?isDefault) scope the list to the kitchen picked,
+// built exactly the way GET /api/invoices/kpis builds the "Price jumps" badge
+// (an alert belongs to the kitchen of the invoice that raised it), so the badge
+// number is the number of price jumps this list shows.
+export async function GET(req: NextRequest) {
+  let user
+  try { user = await requireSession('LEAD') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
   }
+  const { searchParams } = new URL(req.url)
+  const scoped = !!(searchParams.get('rcId') || searchParams.get('locationId'))
+  const sessionScope = scoped
+    ? { session: (await scopeWhereFromParams(user, searchParams, { nullable: true })) as Prisma.InvoiceSessionWhereInput }
+    : {}
   const [priceAlertsRaw, recipeAlerts] = await Promise.all([
     prisma.priceAlert.findMany({
-      where: { acknowledged: false },
+      where: { acknowledged: false, ...sessionScope },
       include: {
         inventoryItem: {
           select: {
@@ -32,7 +45,7 @@ export async function GET() {
       orderBy: { createdAt: 'desc' },
     }),
     prisma.recipeAlert.findMany({
-      where: { acknowledged: false },
+      where: { acknowledged: false, ...sessionScope },
       include: {
         recipe: { select: { id: true, name: true, menuPrice: true, type: true } },
         session: { select: { id: true, supplierName: true, invoiceDate: true } },

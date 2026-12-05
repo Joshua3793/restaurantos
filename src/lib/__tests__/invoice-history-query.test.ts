@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseHistoryParams, buildHistoryWhere, buildHistoryOrderBy, historyPaging, MAX_PAGE_SIZE, historyRefreshKey, reviewTabCount } from '@/lib/invoices/history-query'
+import { parseHistoryParams, buildHistoryWhere, buildHistoryOrderBy, historyPaging, MAX_PAGE_SIZE, historyRefreshKey, reviewTabCount, reloadRequests } from '@/lib/invoices/history-query'
 
 const parse = (qs: string) => parseHistoryParams(new URLSearchParams(qs))
 
@@ -110,5 +110,32 @@ describe('reviewTabCount', () => {
       { status: 'ERROR' },
       { status: 'APPROVED' },
     ])).toBe(2)
+  })
+})
+
+describe('reloadRequests — reloading what is shown is one request where the cap allows', () => {
+  it('one page shown → one request of 50', () => {
+    expect(reloadRequests(1, 50, 200)).toEqual({ want: 50, requests: [{ page: 1, pageSize: 50 }] })
+  })
+  it('3 pages shown → one request of 150', () => {
+    expect(reloadRequests(3, 50, 200)).toEqual({ want: 150, requests: [{ page: 1, pageSize: 150 }] })
+  })
+  it('4 pages shown hits the cap exactly → still one request', () => {
+    expect(reloadRequests(4, 50, MAX_PAGE_SIZE).requests).toEqual([{ page: 1, pageSize: 200 }])
+  })
+  it('past the cap → capped requests that tile with no gap', () => {
+    const r = reloadRequests(5, 50, 200)
+    expect(r.want).toBe(250)
+    expect(r.requests).toEqual([{ page: 1, pageSize: 200 }, { page: 2, pageSize: 200 }])
+    // rows covered: 0..199 and 200..399 — the caller keeps the first 250
+    expect(r.requests.length * 200).toBeGreaterThanOrEqual(r.want)
+  })
+  it('never asks for more than the server allows', () => {
+    for (let n = 1; n <= 12; n++) {
+      for (const q of reloadRequests(n, 50, 200).requests) expect(q.pageSize).toBeLessThanOrEqual(200)
+    }
+  })
+  it('treats 0 / junk as one page', () => {
+    expect(reloadRequests(0, 50, 200).requests).toEqual([{ page: 1, pageSize: 50 }])
   })
 })

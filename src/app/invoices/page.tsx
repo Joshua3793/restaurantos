@@ -285,22 +285,14 @@ export default function InvoicesPage() {
   // unsorted, being read or applied), otherwise every 60 s. Nothing runs while
   // the tab is hidden; coming back refreshes at once. (A scan this page started
   // also refreshes the moment it settles — see onScanSettled below.)
+  // The poll restarts when "something open" flips, so the new cadence applies
+  // from that moment — an invoice that starts reading is checked again within
+  // 15 s and every 15 s after, never left behind a 60 s wait already running.
   const hasOpen = hasOpenInvoice(sessions)
-  const hasOpenRef = useRef(hasOpen)
-  hasOpenRef.current = hasOpen
   useEffect(() => pollWhileVisible(
     () => fetchRef.current(),
-    () => (hasOpenRef.current ? 15_000 : 60_000),
-  ), [])
-  // When something becomes open, check again within 15 s rather than waiting
-  // out a 60 s timer already running.
-  useEffect(() => {
-    if (!hasOpen) return
-    const t = setTimeout(() => {
-      if (document.visibilityState !== 'hidden') fetchRef.current()
-    }, 15_000)
-    return () => clearTimeout(t)
-  }, [hasOpen])
+    hasOpen ? 15_000 : 60_000,
+  ), [hasOpen])
 
   const handleApproveOrReject = useCallback((optimistic?: { id: string; status: SessionStatus }) => {
     if (optimistic) {

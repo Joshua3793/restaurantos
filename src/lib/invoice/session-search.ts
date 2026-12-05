@@ -4,6 +4,8 @@
 // purchase record. No prisma import here: these build `where` objects and shape
 // rows, so they are covered by vitest and safe to import from the client.
 
+import { prepDayKey } from '@/lib/prep-day'
+
 /** Statuses the header search returns: approved invoices, plus ones waiting in
  *  review so a reviewer can jump straight to one. */
 export const SEARCHABLE_INVOICE_STATUSES = ['APPROVED', 'REVIEW'] as const
@@ -60,11 +62,13 @@ export interface InvoiceSearchHit {
 const YMD = /^\d{4}-\d{2}-\d{2}/
 
 /** The invoice's own day as "YYYY-MM-DD": OCR date, else the resolved purchase
- *  date (stored as UTC midnight), else the day it was uploaded. */
+ *  date (a day marker stored as UTC midnight, so read in UTC), else the
+ *  restaurant day it was uploaded (an instant, so read on the restaurant clock —
+ *  an evening upload is still that day, not tomorrow's UTC date). */
 function invoiceDay(r: Pick<InvoiceSessionSearchRow, 'invoiceDate' | 'purchaseDate' | 'createdAt'>): string | null {
   if (r.invoiceDate && YMD.test(r.invoiceDate)) return r.invoiceDate.slice(0, 10)
-  const d = r.purchaseDate ?? r.createdAt
-  return d ? new Date(d).toISOString().slice(0, 10) : null
+  if (r.purchaseDate) return new Date(r.purchaseDate).toISOString().slice(0, 10)
+  return r.createdAt ? prepDayKey(new Date(r.createdAt)) : null
 }
 
 /** Shape one session row into a search hit that links to the invoice drawer. */

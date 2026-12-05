@@ -8,7 +8,7 @@ import { formatInvoiceDay } from '@/lib/invoices/format-day'
 import { useRc } from '@/contexts/RevenueCenterContext'
 import { setScopeParams } from '@/lib/scope-params'
 import type { HistoryStatus, HistorySort } from '@/lib/invoices/history-query'
-import { historyRefreshKey, reviewTabCount } from '@/lib/invoices/history-query'
+import { historyRefreshKey, reviewTabCount, reloadRequests, MAX_PAGE_SIZE } from '@/lib/invoices/history-query'
 
 // History is searched, filtered, sorted and paged on the server
 // (GET /api/invoices/sessions?view=history) — it never loads every invoice.
@@ -235,8 +235,8 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
     return () => clearTimeout(t)
   }, [search])
 
-  const queryFor = useCallback((pageNum: number) => {
-    const p = new URLSearchParams({ view: 'history', page: String(pageNum), pageSize: String(PAGE_SIZE) })
+  const queryFor = useCallback((pageNum: number, pageSize: number = PAGE_SIZE) => {
+    const p = new URLSearchParams({ view: 'history', page: String(pageNum), pageSize: String(pageSize) })
     setScopeParams(p, { activeKind, activeRcId, activeRc, activeLocationId })
     const { q, amount } = splitSearch(debounced)
     if (q) p.set('q', q)
@@ -279,11 +279,40 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
   const firstKey = useRef(true)
   const pageRef = useRef(page)
   pageRef.current = page
+  // ONE atomic reload: every page already shown comes back in as few requests
+  // as the server's page cap allows (one, up to 4 pages of 50), under a single
+  // request number, and the list is replaced once at the end. A newer load
+  // (another reload, a filter change, "Load more") drops this whole reload —
+  // two overlapping reloads can no longer splice their pages together.
   const reloadShown = useCallback(async () => {
-    const shown = pageRef.current
-    await loadPage(1, false)
-    for (let n = 2; n <= shown; n++) await loadPage(n, true)
-  }, [loadPage])
+    if (!scopeReady) return
+    const { want, requests } = reloadRequests(pageRef.current, PAGE_SIZE, MAX_PAGE_SIZE)
+    const seq = ++reqSeq.current
+    setLoading(true)
+    try {
+      const got: HistoryRow[] = []
+      const seen = new Set<string>()
+      let newTotal = 0
+      for (const r of requests) {
+        const res = await fetch(`/api/invoices/sessions?${queryFor(r.page, r.pageSize)}`, { cache: 'no-store' })
+        if (!res.ok) throw new Error(String(res.status))
+        const data = await res.json() as { sessions: HistoryRow[]; total: number; page: number }
+        if (seq !== reqSeq.current) return
+        for (const row of data.sessions) if (!seen.has(row.id)) { seen.add(row.id); got.push(row) }
+        newTotal = data.total
+        if (data.sessions.length < r.pageSize) break
+      }
+      const next = got.slice(0, want)
+      setRows(next)
+      setTotal(newTotal)
+      setPage(Math.max(1, Math.ceil(next.length / PAGE_SIZE)))
+      setLoadFailed(false)
+    } catch {
+      if (seq === reqSeq.current) setLoadFailed(true)
+    } finally {
+      if (seq === reqSeq.current) setLoading(false)
+    }
+  }, [queryFor, scopeReady])
   useEffect(() => {
     if (firstKey.current) { firstKey.current = false; return }
     void reloadShown()

@@ -45,8 +45,11 @@ describe('toInvoiceSearchHit', () => {
     expect(hit.invoiceDate).toBe('2026-12-03')
     expect(hit.total).toBeNull()
     const noPurchase = toInvoiceSearchHit({ ...base, supplier: null, supplierName: null, invoiceDate: 'garbage', purchaseDate: null })
-    expect(noPurchase.invoiceDate).toBe('2026-12-04')
+    // Uploaded 02:00 UTC on the 4th = 7 pm on the 3rd in the kitchen.
+    expect(noPurchase.invoiceDate).toBe('2026-12-03')
     expect(noPurchase.supplierName).toBe('Unknown supplier')
+    const morning = toInvoiceSearchHit({ ...base, invoiceDate: null, purchaseDate: null, createdAt: new Date('2026-12-04T18:00:00Z') })
+    expect(morning.invoiceDate).toBe('2026-12-04')
   })
 
   it('encodes the id in the link', () => {

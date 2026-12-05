@@ -7,6 +7,8 @@ import { unlinkedLineWhere } from '@/lib/invoice/unlinked-lines'
 
 export const dynamic = 'force-dynamic'
 
+const UNMATCHED_LIMIT = 50
+
 /**
  * GET /api/invoices/exceptions
  *
@@ -35,11 +37,15 @@ export async function GET(req: NextRequest) {
 
   const scopeWhere = (await scopeWhereFromParams(user, new URL(req.url).searchParams, { nullable: true })) as Prisma.InvoiceSessionWhereInput
 
-  const [unmatched, recentSessions] = await Promise.all([
+  // The list is capped; the count is not — it is the same rule and scope the
+  // Exceptions badge counts (api/invoices/kpis), so header and badge agree.
+  const unmatchedWhere: Prisma.InvoiceScanItemWhereInput =
+    { AND: [unlinkedLineWhere(), { session: { AND: [{ status: 'REVIEW' }, scopeWhere] } }] }
+  const [unmatched, unmatchedTotal, recentSessions] = await Promise.all([
     prisma.invoiceScanItem.findMany({
-      where: { AND: [unlinkedLineWhere(), { session: { AND: [{ status: 'REVIEW' }, scopeWhere] } }] },
+      where: unmatchedWhere,
       orderBy: [{ sessionId: 'asc' }, { id: 'asc' }],
-      take: 50,
+      take: UNMATCHED_LIMIT,
       select: {
         id: true,
         rawDescription: true,
@@ -50,6 +56,7 @@ export async function GET(req: NextRequest) {
         },
       },
     }),
+    prisma.invoiceScanItem.count({ where: unmatchedWhere }),
     prisma.invoiceSession.findMany({
       where: { AND: [{ invoiceNumber: { not: null }, supplierName: { not: null }, parentSessionId: null }, scopeWhere] },
       select: { id: true, supplierName: true, invoiceNumber: true, invoiceDate: true, total: true, status: true, createdAt: true },
@@ -95,8 +102,11 @@ export async function GET(req: NextRequest) {
         invoiceDate: u.session.invoiceDate,
       },
     })),
+    /** Every unlinked line, not just the first UNMATCHED_LIMIT listed. */
+    unmatchedTotal,
+    unmatchedLimit: UNMATCHED_LIMIT,
     duplicates,
-    totalCount: unmatched.length + duplicates.length,
+    totalCount: unmatchedTotal + duplicates.length,
   }, {
     headers: { 'Cache-Control': 'no-store' },
   })

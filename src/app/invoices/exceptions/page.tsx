@@ -27,6 +27,9 @@ interface DuplicateGroup {
 
 interface ExceptionsData {
   unmatched: UnmatchedRow[]
+  /** Every unlinked line (same number as the badge); `unmatched` lists the first `unmatchedLimit`. */
+  unmatchedTotal?: number
+  unmatchedLimit?: number
   duplicates: DuplicateGroup[]
   totalCount: number
 }
@@ -50,6 +53,8 @@ export default function ExceptionsPage() {
 
   const unmatched = data?.unmatched ?? []
   const dupes = data?.duplicates ?? []
+  const unmatchedTotal = data?.unmatchedTotal ?? unmatched.length
+  const unmatchedCapped = unmatchedTotal > unmatched.length
 
   return (
     <>
@@ -71,7 +76,8 @@ export default function ExceptionsPage() {
             {unmatched.length > 0 && (
               <section>
                 <h2 className="font-mono text-[11px] uppercase tracking-[0.04em] text-ink-3 mb-2">
-                  Lines not linked to an item · {unmatched.length}
+                  Lines not linked to an item · {unmatchedTotal}
+                  {unmatchedCapped && <span className="normal-case tracking-normal"> · showing first {unmatched.length}</span>}
                 </h2>
                 <div className="bg-paper border border-line rounded-[12px] overflow-hidden">
                   {unmatched.map(u => (

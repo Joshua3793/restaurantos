@@ -6,6 +6,8 @@ import { InboxSubNav } from '@/components/invoices/InboxSubNav'
 import { PageHead } from '@/components/layout/PageHead'
 import { formatCurrency } from '@/lib/utils'
 import { foodCostView, fmtAlertDate } from '@/lib/invoice/alert-format'
+import { useRc } from '@/contexts/RevenueCenterContext'
+import { setScopeParams } from '@/lib/scope-params'
 
 interface PriceAlert {
   id: string
@@ -55,12 +57,21 @@ export default function PriceAlertsPage() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [confirmAll, setConfirmAll] = useState(false)
 
+  const { activeKind, activeRcId, activeRc, activeLocationId, ready } = useRc()
+  const isDefault = !!activeRc?.isDefault
+
+  // The kitchen picked — the same scope params the "Price jumps" badge sends,
+  // so the badge number is the number of price jumps listed here.
   const load = useCallback(async () => {
+    if (!ready) return
+    const p = new URLSearchParams()
+    setScopeParams(p, { activeKind, activeRcId, activeRc: { isDefault }, activeLocationId })
+    const qs = p.toString()
     try {
-      const json: AlertsData = await fetch('/api/invoices/alerts', { cache: 'no-store' }).then(r => r.json())
+      const json: AlertsData = await fetch(`/api/invoices/alerts${qs ? `?${qs}` : ''}`, { cache: 'no-store' }).then(r => r.json())
       setData(json)
     } catch {}
-  }, [])
+  }, [ready, activeKind, activeRcId, isDefault, activeLocationId])
 
   useEffect(() => { load() }, [load])
 

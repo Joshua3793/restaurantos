@@ -8,6 +8,8 @@ import {
 import { SessionSummary, SessionStatus } from './types'
 import { batchSummary, batchTitle, batchNoun, canDiscardFromInbox, UPLOAD_NEVER_FINISHED, queueOrder } from '@/lib/invoices/inbox-items'
 import { formatInvoiceDay } from '@/lib/invoices/format-day'
+import { useRc } from '@/contexts/RevenueCenterContext'
+import { setScopeParams } from '@/lib/scope-params'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -100,15 +102,23 @@ export function InboxViewV2({ sessions, onSelectSession, onUploadClick, onScanCl
   const [confirmAll, setConfirmAll]     = useState(false)
   const [dismissingAll, setDismissingAll] = useState(false)
 
+  const { activeKind, activeRcId, activeRc, activeLocationId, ready } = useRc()
+  const isDefault = !!activeRc?.isDefault
+
+  // Same kitchen scope as the "Price jumps" badge, so the two numbers agree.
   const fetchAlerts = useCallback(async () => {
+    if (!ready) return
+    const p = new URLSearchParams()
+    setScopeParams(p, { activeKind, activeRcId, activeRc: { isDefault }, activeLocationId })
+    const qs = p.toString()
     try {
-      const data = await fetch('/api/invoices/alerts', { cache: 'no-store' }).then(r => r.ok ? r.json() : null)
+      const data = await fetch(`/api/invoices/alerts${qs ? `?${qs}` : ''}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null)
       if (data) {
         setPriceAlerts(data.priceAlerts ?? [])
         setRecipeAlerts(data.recipeAlerts ?? [])
       }
     } catch {}
-  }, [])
+  }, [ready, activeKind, activeRcId, isDefault, activeLocationId])
 
   useEffect(() => {
     fetchAlerts()

@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
         where: rcFilterWithDefault,
         orderBy: { createdAt: 'desc' },
         take: 10,
-        include: { _count: { select: { scanItems: true, priceAlerts: true } } },
+        include: { _count: { select: { scanItems: true, priceAlerts: { where: PRICE_JUMP_WHERE } } } },
       }),
       prisma.priceAlert.findMany({
         where: { acknowledged: false, ...PRICE_JUMP_WHERE },
