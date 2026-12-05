@@ -11,6 +11,7 @@ import {
   chipName, chipOrder, moveId, phaseCount,
   type CategoryTree, type EditItem, type EditStation, type EditView,
 } from '@/lib/checklists/edit-format'
+import { LineListEditor } from '@/components/checklists/edit/LineListEditor'
 import { linkStations, listsOf, phaseWord, readyBy, tidyUps, type TidyUp } from '@/lib/checklists/builder'
 import { StationChips } from '@/components/checklists/edit/StationChips'
 import { CategoryCard, type DragJob } from '@/components/checklists/edit/CategoryCard'
@@ -481,6 +482,7 @@ export default function ChecklistEditPage() {
                   )
                 })}
               </div>
+              {!station.isShared && <LineListEditor key={station.id} stationId={station.id} stationName={chipName(station)} />}
             </>
           )}
         </div>

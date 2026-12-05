@@ -40,7 +40,7 @@ export async function snapshotLineChecks(
   const groups = await templates(tx, stationId)
   const rows = phase === 'CLOSE'
     ? buildCloseLines(runId, groups)
-    : buildOpeningLines(runId, groups, await previousClose(tx, stationId, businessDate))
+    : buildOpeningLines(runId, groups, await previousClose(tx, stationId, businessDate).then(c => (c ? { status: c.status, lines: c.lineChecks } : null)))
   if (rows.length) await tx.lineCheck.createMany({ data: rows, skipDuplicates: true })
 }
 

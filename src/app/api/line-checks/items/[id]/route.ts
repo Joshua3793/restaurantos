@@ -1,0 +1,48 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { prisma } from '@/lib/prisma'
+import { requireSession } from '@/lib/auth'
+import { assertRcWritable } from '@/lib/rc-scope'
+import { parseName } from '@/lib/checklists/item-input'
+import { caught, fail, notFound, readBody } from '@/lib/checklists/edit-server'
+import { SETUP_ITEM_SELECT, groupWithStation, itemWithStation, optText } from '@/lib/line-check/setup-server'
+
+export const dynamic = 'force-dynamic'
+
+/**
+ * PATCH { name?, container?, par?, groupId?, isActive? } — edit an item, move it to
+ * another group of the same station, or remove it (soft). Open runs keep their copy.
+ */
+export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+  try {
+    const user = await requireSession('MANAGER')
+    const it = await itemWithStation(params.id)
+    if (!it) return notFound()
+    const rcId = it.group.station.revenueCenterId
+    await assertRcWritable(user, rcId)
+    const b = await readBody(req)
+    const data: { name?: string; container?: string | null; par?: string | null; groupId?: string; isActive?: boolean } = {}
+    if (b.name !== undefined) {
+      const n = parseName(b.name, 'Give the item a name')
+      if (!n.ok) return fail(400, n.error)
+      data.name = n.name
+    }
+    const container = optText(b.container)
+    const par = optText(b.par)
+    if (container === false || par === false) return fail(400, 'Keep container and par short')
+    if (container !== undefined) data.container = container
+    if (par !== undefined) data.par = par
+    if (b.groupId !== undefined) {
+      const g = typeof b.groupId === 'string' ? await groupWithStation(b.groupId) : null
+      if (!g || g.station.revenueCenterId !== rcId) return fail(400, 'Unknown group')
+      data.groupId = g.id
+    }
+    if (b.isActive !== undefined) {
+      if (typeof b.isActive !== 'boolean') return fail(400, 'isActive must be true or false')
+      data.isActive = b.isActive
+    }
+    const item = await prisma.lineItem.update({ where: { id: it.id }, data, select: SETUP_ITEM_SELECT })
+    return NextResponse.json({ item })
+  } catch (e) {
+    return caught(e, 'PATCH /api/line-checks/items/[id]')
+  }
+}
