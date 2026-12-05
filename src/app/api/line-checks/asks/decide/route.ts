@@ -39,16 +39,21 @@ export async function POST(req: NextRequest) {
       if (ids.some(id => !on.has(id))) {
         return NextResponse.json({ error: 'Switched off Production — switch it on in the item first' }, { status: 409 })
       }
-      for (const id of ids) await putOnDraft(id)
+      // One item at a time, recorded as it lands: if one fails, the ones already on
+      // the draft say ADDED and only the rest stay waiting.
+      for (const id of ids) {
+        await putOnDraft(id)
+        await prisma.lineCheck.updateMany({
+          where: { id: { in: lines.filter(l => l.prepItemId === id).map(l => l.id) } },
+          data: { askStatus: 'ADDED', askById: who.id, askByName: who.name, askAt: new Date(), askNote: null },
+        })
+      }
+    } else {
+      await prisma.lineCheck.updateMany({
+        where: { id: { in: lines.map(l => l.id) } },
+        data: { askStatus: 'DECLINED', askById: who.id, askByName: who.name, askAt: new Date(), askNote: note },
+      })
     }
-    await prisma.lineCheck.updateMany({
-      where: { id: { in: lines.map(l => l.id) } },
-      data: {
-        askStatus: decision === 'ADD' ? 'ADDED' : 'DECLINED',
-        askById: who.id, askByName: who.name, askAt: new Date(),
-        askNote: decision === 'DECLINE' ? note : null,
-      },
-    })
     return NextResponse.json({ ok: true, count: lines.length })
   } catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })

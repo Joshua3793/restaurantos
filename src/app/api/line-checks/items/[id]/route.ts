@@ -33,7 +33,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (par !== undefined) data.par = par
     if (b.groupId !== undefined) {
       const g = typeof b.groupId === 'string' ? await groupWithStation(b.groupId) : null
-      if (!g || g.station.revenueCenterId !== rcId) return fail(400, 'Unknown group')
+      if (!g || g.stationId !== it.group.stationId) return fail(400, 'Unknown group')
       data.groupId = g.id
     }
     if (b.isActive !== undefined) {

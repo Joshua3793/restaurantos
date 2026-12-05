@@ -66,11 +66,16 @@ export function LinePrep({ runIds, blocks, patchLine, reload, onError }: {
   const [busy, setBusy] = useState<Set<string>>(new Set())
   const mark = (id: string, on: boolean) => setBusy(s => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n })
 
+  // The newest tap on a line wins: an older answer (or failure) never paints over it.
+  const saveSeq = useRef<Record<string, number>>({})
   const save = async (line: LineView, body: Record<string, unknown>, optimistic: Partial<LineView>) => {
     if (body.onlyIfUnmarked && line.state !== null) return
+    const seq = (saveSeq.current[line.id] ?? 0) + 1
+    saveSeq.current[line.id] = seq
     patchLine({ ...line, ...optimistic })
     mark(line.id, true)
     const r = await send<{ line: LineView }>(`/api/line-checks/lines/${line.id}`, { method: 'PATCH', body: JSON.stringify(body) })
+    if (saveSeq.current[line.id] !== seq) { if (!r.ok) onError(r.error); return }
     mark(line.id, false)
     if (r.ok) patchLine(r.data.line)
     else { patchLine(line); onError(r.error) }

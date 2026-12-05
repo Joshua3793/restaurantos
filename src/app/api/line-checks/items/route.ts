@@ -32,8 +32,10 @@ export async function POST(req: NextRequest) {
 
     let picked: string | null = null
     if (prepItemId) {
-      const p = await prisma.prepItem.findUnique({ where: { id: prepItemId }, select: { id: true, name: true } })
+      const p = await prisma.prepItem.findUnique({ where: { id: prepItemId }, select: { id: true, name: true, revenueCenterId: true } })
       if (!p) return fail(400, 'That recipe is not on the prep list')
+      // This kitchen's recipes or shared ones (no kitchen) — never another kitchen's.
+      if (p.revenueCenterId && p.revenueCenterId !== g.station.revenueCenterId) return fail(400, 'That recipe belongs to another kitchen')
       picked = p.name
     } else if (inventoryItemId) {
       const v = await prisma.inventoryItem.findUnique({ where: { id: inventoryItemId }, select: { id: true, itemName: true } })
