@@ -70,7 +70,9 @@ export async function topUpLineChecks(runId: string): Promise<void> {
   if (!run || run.status === 'SIGNED') return
   const lines = run.lineChecks
   if (lines.length === 0) {
-    await snapshotLineChecks(prisma, run.id, run.stationId, run.phase, run.businessDate)
+    // Most stations have no Prep list: one count, not a full snapshot, on every load.
+    const items = await prisma.lineItem.count({ where: { isActive: true, group: { stationId: run.stationId, isActive: true } } })
+    if (items > 0) await snapshotLineChecks(prisma, run.id, run.stationId, run.phase, run.businessDate)
     return
   }
   if (run.phase !== 'OPEN') return
@@ -79,6 +81,11 @@ export async function topUpLineChecks(runId: string): Promise<void> {
   const prev = await previousClose(prisma, run.stationId, run.businessDate)
   if (openingMode(prev) !== 'FROM_CLOSE') return
   await prisma.$transaction(async tx => {
+    // A cook may have marked a line since the read above: then the list stays as it is.
+    const touched = await tx.lineCheck.count({
+      where: { runId: run.id, OR: [{ state: { not: null } }, { markedAt: { not: null } }, { doneAt: { not: null } }] },
+    })
+    if (touched > 0) return
     await tx.lineCheck.deleteMany({ where: { runId: run.id } })
     await snapshotLineChecks(tx, run.id, run.stationId, 'OPEN', run.businessDate)
   })

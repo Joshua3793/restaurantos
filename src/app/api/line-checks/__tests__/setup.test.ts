@@ -99,3 +99,23 @@ describe('GET /api/line-checks/setup', () => {
     expect(where.select.items.where).toEqual({ isActive: true })
   })
 })
+
+describe('setup stays inside one station and one kitchen', () => {
+  it('an item cannot be moved into another station’s group (same kitchen)', async () => {
+    m.itemFindFirst.mockResolvedValue({ id: 'i1', group: { stationId: 's1', station: { revenueCenterId: 'rc1' } } })
+    m.groupFindFirst.mockResolvedValue({ id: 'g9', stationId: 's2', station: { revenueCenterId: 'rc1' } })
+    const res = await item.PATCH(req({ groupId: 'g9' }), { params: { id: 'i1' } })
+    expect(res.status).toBe(400)
+    expect(m.itemUpdate).not.toHaveBeenCalled()
+  })
+  it('a recipe from another kitchen cannot be added', async () => {
+    m.prepFindUnique.mockResolvedValue({ id: 'p9', name: 'Bar syrup', revenueCenterId: 'rcBar' })
+    const res = await items.POST(req({ groupId: 'g1', prepItemId: 'p9' }))
+    expect(res.status).toBe(400)
+    expect(m.itemCreate).not.toHaveBeenCalled()
+  })
+  it('a shared recipe (no kitchen) can be added', async () => {
+    m.prepFindUnique.mockResolvedValue({ id: 'p8', name: 'Sourdough', revenueCenterId: null })
+    expect((await items.POST(req({ groupId: 'g1', prepItemId: 'p8' }))).status).toBe(201)
+  })
+})

@@ -64,12 +64,27 @@ describe('POST /api/line-checks/asks/decide', () => {
     const res = await post({ lineIds: ['l1', 'l2'], decision: 'ADD' })
     expect(res.status).toBe(200)
     expect(putOnDraft).toHaveBeenCalledTimes(2)
-    expect(updateMany.mock.calls[0][0]).toMatchObject({ where: { id: { in: ['l1', 'l2'] } }, data: { askStatus: 'ADDED', askByName: 'Chef Ana' } })
+    // One write per item, as each lands on the draft.
+    expect(updateMany.mock.calls.map(c => c[0].where.id.in)).toEqual([['l1'], ['l2']])
+    expect(updateMany.mock.calls[0][0]).toMatchObject({ data: { askStatus: 'ADDED', askByName: 'Chef Ana' } })
   })
   it('Not needed with a reason marks DECLINED with the note', async () => {
     findMany.mockResolvedValue([pending('l1', 'p1')])
     await post({ lineIds: ['l1'], decision: 'DECLINE', note: 'Enough in the walk-in' })
     expect(updateMany.mock.calls[0][0]).toMatchObject({ data: { askStatus: 'DECLINED', askNote: 'Enough in the walk-in' } })
+  })
+})
+
+describe('POST /api/line-checks/asks/decide — partial failure', () => {
+  it('Add all: an item that fails halfway leaves the earlier ones marked ADDED', async () => {
+    findMany.mockResolvedValue([pending('l1', 'p1'), pending('l2', 'p2')])
+    prepFind.mockResolvedValue([{ id: 'p1', prepEnabled: true }, { id: 'p2', prepEnabled: true }])
+    putOnDraft.mockResolvedValueOnce({ openLogId: null, revenueCenterId: 'rc1' }).mockRejectedValueOnce(new Error('gone'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await post({ lineIds: ['l1', 'l2'], decision: 'ADD' })
+    expect(res.status).toBe(500)
+    expect(updateMany).toHaveBeenCalledTimes(1)
+    expect(updateMany.mock.calls[0][0]).toMatchObject({ where: { id: { in: ['l1'] } }, data: { askStatus: 'ADDED' } })
   })
 })
 

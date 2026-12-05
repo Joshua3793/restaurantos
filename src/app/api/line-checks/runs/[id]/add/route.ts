@@ -29,22 +29,29 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const item = typeof body?.lineItemId === 'string'
       ? await prisma.lineItem.findFirst({
         where: { id: body.lineItemId, isActive: true, group: { stationId: run.stationId } },
-        select: { id: true, name: true, prepItemId: true, container: true, par: true, group: { select: { name: true, sortOrder: true } } },
+        select: { id: true, name: true, prepItemId: true, container: true, par: true, groupId: true, group: { select: { name: true, sortOrder: true } } },
       })
       : null
     if (!item) return NextResponse.json({ error: 'Unknown item' }, { status: 400 })
     if (!canMark(item, state)) return NextResponse.json({ error: 'Only recipe items can go to Production' }, { status: 400 })
     const who = await whoOf(user)
+    // Same group order as the snapshot: the group's place among the station's active groups.
+    const groups = await prisma.lineGroup.findMany({ where: { stationId: run.stationId, isActive: true }, orderBy: { sortOrder: 'asc' }, select: { id: true } })
+    const groupOrder = Math.max(0, groups.findIndex(g => g.id === item.groupId))
+    const existing = await prisma.lineCheck.findUnique({
+      where: { runId_lineItemId: { runId: run.id, lineItemId: item.id } },
+      select: { prepItemId: true, state: true, askStatus: true },
+    })
     const saved = await prisma.$transaction(async tx => {
       const row = await tx.lineCheck.upsert({
         where: { runId_lineItemId: { runId: run.id, lineItemId: item.id } },
         create: {
-          runId: run.id, lineItemId: item.id, groupName: item.group.name, groupOrder: item.group.sortOrder, name: item.name,
+          runId: run.id, lineItemId: item.id, groupName: item.group.name, groupOrder, name: item.name,
           prepItemId: item.prepItemId, container: item.container, par: item.par, sortOrder: 1000 + run._count.lineChecks,
           state, markedById: who.id, markedByName: who.name, markedAt: new Date(),
           askStatus: nextAsk({ prepItemId: item.prepItemId, state: null, askStatus: null }, state),
         },
-        update: { state, markedById: who.id, markedByName: who.name, markedAt: new Date() },
+        update: { state, markedById: who.id, markedByName: who.name, markedAt: new Date(), askStatus: nextAsk(existing ?? { prepItemId: item.prepItemId, state: null, askStatus: null }, state) },
       })
       await syncLineUrgentItem(tx, { line: { id: row.id, lineItemId: row.lineItemId, name: row.name, state: row.state, doneAt: row.doneAt }, station: run.station, who })
       return row
