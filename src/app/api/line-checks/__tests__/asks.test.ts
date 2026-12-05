@@ -1,0 +1,87 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { NextRequest } from 'next/server'
+
+class MockAuthError extends Error {
+  constructor(public readonly status: 401 | 403, message: string) { super(message); this.name = 'AuthError' }
+}
+
+const requireSession = vi.fn(async (min?: string) => {
+  if (min === 'LEAD' && role === 'STAFF') throw new MockAuthError(403, 'Forbidden')
+  return { id: 'u1', name: 'Chef Ana', email: 'a@x.ca', role, isActive: true }
+})
+let role = 'LEAD'
+const findMany = vi.fn()
+const updateMany = vi.fn(async (..._a: unknown[]) => ({ count: 1 }))
+const prepFind = vi.fn()
+const prepUpdate = vi.fn()
+const putOnDraft = vi.fn(async (..._a: unknown[]) => ({ openLogId: null, revenueCenterId: 'rc1' }))
+
+vi.mock('@/lib/prisma', () => ({
+  prisma: {
+    lineCheck: { findMany: (...a: unknown[]) => findMany(...a), updateMany: (...a: unknown[]) => updateMany(...a) },
+    prepItem: { findMany: (...a: unknown[]) => prepFind(...a), update: (...a: unknown[]) => prepUpdate(...a) },
+  },
+}))
+vi.mock('@/lib/auth', () => ({ requireSession: (...a: unknown[]) => requireSession(...(a as [string?])), AuthError: MockAuthError }))
+vi.mock('@/lib/rc-scope', () => ({ assertRcWritable: async () => {} }))
+vi.mock('@/lib/checklists/who', () => ({ whoOf: async () => ({ id: 'u1', name: 'Chef Ana' }) }))
+vi.mock('@/lib/prep-draft', () => ({ putOnDraft: (...a: unknown[]) => putOnDraft(...a) }))
+
+const decide = await import('../asks/decide/route')
+const asks = await import('../asks/route')
+const req = (body: unknown) => ({ json: async () => body }) as unknown as NextRequest
+const post = (body: unknown) => decide.POST(req(body))
+
+const pending = (id: string, prepItemId: string | null, over: Record<string, unknown> = {}) => ({
+  id, name: `Item ${id}`, prepItemId, state: 'PREP', askStatus: 'PENDING', markedByName: 'Leo', markedAt: new Date('2026-12-05T06:00:00Z'),
+  run: { businessDate: '2026-12-04', phase: 'CLOSE', station: { name: 'Grill', revenueCenterId: 'rc1' } }, ...over,
+})
+
+beforeEach(() => { vi.clearAllMocks(); role = 'LEAD' })
+
+describe('POST /api/line-checks/asks/decide', () => {
+  it('a cook (STAFF) cannot decide (403)', async () => {
+    role = 'STAFF'
+    expect((await post({ lineIds: ['l1'], decision: 'ADD' })).status).toBe(403)
+  })
+  it('Not needed without a reason is a 400', async () => {
+    expect((await post({ lineIds: ['l1'], decision: 'DECLINE', note: '  ' })).status).toBe(400)
+    expect(updateMany).not.toHaveBeenCalled()
+  })
+  it('Add on an item switched off Production is a 409 and never switches it on', async () => {
+    findMany.mockResolvedValue([pending('l1', 'p1')])
+    prepFind.mockResolvedValue([{ id: 'p1', prepEnabled: false }])
+    const res = await post({ lineIds: ['l1'], decision: 'ADD' })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('Switched off Production — switch it on in the item first')
+    expect(putOnDraft).not.toHaveBeenCalled()
+    expect(prepUpdate).not.toHaveBeenCalled()
+  })
+  it('Add puts each item on the draft once and marks the asks ADDED', async () => {
+    findMany.mockResolvedValue([pending('l1', 'p1'), pending('l2', 'p2')])
+    prepFind.mockResolvedValue([{ id: 'p1', prepEnabled: true }, { id: 'p2', prepEnabled: true }])
+    const res = await post({ lineIds: ['l1', 'l2'], decision: 'ADD' })
+    expect(res.status).toBe(200)
+    expect(putOnDraft).toHaveBeenCalledTimes(2)
+    expect(updateMany.mock.calls[0][0]).toMatchObject({ where: { id: { in: ['l1', 'l2'] } }, data: { askStatus: 'ADDED', askByName: 'Chef Ana' } })
+  })
+  it('Not needed with a reason marks DECLINED with the note', async () => {
+    findMany.mockResolvedValue([pending('l1', 'p1')])
+    await post({ lineIds: ['l1'], decision: 'DECLINE', note: 'Enough in the walk-in' })
+    expect(updateMany.mock.calls[0][0]).toMatchObject({ data: { askStatus: 'DECLINED', askNote: 'Enough in the walk-in' } })
+  })
+})
+
+describe('GET /api/line-checks/asks', () => {
+  it('asks only pending recipe lines, 911 first', async () => {
+    findMany.mockResolvedValue([pending('l1', 'p1'), pending('l2', 'p2', { state: 'URGENT' })])
+    prepFind.mockResolvedValue([{ id: 'p1', prepEnabled: true, isOnList: false }, { id: 'p2', prepEnabled: true, isOnList: true }])
+    const res = await asks.GET({ nextUrl: new URL('http://x/api/line-checks/asks?rcId=rc1') } as unknown as NextRequest)
+    const d = await res.json()
+    const where = findMany.mock.calls[0][0].where
+    expect(where).toMatchObject({ askStatus: 'PENDING', prepItemId: { not: null } })
+    expect(d.urgent.map((a: { lineId: string }) => a.lineId)).toEqual(['l2'])
+    expect(d.urgent[0].onDraft).toBe(true)
+    expect(d.prep.map((a: { lineId: string }) => a.lineId)).toEqual(['l1'])
+  })
+})

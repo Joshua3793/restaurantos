@@ -1,4 +1,5 @@
 'use client'
+import { LineAsks } from '@/components/prep/planner/LineAsks'
 import { useEffect, useState, useCallback, useMemo, useRef, memo } from 'react'
 import { useDrawer } from '@/contexts/DrawerContext'
 import { useRouter } from 'next/navigation'
@@ -2111,6 +2112,10 @@ export default function PrepPage() {
             />
           )}
         </div>
+      )}
+
+      {viewMode === 'smartprep' && activeRcId && !loading && (
+        <LineAsks rcId={activeRcId} canDecide={canSwitch} onChanged={() => load(true)} />
       )}
 
       {/* ══════════════════════════════════════════════════════
