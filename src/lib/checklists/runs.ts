@@ -4,6 +4,13 @@ import { prisma } from '@/lib/prisma'
 import type { Phase } from './rules'
 import { snapshotLines } from './snapshot'
 import { sharedState } from './links'
+import { topUpLineChecks } from '@/lib/line-check/snapshot'
+
+/** The station's Prep list for a run. A failure is logged, never thrown: the checklist must load. */
+async function lineListSafely(runId: string): Promise<void> {
+  try { await topUpLineChecks(runId) }
+  catch (e) { console.error('[checklists] station line list not built', runId, e) }
+}
 
 type RunKey = { stationId: string; phase: Phase; businessDate: string }
 const keyWhere = (k: RunKey) => ({ stationId_phase_businessDate: k })
@@ -26,7 +33,10 @@ export async function ensureRun(
   const key: RunKey = { stationId, phase, businessDate }
 
   const existing = await prisma.checklistRun.findUnique({ where: keyWhere(key), select: { id: true } })
-  if (existing) return { id: existing.id, created: false }
+  if (existing) {
+    await lineListSafely(existing.id)
+    return { id: existing.id, created: false }
+  }
 
   // Read the template outside the transaction; only the two writes need to be atomic.
   const categories = await prisma.checklistCategory.findMany({
@@ -55,6 +65,9 @@ export async function ensureRun(
       await catchUpSharedLines(tx, run.id, phase, businessDate, lines.map(l => l.linkId))
       return run.id
     })
+    // The station's Prep list is built after the run commits (a run with no
+    // line rows yet gets them here), so it can never take the checklist down.
+    await lineListSafely(runId)
     return { id: runId, created: true }
   } catch (e) {
     if (!(e instanceof Prisma.PrismaClientKnownRequestError) || e.code !== 'P2002') throw e

@@ -1,0 +1,58 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { prisma } from '@/lib/prisma'
+import { requireSession, AuthError } from '@/lib/auth'
+import { assertRcWritable } from '@/lib/rc-scope'
+import { whoOf } from '@/lib/checklists/who'
+import { putOnDraft } from '@/lib/prep-draft'
+
+export const dynamic = 'force-dynamic'
+
+/**
+ * POST { lineIds, decision: 'ADD' | 'DECLINE', note? } — the chef answers line asks.
+ * ADD puts each item on the Production draft; DECLINE needs a reason, which the
+ * station sees. An item switched off Production is never switched back on here.
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const user = await requireSession('LEAD')
+    const body = await req.json().catch(() => null)
+    const lineIds: string[] = Array.isArray(body?.lineIds) ? body.lineIds.filter((x: unknown): x is string => typeof x === 'string') : []
+    const decision = body?.decision
+    if (lineIds.length === 0 || (decision !== 'ADD' && decision !== 'DECLINE')) {
+      return NextResponse.json({ error: 'Pick the asks and Add or Not needed' }, { status: 400 })
+    }
+    const note = typeof body?.note === 'string' ? body.note.trim() : ''
+    if (decision === 'DECLINE' && !note) return NextResponse.json({ error: 'Say why it is not needed' }, { status: 400 })
+
+    const lines = await prisma.lineCheck.findMany({
+      where: { id: { in: lineIds }, askStatus: 'PENDING', prepItemId: { not: null } },
+      select: { id: true, prepItemId: true, run: { select: { station: { select: { revenueCenterId: true } } } } },
+    })
+    if (lines.length === 0) return NextResponse.json({ error: 'Already answered' }, { status: 409 })
+    for (const rc of new Set(lines.map(l => l.run.station.revenueCenterId))) await assertRcWritable(user, rc)
+
+    const who = await whoOf(user)
+    if (decision === 'ADD') {
+      const ids = Array.from(new Set(lines.map(l => l.prepItemId as string)))
+      const items = await prisma.prepItem.findMany({ where: { id: { in: ids } }, select: { id: true, prepEnabled: true } })
+      const on = new Set(items.filter(i => i.prepEnabled).map(i => i.id))
+      if (ids.some(id => !on.has(id))) {
+        return NextResponse.json({ error: 'Switched off Production — switch it on in the item first' }, { status: 409 })
+      }
+      for (const id of ids) await putOnDraft(id)
+    }
+    await prisma.lineCheck.updateMany({
+      where: { id: { in: lines.map(l => l.id) } },
+      data: {
+        askStatus: decision === 'ADD' ? 'ADDED' : 'DECLINED',
+        askById: who.id, askByName: who.name, askAt: new Date(),
+        askNote: decision === 'DECLINE' ? note : null,
+      },
+    })
+    return NextResponse.json({ ok: true, count: lines.length })
+  } catch (e) {
+    if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
+    console.error('[line-checks/asks/decide]', e)
+    return NextResponse.json({ error: 'Could not save — try again.' }, { status: 500 })
+  }
+}

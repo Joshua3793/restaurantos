@@ -5,6 +5,7 @@ import { assertRcWritable } from '@/lib/rc-scope'
 import { canSignOff, runProgress } from '@/lib/checklists/rules'
 import { loadRunView } from '@/lib/checklists/runs'
 import { whoOf } from '@/lib/checklists/who'
+import { leftToCheckText } from '@/lib/line-check/rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,6 +24,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       include: {
         station: { select: { revenueCenterId: true, isShared: true } },
         lines: { select: { status: true, isBlocker: true } },
+        lineChecks: { select: { state: true } },
       },
     })
     if (!run) return NextResponse.json({ error: 'Run not found' }, { status: 404 })
@@ -39,6 +41,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       const error = run.phase === 'OPEN' ? `${n} before-doors job${s} left` : `${n} job${s} left before you leave`
       return NextResponse.json({ error }, { status: 409 })
     }
+
+    // The Prep tab: every station line marked (closing, or the full check at opening).
+    const unmarked = (run.lineChecks ?? []).filter(l => l.state === null).length
+    if (unmarked > 0) return NextResponse.json({ error: leftToCheckText(unmarked) }, { status: 409 })
 
     const body = await req.json().catch(() => null)
     let handoverNote: string | null | undefined

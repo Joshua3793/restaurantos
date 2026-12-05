@@ -2,6 +2,7 @@
 // stock, phones) into the Inbox for one kitchen. Each alert opens when its
 // condition appears, clears itself when it goes, and reopens if it comes back.
 // Throttled to once a minute per kitchen; never throws to the caller.
+import { lastClosedNight } from '@/lib/line-check/rules'
 import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
@@ -214,6 +215,25 @@ function loaders(rcId: string | null, now: Date): Loaders {
           id: s.id, name: s.name, revenueCenterId: rcId,
           hasRun: started.has(s.id), jobCount: counts.get(s.id) ?? 0,
         })),
+      }
+    },
+    missedClose: async () => {
+      // Last night's close, as the opening sees it. Only stations with a Prep
+      // list; an unsigned close that has checklist jobs is close-unsigned's.
+      const businessDate = lastClosedNight(now)
+      const stations = await prisma.checklistStation.findMany({
+        where: { revenueCenterId: rcId, isActive: true, isShared: false, lineGroups: { some: { isActive: true, items: { some: { isActive: true } } } } },
+        select: { id: true, name: true },
+      })
+      if (stations.length === 0) return { businessDate, list: [] }
+      const runs = await prisma.checklistRun.findMany({
+        where: { stationId: { in: stations.map(s => s.id) }, phase: 'CLOSE', businessDate },
+        select: { stationId: true, status: true, _count: { select: { lines: true } } },
+      })
+      const covered = new Set(runs.filter(r => r.status === 'SIGNED' || r._count.lines > 0).map(r => r.stationId))
+      return {
+        businessDate,
+        list: stations.filter(s => !covered.has(s.id)).map(s => ({ stationId: s.id, stationName: s.name, revenueCenterId: rcId })),
       }
     },
     closeRuns: async () => {

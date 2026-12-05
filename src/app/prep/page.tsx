@@ -1,4 +1,5 @@
 'use client'
+import { LineAsks } from '@/components/prep/planner/LineAsks'
 import { useEffect, useState, useCallback, useMemo, useRef, memo } from 'react'
 import { useDrawer } from '@/contexts/DrawerContext'
 import { useRouter } from 'next/navigation'
@@ -1851,7 +1852,7 @@ export default function PrepPage() {
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h1 className="text-xl font-bold text-ink flex items-center gap-1.5">
-              <ChefHat size={20} className="text-gold" /> Prep List
+              <ChefHat size={20} className="text-gold" /> Production
             </h1>
             <p className="text-[11.5px] text-ink-3 mt-0.5 flex items-center gap-1.5 flex-wrap">
               <span>{hydrated ? new Date(nowMs).toLocaleDateString('en-US', { timeZone: RESTAURANT_TZ, weekday: 'short', month: 'short', day: 'numeric' }) : '\u00a0'}</span>
@@ -1970,7 +1971,7 @@ export default function PrepPage() {
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
               Today / Prep
             </p>
-            <h1 className={`${viewMode === 'smartprep' ? 'text-[26px] mb-1' : 'text-[34px] mb-1.5'} font-semibold tracking-[-0.04em] leading-none text-ink`}>Prep list</h1>
+            <h1 className={`${viewMode === 'smartprep' ? 'text-[26px] mb-1' : 'text-[34px] mb-1.5'} font-semibold tracking-[-0.04em] leading-none text-ink`}>Production</h1>
             <p className="text-[13.5px] text-ink-3 tracking-[-0.005em]">
               {hydrated ? new Date(nowMs).toLocaleDateString('en-US', { timeZone: RESTAURANT_TZ, weekday: 'long', month: 'long', day: 'numeric' }) : '\u00a0'}
               {svcHeaderNode}
@@ -2111,6 +2112,10 @@ export default function PrepPage() {
             />
           )}
         </div>
+      )}
+
+      {viewMode === 'smartprep' && activeRcId && !loading && (
+        <LineAsks rcId={activeRcId} canDecide={canSwitch} onChanged={() => load(true)} />
       )}
 
       {/* ══════════════════════════════════════════════════════

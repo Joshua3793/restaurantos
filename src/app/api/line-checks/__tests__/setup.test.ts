@@ -1,0 +1,101 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { NextRequest } from 'next/server'
+
+class MockAuthError extends Error {
+  constructor(public readonly status: 401 | 403, message: string) {
+    super(message)
+    this.name = 'AuthError'
+  }
+}
+
+const requireSession = vi.fn(async (_min?: string) => ({ id: 'u1', name: 'Mia', email: 'm@x.ca', role: 'MANAGER', isActive: true }))
+const assertRcWritable = vi.fn(async (..._a: unknown[]) => {})
+
+const m = {
+  groupFindFirst: vi.fn(),
+  groupFindMany: vi.fn(),
+  itemFindFirst: vi.fn(),
+  itemAggregate: vi.fn(async () => ({ _max: { sortOrder: 2 } })),
+  itemCreate: vi.fn(async (a: { data: Record<string, unknown> }) => ({ id: 'n1', ...a.data })),
+  itemUpdate: vi.fn(async (a: { data: Record<string, unknown> }) => ({ id: 'i1', ...a.data })),
+  prepFindUnique: vi.fn(),
+  invFindUnique: vi.fn(),
+}
+const pass = (fn: (...a: unknown[]) => unknown) => (...a: unknown[]) => fn(...a)
+
+vi.mock('@/lib/prisma', () => ({
+  prisma: {
+    lineGroup: { findFirst: pass(m.groupFindFirst), findMany: pass(m.groupFindMany) },
+    lineItem: {
+      findFirst: pass(m.itemFindFirst), aggregate: pass(m.itemAggregate),
+      create: pass(m.itemCreate), update: pass(m.itemUpdate),
+    },
+    prepItem: { findUnique: pass(m.prepFindUnique) },
+    inventoryItem: { findUnique: pass(m.invFindUnique) },
+    checklistStation: { findFirst: async () => ({ id: 's1', revenueCenterId: 'rc1' }) },
+  },
+}))
+vi.mock('@/lib/auth', () => ({
+  requireSession: (...a: unknown[]) => requireSession(...(a as [string?])),
+  AuthError: MockAuthError,
+}))
+vi.mock('@/lib/rc-scope', () => ({
+  assertRcWritable: (...a: unknown[]) => assertRcWritable(...a),
+  isRcInScope: async () => true,
+}))
+
+const items = await import('../items/route')
+const item = await import('../items/[id]/route')
+const setup = await import('../setup/route')
+
+const req = (body: unknown, url = 'http://x/api/line-checks/items') =>
+  ({ json: async () => body, url, nextUrl: new URL(url) }) as unknown as NextRequest
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  m.groupFindFirst.mockResolvedValue({ id: 'g1', stationId: 's1', station: { revenueCenterId: 'rc1' } })
+})
+
+describe('POST /api/line-checks/items', () => {
+  it('a cook cannot build lists (403)', async () => {
+    requireSession.mockRejectedValueOnce(new MockAuthError(403, 'Managers only'))
+    const res = await items.POST(req({ groupId: 'g1', name: 'Salt' }))
+    expect(res.status).toBe(403)
+  })
+  it('refuses a recipe and an inventory pick at once (400)', async () => {
+    const res = await items.POST(req({ groupId: 'g1', prepItemId: 'p1', inventoryItemId: 'v1' }))
+    expect(res.status).toBe(400)
+    expect(m.itemCreate).not.toHaveBeenCalled()
+  })
+  it('a recipe pick stores prepItemId and takes its name', async () => {
+    m.prepFindUnique.mockResolvedValue({ id: 'p1', name: 'Hollandaise' })
+    const res = await items.POST(req({ groupId: 'g1', prepItemId: 'p1', container: 'squeeze bottle', par: '2' }))
+    expect(res.status).toBe(201)
+    const data = m.itemCreate.mock.calls[0][0].data
+    expect(data).toMatchObject({ groupId: 'g1', prepItemId: 'p1', name: 'Hollandaise', container: 'squeeze bottle', par: '2', sortOrder: 3 })
+  })
+  it('a bare name is a used-as-is item', async () => {
+    const res = await items.POST(req({ groupId: 'g1', name: '  Flaky salt ' }))
+    expect(res.status).toBe(201)
+    expect(m.itemCreate.mock.calls[0][0].data).toMatchObject({ name: 'Flaky salt', prepItemId: null, inventoryItemId: null })
+  })
+})
+
+describe('PATCH /api/line-checks/items/[id]', () => {
+  it('isActive false soft-removes the item', async () => {
+    m.itemFindFirst.mockResolvedValue({ id: 'i1', group: { station: { revenueCenterId: 'rc1' } } })
+    const res = await item.PATCH(req({ isActive: false }), { params: { id: 'i1' } })
+    expect(res.status).toBe(200)
+    expect(m.itemUpdate.mock.calls[0][0].data).toEqual({ isActive: false })
+  })
+})
+
+describe('GET /api/line-checks/setup', () => {
+  it('lists only active groups and items', async () => {
+    m.groupFindMany.mockResolvedValue([])
+    await setup.GET(req(null, 'http://x/api/line-checks/setup?stationId=s1'))
+    const where = m.groupFindMany.mock.calls[0][0]
+    expect(where.where).toMatchObject({ stationId: 's1', isActive: true })
+    expect(where.select.items.where).toEqual({ isActive: true })
+  })
+})

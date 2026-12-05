@@ -31,6 +31,11 @@ vi.mock('@/lib/prisma', () => ({
     $transaction: (...a: unknown[]) => transaction(...a),
   },
 }))
+const topUp = vi.fn(async (..._a: unknown[]) => {})
+vi.mock('@/lib/line-check/snapshot', () => ({
+  snapshotLineChecks: async () => {},
+  topUpLineChecks: (...a: unknown[]) => topUp(...a),
+}))
 vi.mock('@prisma/client', () => ({
   Prisma: { PrismaClientKnownRequestError: MockPrismaClientKnownRequestError },
 }))
@@ -104,6 +109,13 @@ describe('ensureRun — a job on several lists', () => {
 })
 
 describe('ensureRun', () => {
+  it('the checklist still loads when the station line list cannot be built', async () => {
+    runFindUnique.mockResolvedValue({ id: 'r1' })
+    topUp.mockRejectedValueOnce(new Error('relation "LineCheck" does not exist'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(ensureRun('s1', 'OPEN', '2026-10-28')).resolves.toEqual({ id: 'r1', created: false })
+  })
+
   it('creates the run and snapshots lines when none exists', async () => {
     runFindUnique.mockResolvedValue(null)
     runUpsert.mockResolvedValue({ id: 'r1' })

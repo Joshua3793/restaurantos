@@ -8,6 +8,7 @@ import { useToast } from '@/components/Toast'
 import { atLeast } from '@/lib/roles'
 import { inRange, minusDays, pacificHHMM, runProgress, sharedRunComplete, shiftBusinessDate, type Phase } from '@/lib/checklists/rules'
 import { historyCsv, type HistoryRun } from '@/lib/checklists/history-csv'
+import { lineCountsText } from '@/lib/line-check/rules'
 import type { HistoryDay, HistoryPeople, HistoryView } from '@/lib/checklists/history-types'
 import type { LineView } from '@/lib/checklists/runs'
 import { firstName, fmtReading, unitOf } from '@/components/checklists/LineRow'
@@ -222,6 +223,7 @@ function RunRow({ r, open, onToggle }: { r: HistoryRun; open: boolean; onToggle:
         <span className="flex-1 min-w-0 flex flex-col gap-0.5">
           <span className="text-[14.5px] font-semibold tracking-[-0.015em]">{r.stationName}{crew ? ` · ${crew}` : ''}</span>
           <span className="font-mono text-[10.5px] text-ink-3">{runSummary(r)}</span>
+          {r.lineCounts && <span className="font-mono text-[10.5px] text-ink-3">Prep: {lineCountsText(r.lineCounts)}</span>}
         </span>
         <span className={`flex-none font-mono text-[10px] font-medium px-[9px] py-[3px] rounded-full whitespace-nowrap ${done ? 'bg-green-soft text-green-text' : 'bg-red-soft text-red-text'}`}>
           {r.isShared ? (done ? 'DONE' : 'NOT DONE') : done ? 'SIGNED' : 'NOT SIGNED'}

@@ -1313,6 +1313,7 @@ model ChecklistStation {
   revenueCenter   RevenueCenter       @relation("ChecklistStationRC", fields: [revenueCenterId], references: [id])
   categories      ChecklistCategory[]
   runs            ChecklistRun[]
+  lineGroups      LineGroup[]
 
   @@index([revenueCenterId, isActive])
 }
@@ -1377,6 +1378,7 @@ model ChecklistRun {
   station         ChecklistStation   @relation(fields: [stationId], references: [id], onDelete: Cascade)
   lines           ChecklistRunLine[]
   crew            ChecklistRunCrew[]
+  lineChecks      LineCheck[]
 
   @@unique([stationId, phase, businessDate])
   @@index([businessDate])
@@ -1434,6 +1436,88 @@ model ChecklistRunCrew {
   @@index([userId])
 }
 
+
+// ─────────────────────────── STATION LINE LIST ───────────────────────────
+// What a station holds (setup) and its state per run (closing marks, opening
+// ticks). A day's line state rides the station's ChecklistRun, so one sign-off
+// covers the Prep tab and the Checklist tab. prepItemId set = a recipe item
+// (may go to Production); null = used as is. Plain columns, no FKs, so history
+// survives a deleted recipe or item.
+
+enum LineState {
+  PAR
+  BACKUP
+  PREP
+  URGENT
+}
+
+enum LineAskStatus {
+  PENDING
+  ADDED
+  DECLINED
+}
+
+model LineGroup {
+  id        String           @id @default(uuid())
+  stationId String
+  name      String
+  sortOrder Int              @default(0)
+  isActive  Boolean          @default(true)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  station   ChecklistStation @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  items     LineItem[]
+
+  @@index([stationId, isActive])
+}
+
+model LineItem {
+  id              String    @id @default(uuid())
+  groupId         String
+  name            String
+  prepItemId      String?
+  inventoryItemId String?
+  container       String?
+  par             String?
+  sortOrder       Int       @default(0)
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  group           LineGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, isActive])
+}
+
+model LineCheck {
+  id           String         @id @default(uuid())
+  runId        String
+  lineItemId   String?
+  groupName    String
+  groupOrder   Int            @default(0)
+  name         String
+  prepItemId   String?
+  container    String?
+  par          String?
+  sortOrder    Int
+  state        LineState?
+  markedById   String?
+  markedByName String?
+  markedAt     DateTime?
+  doneById     String?
+  doneByName   String?
+  doneAt       DateTime?
+  askStatus    LineAskStatus?
+  askById      String?
+  askByName    String?
+  askAt        DateTime?
+  askNote      String?
+  updatedAt    DateTime       @updatedAt
+  run          ChecklistRun   @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, lineItemId])
+  @@index([runId])
+  @@index([askStatus])
+}
 
 // ─────────────────────────── TIP PAYOUTS ───────────────────────────
 // One tip pool run = one TipPeriod. Daily net sales are NOT stored on the
