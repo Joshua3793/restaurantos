@@ -25,12 +25,14 @@ export function useLineBlocks(runIds: string[]) {
   const [blocks, setBlocks] = useState<Record<string, LineBlock>>({})
   const [loaded, setLoaded] = useState(false)
   const key = runIds.join(',')
-  const seq = useRef(0)
+  // A load lands if it is still for the runs on screen (an older one for other
+  // runs is dropped; a newer one for the same runs never cancels it).
+  const current = useRef(key)
+  current.current = key
   const load = useCallback(async () => {
-    const my = ++seq.current
     const ids = key ? key.split(',') : []
     const got = await Promise.all(ids.map(id => send<{ block: LineBlock }>(`/api/line-checks/runs/${id}`)))
-    if (my !== seq.current) return
+    if (current.current !== key) return
     const next: Record<string, LineBlock> = {}
     got.forEach(r => { if (r.ok && r.data.block) next[r.data.block.runId] = r.data.block })
     setBlocks(next)
@@ -97,7 +99,7 @@ export function LinePrep({ runIds, blocks, patchLine, reload, onError }: {
         return (
           <section key={b.runId} aria-label={`${b.stationName} prep`} className="flex flex-col">
             {shown.length > 1 && <h2 className="m-0 text-[17px] font-semibold">{b.stationName}</h2>}
-            {fullCheck && (
+            {fullCheck && checking && b.lines.length > 0 && (
               <div role="status" className="mt-1 bg-gold-soft border border-gold rounded-xl p-3 flex flex-col gap-0.5">
                 <span className="text-[14px] font-semibold text-gold-2">No one closed {b.stationName} last night</span>
                 <span className="text-[13px] text-ink-2">Check the whole station before service. The chef can see it was missed.</span>

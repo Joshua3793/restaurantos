@@ -438,7 +438,7 @@ function ChecklistScreen() {
   const prepLeft = Object.values(line.blocks).reduce((n, b) => n + (
     b.phase === 'CLOSE' || (b.mode === 'FULL_CHECK' && b.lines.some(l => l.state === null))
       ? b.lines.filter(l => l.state === null).length
-      : b.lines.filter(l => !l.doneAt).length
+      : b.lines.filter(l => l.state !== 'PAR' && !l.doneAt).length
   ), 0)
 
   // ── Derived ──────────────────────────────────────────────────────────────

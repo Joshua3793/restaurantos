@@ -83,7 +83,7 @@ export function LineOpening({ block, locked, busy, onTick, onAdd }: {
       )}
       {p.parCount > 0 && (
         <div className="mt-3.5 border border-dashed border-line-2 rounded-xl p-3 font-mono text-[12px] text-green-text">
-          {p.parCount} {p.parCount === 1 ? 'item' : 'items'} on par at close{block.closedBy?.name ? ` · ${block.closedBy.name} ${clock(block.closedBy.at)}` : ''}
+          {p.parCount} {p.parCount === 1 ? 'item' : 'items'} on par {block.mode === 'FULL_CHECK' ? 'this morning' : 'at close'}{block.closedBy?.name ? ` · ${block.closedBy.name} ${clock(block.closedBy.at)}` : ''}
         </div>
       )}
       {!locked && block.others.length > 0 && (
