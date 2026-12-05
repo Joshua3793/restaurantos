@@ -10,8 +10,9 @@ import { useUser } from '@/contexts/UserContext'
 import { TempDesktop } from '@/components/temps/TempDesktop'
 import { TempMobile } from '@/components/temps/TempMobile'
 import { useAppRefresh } from '@/lib/app-refresh'
+import { dueBoard } from '@/lib/temps/due'
 import {
-  computeDayMetrics, exportTempCSV, exportTempByEquipmentCSV, ymd, todayKey,
+  exportTempCSV, exportTempByEquipmentCSV, ymd, todayKey,
   type TempUnit, type TempHandlers, type HistoryReading,
 } from '@/components/temps/temp-utils'
 import {
@@ -67,6 +68,12 @@ export default function TempChartsPage() {
   const TODAY = todayKey()
 
   const [units, setUnits] = useState<TempUnit[]>([])
+  // The clock the Due now list sorts by; ticks so a check turns "due" on time.
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30_000)
+    return () => clearInterval(id)
+  }, [])
   const [, setLoading] = useState(true)
   // The last load failed: keep showing the last good list, and say so.
   const [loadError, setLoadError] = useState(false)
@@ -304,7 +311,8 @@ export default function TempChartsPage() {
     },
   }
 
-  const metrics = computeDayMetrics(shownUnits)
+  // Fix now → Due now → Coming up → Done, check by check — same rules the phones ring by.
+  const board = useMemo(() => dueBoard(shownUnits, TODAY, nowMs), [shownUnits, TODAY, nowMs])
   const waitingCount = queued.filter(q => !q.tooOld).length
   const histDays = new Set(history.map(r => r.logDate)).size
 
@@ -394,7 +402,7 @@ export default function TempChartsPage() {
         units={shownUnits}
         canManage={canManage}
         canRemove={canRemove}
-        metrics={metrics}
+        board={board}
         handlers={handlers}
         today={TODAY}
         loadFailed={loadError}
@@ -425,7 +433,7 @@ export default function TempChartsPage() {
         units={shownUnits}
         canManage={canManage}
         canRemove={canRemove}
-        metrics={metrics}
+        board={board}
         handlers={handlers}
         today={TODAY}
         loadFailed={loadError}

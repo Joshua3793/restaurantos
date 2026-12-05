@@ -7,10 +7,12 @@ import { Sheet } from './Sheet'
 import { ActionPicker } from './ActionPicker'
 import { RecheckControl } from './RecheckControl'
 import {
-  TEMP_TYPES, TEMP_GROUPS, groupOf, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
+  TEMP_TYPES, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
   latestReading, backInRange,
-  type TempUnit, type TempType, type TempHandlers, type TempDayMetrics, type HistoryReading,
+  type TempUnit, type TempType, type TempHandlers, type HistoryReading,
 } from './temp-utils'
+import type { DueBoard, UnitDue } from '@/lib/temps/due'
+import { BucketSection, DueHeadline, SlotChips, clock, BUCKETS } from './DueBits'
 import { TempEquipmentView } from './TempEquipmentView'
 import { useHydrated } from '@/lib/use-hydrated'
 
@@ -26,7 +28,8 @@ export interface TempMobileProps {
   canManage: boolean
   /** LEAD+: delete a reading. */
   canRemove: boolean
-  metrics: TempDayMetrics
+  /** Today's units sorted Fix now → Due now → Coming up → Done (src/lib/temps/due.ts). */
+  board: DueBoard<TempUnit>
   handlers: TempHandlers
   today: string
   /** The last load failed: the page shows the error, so don't claim "No units yet". */
@@ -49,7 +52,7 @@ export interface TempMobileProps {
 }
 
 export function TempMobile(p: TempMobileProps) {
-  const { units, metrics: m, handlers } = p
+  const { units, board, handlers } = p
   const [sheet, setSheet] = useState<SheetState>(null)
   // Today's date draws in the browser only (src/lib/use-hydrated.ts).
   const hydrated = useHydrated()
@@ -61,64 +64,56 @@ export function TempMobile(p: TempMobileProps) {
       {/* header */}
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold text-ink tracking-[-0.02em]">Temp charts</h1>
-          <p className="font-mono text-[10.5px] text-ink-3 mt-0.5 uppercase tracking-[0.02em]">
-            {hydrated && <>{prettyDate(p.today)} · </>}Log
-          </p>
+          <h1 className="text-xl font-bold text-ink tracking-[-0.02em]">Temps</h1>
+          <p className="text-[13px] text-ink-3 mt-0.5">{hydrated ? prettyDate(p.today) : '\u00a0'}</p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {p.canManage && (
             <button
               onClick={p.onBackfill}
               disabled={p.backfilling}
-              className="h-[38px] px-3 rounded-full bg-paper border border-line inline-flex items-center gap-1.5 text-ink-2 text-[12.5px] font-medium disabled:opacity-50"
+              className="h-[40px] px-3 rounded-full bg-paper border border-line inline-flex items-center gap-1.5 text-ink-2 text-[13px] font-medium disabled:opacity-50"
             >
               <Wand2 size={15} className="text-gold-2" /> {p.backfilling ? 'Reading…' : 'Read'}
             </button>
           )}
           <button
             onClick={() => { p.ensureHistory(); setSheet({ kind: 'history' }) }}
-            className="h-[38px] px-3 rounded-full bg-paper border border-line inline-flex items-center gap-1.5 text-ink-2 text-[12.5px] font-medium"
+            className="h-[40px] px-3 rounded-full bg-paper border border-line inline-flex items-center gap-1.5 text-ink-2 text-[13px] font-medium"
           >
             <Clock size={15} className="text-ink-3" /> History
           </button>
         </div>
       </div>
 
-      {/* rollup spine */}
-      <div className="bg-ink text-paper rounded-xl px-4 py-2.5 flex items-center gap-4 mb-4 overflow-x-auto">
-        <RollItem label="LOGGED" value={`${m.logged}/${m.total}`} />
-        <RollItem label="OUT OF RANGE" value={String(m.flagged)} tone={m.flagged ? 'bad' : 'ok'} />
-        <RollItem label="READINGS" value={String(m.readings)} />
-        <RollItem label="LAST" value={m.last || '—'} />
+      {/* what needs doing, in words */}
+      <div className="mb-4">
+        <DueHeadline board={board} />
       </div>
 
-      {/* groups */}
-      {TEMP_GROUPS.map(g => {
-        const us = units.filter(u => groupOf(u.type) === g.key)
-        return (
-          <div key={g.key} className="mb-4">
-            <div className="flex items-center justify-between px-0.5 mb-2">
-              <span className="font-mono text-[10px] tracking-[0.06em] text-ink-3 uppercase">{g.title}</span>
-              <span className="font-mono text-[10px] text-ink-4">{us.length} unit{us.length === 1 ? '' : 's'}</span>
-            </div>
-            <div className="flex flex-col gap-2">
-              {us.length === 0 && !p.loadFailed && <div className="font-mono text-[11px] text-ink-4 px-0.5 py-1">No units yet.</div>}
-              {us.map(u => (
-                <MobileUnitRow key={u.id} u={u} readings={u.readings ?? []} onTap={() => setSheet({ kind: 'log', uid: u.id })} />
-              ))}
-              {p.canManage && (
-                <button
-                  onClick={() => setSheet({ kind: 'add', type: g.type })}
-                  className="inline-flex items-center justify-center gap-1.5 w-full h-[42px] rounded-xl bg-transparent border border-dashed border-line-2 text-ink-3 text-[13px] font-medium"
-                >
-                  <Plus size={15} /> Add {TEMP_TYPES[g.type].label.toLowerCase()}
-                </button>
-              )}
-            </div>
-          </div>
-        )
-      })}
+      {units.length === 0 && !p.loadFailed && (
+        <div className="rounded-2xl border border-line bg-paper px-4 py-4 text-[14px] text-ink-3 mb-4">
+          No units yet{p.canManage ? ' — add one below to start logging.' : '.'}
+        </div>
+      )}
+
+      {/* Fix now → Due now → Coming up → Done today */}
+      {BUCKETS.map(b => (
+        <BucketSection key={b.key} bucket={b.key} count={board[b.key].length}>
+          {board[b.key].map(({ unit, due }) => (
+            <MobileUnitRow key={unit.id} u={unit} due={due} readings={unit.readings ?? []} onTap={() => setSheet({ kind: 'log', uid: unit.id })} />
+          ))}
+        </BucketSection>
+      ))}
+
+      {p.canManage && (
+        <button
+          onClick={() => setSheet({ kind: 'add', type: 'FRIDGE' })}
+          className="inline-flex items-center justify-center gap-1.5 w-full h-[46px] rounded-xl bg-transparent border border-dashed border-line-2 text-ink-3 text-[14px] font-medium"
+        >
+          <Plus size={16} /> Add unit
+        </button>
+      )}
       <div className="h-3" />
 
       {/* log sheet */}
@@ -171,55 +166,54 @@ export function TempMobile(p: TempMobileProps) {
   )
 }
 
-function RollItem({ label, value, tone }: { label: string; value: string; tone?: 'ok' | 'bad' }) {
-  return (
-    <div className="flex flex-col gap-0.5 shrink-0">
-      <span className="font-mono text-[9px] text-ink-4 tracking-[0.04em]">{label}</span>
-      <span className={`font-mono text-[15px] font-semibold ${tone === 'bad' ? 'text-[#fca5a5]' : tone === 'ok' ? 'text-[#86efac]' : 'text-paper'}`}>{value}</span>
-    </div>
-  )
-}
-
 // ── mobile unit row (big touch target) ────────────────────────────────────────
-function MobileUnitRow({ u, readings, onTap }: { u: TempUnit; readings: TempUnit['readings']; onTap: () => void }) {
+function MobileUnitRow({ u, due, readings, onTap }: { u: TempUnit; due: UnitDue; readings: TempUnit['readings']; onTap: () => void }) {
   const rs = readings ?? []
   const status = unitStatus(u, rs)
   const last = latestReading(rs)
   // The latest reading is fine but an earlier one wasn't: keep the miss in sight.
   const miss = backInRange(u, rs)
   const color = TEMP_TYPES[u.type].color
+  // A check is ringing (or the unit was never read): the row asks for a reading.
+  const askLog = due.bucket === 'due' || !last
   return (
     <button
       onClick={onTap}
-      className="flex items-center gap-3 w-full text-left bg-paper border rounded-2xl px-3 py-[13px]"
-      style={status === 'bad' ? { borderColor: '#fca5a5', boxShadow: 'inset 3px 0 0 #dc2626' } : { borderColor: '#e4e4e7' }}
+      className="flex items-center gap-3 w-full text-left bg-paper border rounded-2xl px-3.5 py-3.5"
+      style={status === 'bad' ? { borderColor: '#fca5a5', boxShadow: 'inset 4px 0 0 #dc2626' } : due.bucket === 'due' ? { borderColor: '#fcd34d', boxShadow: 'inset 4px 0 0 #d97706' } : { borderColor: '#e4e4e7' }}
     >
-      <span className="w-[9px] h-[9px] rounded-full shrink-0" style={{ background: color }} />
       <div className="flex-1 min-w-0">
-        <div className="text-[15px] font-semibold tracking-[-0.01em] truncate">{u.name}</div>
-        <div className="font-mono text-[10.5px] text-ink-3 mt-[3px]">
-          safe {rangeText(u)}{last ? ` · last ${last.time} · ${fmtTemp(last.temp)}°` : ' · no reading yet'}
+        <div className="flex items-center gap-2">
+          <span className="w-[9px] h-[9px] rounded-full shrink-0" style={{ background: color }} aria-hidden />
+          <span className="text-[16px] font-semibold tracking-[-0.01em] truncate">{u.name}</span>
+        </div>
+        <div className="text-[13px] text-ink-3 mt-1">
+          {TEMP_TYPES[u.type].label} · safe {rangeText(u)}
+        </div>
+        <div className="mt-2">
+          <SlotChips due={due} />
         </div>
         {miss && (
-          <div className="font-mono text-[10.5px] text-gold-2 mt-[3px]">
-            back in range · was {fmtTemp(miss.temp)}° at {miss.time}
+          <div className="text-[13px] text-gold-2 font-medium mt-1.5">
+            Back in range · was {fmtTemp(miss.temp)}° at {clock(miss.time)}
           </div>
         )}
       </div>
-      {status === 'wait' ? (
-        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-gold bg-ink py-2 px-3 rounded-[10px] tracking-[0.02em]">
-          LOG <ArrowRight size={13} className="text-gold" />
-        </span>
-      ) : (
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
-          <span className="font-mono text-[17px] font-semibold tracking-[-0.02em]" style={{ color: status === 'bad' ? '#991b1b' : '#09090b' }}>
-            {fmtTemp(last!.temp)}°
+      <div className="flex flex-col items-end gap-1 shrink-0">
+        {last && (
+          <>
+            <span className="font-mono text-[21px] font-semibold tracking-[-0.02em] leading-none" style={{ color: status === 'bad' ? '#991b1b' : '#09090b' }}>
+              {fmtTemp(last.temp)}°
+            </span>
+            <span className="text-[12px] text-ink-3">at {clock(last.time)}</span>
+          </>
+        )}
+        {askLog && (
+          <span className="mt-1 inline-flex items-center gap-1.5 text-[14px] font-semibold text-gold bg-ink h-[40px] px-3.5 rounded-xl">
+            Log <ArrowRight size={14} className="text-gold" />
           </span>
-          <span className={`font-mono text-[10px] px-2 py-0.5 rounded-full font-medium uppercase ${status === 'bad' ? 'bg-red-soft text-red-text' : 'bg-green-soft text-green-text'}`}>
-            {status === 'bad' ? 'OUT' : 'OK'}{rs.length > 1 ? ` · ${rs.length}` : ''}
-          </span>
-        </div>
-      )}
+        )}
+      </div>
     </button>
   )
 }

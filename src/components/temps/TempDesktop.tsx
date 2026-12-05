@@ -1,31 +1,20 @@
 'use client'
 import { useEffect, useState } from 'react'
 import {
-  Plus, X, Trash2, Clock, Download, Thermometer, Snowflake, Flame, Wand2,
+  Plus, X, Trash2, Clock, Download, Thermometer, Wand2,
 } from 'lucide-react'
 import {
-  TEMP_TYPES, TEMP_GROUPS, groupOf, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
-  latestReading, backInRange,
-  type TempUnit, type TempType, type TempHandlers, type TempDayMetrics,
-  type HistoryReading, type TempGroupKey,
+  TEMP_TYPES, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
+  backInRange,
+  type TempUnit, type TempType, type TempHandlers,
+  type HistoryReading,
 } from './temp-utils'
+import type { DueBoard, UnitDue } from '@/lib/temps/due'
+import { BucketSection, DueHeadline, SlotChips, clock, BUCKETS } from './DueBits'
 import { TempEquipmentView } from './TempEquipmentView'
 import { ActionPicker } from './ActionPicker'
 import { RecheckControl } from './RecheckControl'
 import { useHydrated } from '@/lib/use-hydrated'
-
-const RING_C = 2 * Math.PI * 44 // 276.46
-
-const GROUP_ICON: Record<TempGroupKey, React.ReactNode> = {
-  cold: <Thermometer size={15} />,
-  frz: <Snowflake size={15} />,
-  hot: <Flame size={15} />,
-}
-const GROUP_ICON_CLASS: Record<TempGroupKey, string> = {
-  cold: 'bg-blue-soft text-blue-text',
-  frz: 'bg-[#ede9fe] text-[#6d28d9]',
-  hot: 'bg-gold-soft text-gold-2',
-}
 
 export interface TempDesktopProps {
   units: TempUnit[]
@@ -33,7 +22,8 @@ export interface TempDesktopProps {
   canManage: boolean
   /** LEAD+: remove a reading. */
   canRemove: boolean
-  metrics: TempDayMetrics
+  /** Today's units sorted Fix now → Due now → Coming up → Done (src/lib/temps/due.ts). */
+  board: DueBoard<TempUnit>
   handlers: TempHandlers
   today: string
   /** The last load failed: the page shows the error, so don't claim "No units yet". */
@@ -63,47 +53,17 @@ export interface TempDesktopProps {
 }
 
 export function TempDesktop(p: TempDesktopProps) {
-  const { units, metrics, handlers, view, setView } = p
-  const m = metrics
-  const ringColor = m.flagged ? '#dc2626' : m.allClear ? '#16a34a' : '#d97706'
+  const { board, handlers, view, setView } = p
   // Today's date draws in the browser only (src/lib/use-hydrated.ts).
   const hydrated = useHydrated()
 
   return (
     <div className="hidden md:block">
-      {/* status chrome strip */}
-      <div className="bg-ink text-paper rounded-xl px-5 py-2.5 flex items-center gap-6 mb-4 -mt-1">
-        <ChromeItem label="Today" value={hydrated ? prettyDate(p.today) : '\u00a0'} />
-        <span className="w-px h-3.5 bg-ink-2" />
-        <ChromeItem label="Logged" value={`${m.logged} / ${m.total}`} />
-        <span className="w-px h-3.5 bg-ink-2" />
-        <ChromeItem label="Out of range" value={String(m.flagged)} tone={m.flagged ? 'bad' : 'ok'} />
-        <span className="flex-1" />
-        <span className="font-mono text-[10.5px] text-ink-3">
-          readings auto-timestamp to the food-safety record · HACCP critical limits
-        </span>
-      </div>
-
-      {/* view tabs */}
-      <div className="flex items-stretch border-b border-line mb-5">
-        <Tab active={view === 'today'} onClick={() => setView('today')} icon={<Thermometer size={14} />}>
-          Today&apos;s log
-        </Tab>
-        <Tab active={view === 'history'} onClick={() => setView('history')} icon={<Clock size={14} />}>
-          History <span className="font-mono text-[10px] text-ink-4 ml-1">{p.histDays} day{p.histDays === 1 ? '' : 's'}</span>
-        </Tab>
-      </div>
-
-      {/* header */}
-      <div className="flex justify-between items-center gap-6 mb-5">
-        <div>
-          <h1 className="text-[32px] font-semibold tracking-[-0.035em] leading-[1.05] m-0">
-            Temp <span className="text-gold-2">charts</span>.
-          </h1>
-          <p className="text-[13.5px] text-ink-3 mt-2">
-            Log fridge, freezer &amp; hot-hold temps on the go. The system flags anything{' '}
-            <b className="text-ink font-medium">out of its safe range</b> and keeps the record.
-          </p>
+      {/* header: title + date, actions */}
+      <div className="flex justify-between items-center gap-6 mb-3">
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-[26px] font-semibold tracking-[-0.03em] leading-none m-0">Temps</h1>
+          <span className="text-[14px] text-ink-3">{hydrated ? prettyDate(p.today) : '\u00a0'}</span>
         </div>
         <div className="flex gap-2 items-center shrink-0">
           {/* Export lives in the History view only — the log page doesn't export. */}
@@ -128,28 +88,24 @@ export function TempDesktop(p: TempDesktopProps) {
         </div>
       </div>
 
+      {/* view tabs */}
+      <div className="flex items-stretch border-b border-line mb-5">
+        <Tab active={view === 'today'} onClick={() => setView('today')} icon={<Thermometer size={14} />}>
+          Today
+        </Tab>
+        <Tab active={view === 'history'} onClick={() => setView('history')} icon={<Clock size={14} />}>
+          History <span className="font-mono text-[10px] text-ink-4 ml-1">{p.histDays} day{p.histDays === 1 ? '' : 's'}</span>
+        </Tab>
+      </div>
+
       {p.canManage && p.addOpen && <AddUnitBar handlers={handlers} rcLabel={p.rcLabel} onDone={() => p.setAddOpen(false)} />}
 
       {view === 'today' ? (
-        <TodayView units={units} metrics={m} handlers={handlers} ringColor={ringColor} canManage={p.canManage} canRemove={p.canRemove} loadFailed={p.loadFailed} />
+        <TodayView board={board} handlers={handlers} canManage={p.canManage} canRemove={p.canRemove} loadFailed={p.loadFailed} />
       ) : (
         <HistoryView {...p} />
       )}
 
-      <div className="mt-[18px] font-mono text-[10.5px] text-ink-3 flex justify-between">
-        <span>TEMP LOG · {m.readings} READING{m.readings === 1 ? '' : 'S'} TODAY · SAVED TO THE RECORD</span>
-      </div>
-    </div>
-  )
-}
-
-function ChromeItem({ label, value, tone }: { label: string; value: string; tone?: 'ok' | 'bad' }) {
-  return (
-    <div className="flex items-baseline gap-2">
-      <span className="font-mono text-[10px] text-ink-4 uppercase tracking-[0.02em]">{label}</span>
-      <span className={`font-mono text-[14px] font-semibold ${tone === 'bad' ? 'text-[#fca5a5]' : tone === 'ok' ? 'text-[#86efac]' : 'text-paper'}`}>
-        {value}
-      </span>
     </div>
   )
 }
@@ -183,165 +139,35 @@ function SubToggle({ active, onClick, children }: { active: boolean; onClick: ()
 
 // ── today view ────────────────────────────────────────────────────────────────
 function TodayView({
-  units, metrics, handlers, ringColor, canManage, canRemove, loadFailed,
-}: { units: TempUnit[]; metrics: TempDayMetrics; handlers: TempHandlers; ringColor: string; canManage: boolean; canRemove: boolean; loadFailed?: boolean }) {
-  const m = metrics
+  board, handlers, canManage, canRemove, loadFailed,
+}: { board: DueBoard<TempUnit>; handlers: TempHandlers; canManage: boolean; canRemove: boolean; loadFailed?: boolean }) {
   return (
     <>
-      {/* status band */}
-      <div className="bg-paper border border-line rounded-xl px-[22px] py-4 mb-5 flex items-center gap-[30px]">
-        <BandCell big={`${m.logged}`} sub={`/${m.total}`} label="units logged" />
-        <span className="w-px h-[38px] bg-line" />
-        <BandCell big={String(m.flagged)} label="out of range" bad={m.flagged > 0} />
-        <span className="w-px h-[38px] bg-line" />
-        <BandCell big={String(m.readings)} label="readings today" />
-        <span className="flex-1" />
-        <div className="text-right">
-          <div className="font-mono text-[18px] font-semibold tracking-[-0.02em] leading-none">{m.last || '—'}</div>
-          <div className="font-mono text-[10px] text-ink-3 uppercase tracking-[0.03em] mt-1.5">last reading</div>
+      {/* what needs doing, in words */}
+      <div className="mb-5">
+        <DueHeadline board={board} />
+      </div>
+
+      {board.total === 0 && !loadFailed && (
+        <div className="bg-paper border border-line rounded-xl px-4 py-3.5 text-[14px] text-ink-3">
+          No units yet{canManage ? ' — add one to start logging.' : '.'}
         </div>
-      </div>
+      )}
 
-      <div className="grid grid-cols-[1fr_320px] gap-5">
-        {/* groups */}
-        <div>
-          {TEMP_GROUPS.map(g => {
-            const us = units.filter(u => groupOf(u.type) === g.key)
-            return (
-              <div key={g.key} className="mb-[18px]">
-                <div className="flex items-center gap-[11px] px-0.5 pb-2.5">
-                  <span className={`w-[26px] h-[26px] rounded-lg grid place-items-center shrink-0 ${GROUP_ICON_CLASS[g.key]}`}>
-                    {GROUP_ICON[g.key]}
-                  </span>
-                  <h3 className="m-0 text-[14px] font-semibold tracking-[-0.015em]">{g.title}</h3>
-                  <span className="font-mono text-[10.5px] text-ink-3">{us.length} unit{us.length === 1 ? '' : 's'}</span>
-                </div>
-                <div className="flex flex-col gap-2.5">
-                  {us.length === 0 && loadFailed ? null : us.length === 0 ? (
-                    <div className="bg-paper border border-line rounded-xl px-4 py-3.5 font-mono text-[12.5px] text-ink-3">
-                      No units yet — add one to start logging.
-                    </div>
-                  ) : (
-                    us.map(u => <DesktopUnitRow key={u.id} u={u} handlers={handlers} canManage={canManage} canRemove={canRemove} />)
-                  )}
-                </div>
-              </div>
-            )
-          })}
-        </div>
-
-        {/* sign-off rail */}
-        <aside className="flex flex-col gap-3.5">
-          <div className="font-mono text-[10px] tracking-[0.08em] text-ink-3 uppercase">Today · sign-off</div>
-
-          <div className="bg-paper border border-line rounded-xl p-[18px] text-center">
-            <div className="w-[104px] h-[104px] mx-auto mt-1 mb-3.5 relative grid place-items-center">
-              <svg viewBox="0 0 100 100" width="104" height="104" className="absolute inset-0 -rotate-90">
-                <circle cx="50" cy="50" r="44" fill="none" stroke="#f4f4f5" strokeWidth="8" />
-                <circle
-                  cx="50" cy="50" r="44" fill="none" stroke={ringColor} strokeWidth="8" strokeLinecap="round"
-                  strokeDasharray={RING_C.toFixed(2)}
-                  strokeDashoffset={(RING_C * (1 - m.pct / 100)).toFixed(2)}
-                  style={{ transition: 'stroke-dashoffset .3s ease' }}
-                />
-              </svg>
-              <div className="text-[27px] font-semibold tracking-[-0.04em]">
-                {m.pct}<small className="text-[13px] text-ink-3">%</small>
-              </div>
-            </div>
-            <SignoffMessage metrics={m} />
-          </div>
-
-          <RailCard title="Out of range" count={m.flagged}>
-            {m.flagItems.length === 0 ? (
-              <div className="py-2.5 text-[12.5px] text-green-text font-medium">Nothing out of range.</div>
-            ) : (
-              m.flagItems.map(u => {
-                const rs = u.readings ?? []
-                const bad = latestReading(rs)
-                return (
-                  <div key={u.id} className="flex items-center gap-2.5 py-2.5 border-b border-dashed border-line last:border-0 text-[12.5px]">
-                    <span className="w-[7px] h-[7px] rounded-full bg-red shrink-0" />
-                    <span className="font-medium">{u.name}</span>
-                    <span className="font-mono text-[11px] text-red-text font-semibold ml-auto">
-                      {bad ? fmtTemp(bad.temp) : '—'}° · {rangeText(u)}
-                    </span>
-                  </div>
-                )
-              })
-            )}
-          </RailCard>
-
-          <RailCard title="Awaiting reading" count={m.waitItems.length}>
-            {m.waitItems.length === 0 ? (
-              <div className="py-2.5 text-[12.5px] text-ink-3">Every unit logged.</div>
-            ) : (
-              m.waitItems.map(u => (
-                <div key={u.id} className="flex items-center gap-2.5 py-2.5 border-b border-dashed border-line last:border-0 text-[12.5px]">
-                  <span className="w-[7px] h-[7px] rounded-full bg-ink-4 shrink-0" />
-                  <span className="font-medium">{u.name}</span>
-                  <span className="font-mono text-[11px] text-ink-3 font-semibold ml-auto">{TEMP_TYPES[u.type].label}</span>
-                </div>
-              ))
-            )}
-          </RailCard>
-        </aside>
-      </div>
+      {/* Fix now → Due now → Coming up → Done today */}
+      {BUCKETS.map(b => (
+        <BucketSection key={b.key} bucket={b.key} count={board[b.key].length}>
+          {board[b.key].map(({ unit, due }) => (
+            <DesktopUnitRow key={unit.id} u={unit} due={due} handlers={handlers} canManage={canManage} canRemove={canRemove} />
+          ))}
+        </BucketSection>
+      ))}
     </>
-  )
-}
-
-function BandCell({ big, sub, label, bad }: { big: string; sub?: string; label: string; bad?: boolean }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className={`text-[28px] font-semibold tracking-[-0.04em] leading-none flex items-baseline gap-1.5 ${bad ? 'text-red-text' : ''}`}>
-        {big}
-        {sub && <span className="text-ink-4 font-medium text-[18px]">{sub}</span>}
-      </div>
-      <div className="font-mono text-[10px] text-ink-3 uppercase tracking-[0.03em]">{label}</div>
-    </div>
-  )
-}
-
-function SignoffMessage({ metrics }: { metrics: TempDayMetrics }) {
-  const m = metrics
-  let title = 'Awaiting readings'
-  let sub = m.total ? 'Log every unit at least once today.' : 'Add a unit to start logging.'
-  let pill = `${m.total - m.logged} unit${m.total - m.logged === 1 ? '' : 's'} left`
-  let pillClass = 'bg-gold-soft text-gold-2'
-  if (m.flagged) {
-    title = 'Action needed'
-    sub = `${m.flagged} unit${m.flagged > 1 ? 's' : ''} reading outside the safe range — re-check it.`
-    pill = `${m.flagged} out of range`
-    pillClass = 'bg-red-soft text-red-text'
-  } else if (m.allClear) {
-    title = 'All clear'
-    sub = 'Every unit logged and within range today.'
-    pill = 'Day signed off'
-    pillClass = 'bg-green-soft text-green-text'
-  }
-  return (
-    <>
-      <div className="text-[15px] font-semibold tracking-[-0.015em]">{title}</div>
-      <div className="font-mono text-[10.5px] text-ink-3 mt-1.5 leading-[1.5]">{sub}</div>
-      <div className={`inline-flex items-center gap-1.5 mt-3.5 px-3.5 py-2 rounded-full text-[12.5px] font-semibold ${pillClass}`}>{pill}</div>
-    </>
-  )
-}
-
-function RailCard({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
-  return (
-    <div className="bg-paper border border-line rounded-xl p-[18px]">
-      <h4 className="m-0 mb-3 text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-2">
-        {title} <span className="font-mono text-[10px] text-ink-3 font-normal ml-auto">{count}</span>
-      </h4>
-      <div className="flex flex-col">{children}</div>
-    </div>
   )
 }
 
 // ── one desktop unit row (inline editable + log control) ──────────────────────
-function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; handlers: TempHandlers; canManage: boolean; canRemove: boolean }) {
+function DesktopUnitRow({ u, due, handlers, canManage, canRemove }: { u: TempUnit; due: UnitDue; handlers: TempHandlers; canManage: boolean; canRemove: boolean }) {
   const readings = u.readings ?? []
   const st = unitStatus(u, readings)
   const miss = backInRange(u, readings)
@@ -392,15 +218,15 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
 
   const statusBadge =
     st === 'bad'
-      ? <span className="font-mono text-[10px] px-2.5 py-1 rounded-full font-semibold uppercase tracking-[0.02em] bg-red-soft text-red-text">Out of range</span>
+      ? <span className="text-[12px] px-2.5 py-1 rounded-full font-semibold bg-red-soft text-red-text">Out of range</span>
       : st === 'ok'
-      ? <span className="font-mono text-[10px] px-2.5 py-1 rounded-full font-semibold uppercase tracking-[0.02em] bg-green-soft text-green-text">In range</span>
-      : <span className="font-mono text-[10px] px-2.5 py-1 rounded-full font-semibold uppercase tracking-[0.02em] bg-bg-2 text-ink-3">Awaiting</span>
+      ? <span className="text-[12px] px-2.5 py-1 rounded-full font-semibold bg-green-soft text-green-text">In range</span>
+      : <span className="text-[12px] px-2.5 py-1 rounded-full font-semibold bg-bg-2 text-ink-3">Not read yet</span>
 
   return (
     <div
       className="bg-paper border rounded-xl px-4 pt-3.5 pb-3 transition-colors"
-      style={st === 'bad' ? { borderColor: '#fca5a5', boxShadow: 'inset 3px 0 0 #dc2626' } : { borderColor: '#e4e4e7' }}
+      style={st === 'bad' ? { borderColor: '#fca5a5', boxShadow: 'inset 4px 0 0 #dc2626' } : due.bucket === 'due' ? { borderColor: '#fcd34d', boxShadow: 'inset 4px 0 0 #d97706' } : { borderColor: '#e4e4e7' }}
     >
       <div className="flex items-center gap-3">
         <input
@@ -410,7 +236,7 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
           onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
           readOnly={!canManage}
           aria-label="Unit name"
-          className="text-[14.5px] font-semibold tracking-[-0.015em] text-ink bg-transparent border border-transparent rounded-md px-[7px] -mx-[7px] w-[190px] outline-none hover:border-line focus:border-ink-3 focus:bg-bg"
+          className="text-[15.5px] font-semibold tracking-[-0.015em] text-ink bg-transparent border border-transparent rounded-md px-[7px] -mx-[7px] w-[190px] outline-none hover:border-line focus:border-ink-3 focus:bg-bg"
         />
         <div className="flex items-center gap-1.5 font-mono text-[11px] text-ink-3">
           <span className="uppercase tracking-[0.03em] text-ink-4">Safe</span>
@@ -464,6 +290,13 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
           </button>
         ))}
       </div>
+
+      {(due.slots.length > 0 || due.out || due.notRead) && (
+        <div className="flex items-center gap-2 mt-3">
+          <span className="text-[12px] text-ink-3 font-medium w-[52px] shrink-0">Checks</span>
+          <SlotChips due={due} />
+        </div>
+      )}
 
       <div className="flex items-center gap-2 flex-wrap mt-3 pt-3 border-t border-dashed border-line">
         <span className="font-mono text-[9.5px] text-ink-4 tracking-[0.04em] uppercase mr-0.5">Today</span>
@@ -525,7 +358,7 @@ function DesktopUnitRow({ u, handlers, canManage, canRemove }: { u: TempUnit; ha
       </div>
       {miss && st === 'ok' && (
         <div className="mt-2 font-mono text-[11px] text-gold-2">
-          Back in range · was {fmtTemp(miss.temp)}° at {miss.time}
+          Back in range · was {fmtTemp(miss.temp)}° at {clock(miss.time)}
         </div>
       )}
       {typedOut && (
