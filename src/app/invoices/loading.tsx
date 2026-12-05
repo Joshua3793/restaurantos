@@ -4,10 +4,10 @@ export default function Loading() {
       <div className="px-4 pt-3 pb-1 shrink-0">
         <div className="h-7 bg-bg-2 rounded w-24" />
       </div>
-      {/* KPI strip */}
+      {/* Spend boxes */}
       <div className="px-4 py-2 shrink-0">
-        <div className="grid grid-cols-4 gap-3">
-          {[1,2,3,4].map(i => <div key={i} className="h-16 bg-bg-2 rounded-xl" />)}
+        <div className="grid grid-cols-2 gap-3">
+          {[1,2].map(i => <div key={i} className="h-16 bg-bg-2 rounded-xl" />)}
         </div>
       </div>
       {/* List */}

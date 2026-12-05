@@ -7,8 +7,14 @@ describe('parseHistoryParams', () => {
   it('defaults: all statuses, invoice date newest first, page 1 of 50', () => {
     expect(parse('view=history')).toEqual({
       q: null, amount: null, from: null, to: null, status: 'all',
-      sort: 'invoiceDate', dir: 'desc', page: 1, pageSize: 50,
+      sort: 'invoiceDate', dir: 'desc', page: 1, pageSize: 50, supplierId: null,
     })
+  })
+  it('reads the History chips and a supplier', () => {
+    const p = parse('status=TO_CHECK&supplierId=sup1')
+    expect(p.status).toBe('TO_CHECK')
+    expect(p.supplierId).toBe('sup1')
+    expect(parse('status=PROBLEMS').status).toBe('PROBLEMS')
   })
   it('clamps paging and rejects junk', () => {
     const p = parse('page=-3&pageSize=9999&status=BOGUS&sort=hack&dir=sideways&from=12/01/2026&to=2026-12-31')
@@ -46,6 +52,16 @@ describe('buildHistoryWhere', () => {
     expect(w.AND).toContainEqual({ status: { in: ['GROUPING', 'UPLOADING'] } })
     const e = buildHistoryWhere(parse('status=ERROR'), {}) as { AND: unknown[] }
     expect(e.AND).toContainEqual({ status: 'ERROR' })
+  })
+  it('To check / Problems chips, and a picked supplier (linked, or scanned with its name)', () => {
+    expect((buildHistoryWhere(parse('status=TO_CHECK'), {}) as { AND: unknown[] }).AND)
+      .toContainEqual({ status: { in: ['REVIEW', 'GROUPING'] } })
+    expect((buildHistoryWhere(parse('status=PROBLEMS'), {}) as { AND: unknown[] }).AND)
+      .toContainEqual({ status: { in: ['ERROR', 'REJECTED'] } })
+    const w = buildHistoryWhere(parse('supplierId=s1'), {}, { id: 's1', name: 'Sysco' }) as { AND: unknown[] }
+    expect(w.AND).toContainEqual({
+      OR: [{ supplierId: 's1' }, { supplierId: null, supplierName: { equals: 'Sysco', mode: 'insensitive' } }],
+    })
   })
   it('search covers supplier, invoice #, printed line and matched item', () => {
     const w = buildHistoryWhere(parse('q=goats'), {}) as { AND: Array<{ OR?: unknown[] }> }

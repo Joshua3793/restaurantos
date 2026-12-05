@@ -174,6 +174,10 @@ export interface SessionSummary {
   id: string
   status: SessionStatus
   supplierName: string | null
+  /** The linked Supplier record — its name is what lists show (supplierLabel). */
+  supplier?: { name: string } | null
+  /** The day the spend lands on, once approved (UTC midnight). */
+  purchaseDate?: string | null
   invoiceDate: string | null
   invoiceNumber: string | null
   total: string | null

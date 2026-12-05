@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
             supplierPrices: { where: { isPrimary: true }, select: { supplierName: true }, take: 1 },
           },
         },
-        session: { select: { id: true, supplierName: true, invoiceDate: true } },
+        session: { select: { id: true, supplierName: true, invoiceDate: true, supplier: { select: { name: true } } } },
       },
       orderBy: { createdAt: 'desc' },
     }),
@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
       where: { acknowledged: false, ...sessionScope },
       include: {
         recipe: { select: { id: true, name: true, menuPrice: true, type: true } },
-        session: { select: { id: true, supplierName: true, invoiceDate: true } },
+        session: { select: { id: true, supplierName: true, invoiceDate: true, supplier: { select: { name: true } } } },
       },
       orderBy: { createdAt: 'desc' },
     }),

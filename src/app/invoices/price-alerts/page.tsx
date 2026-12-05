@@ -1,8 +1,11 @@
 'use client'
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, Suspense } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, Check, ExternalLink } from 'lucide-react'
+import { useSearchParams } from 'next/navigation'
+import { AlertTriangle, Check, ExternalLink, X } from 'lucide-react'
 import { InboxSubNav } from '@/components/invoices/InboxSubNav'
+import { ReportsPhoneNav } from '@/components/invoices/ReportsPhoneNav'
+import { supplierLabel, supplierKey } from '@/lib/invoice/supplier-label'
 import { PageHead } from '@/components/layout/PageHead'
 import { formatCurrency } from '@/lib/utils'
 import { foodCostView, fmtAlertDate } from '@/lib/invoice/alert-format'
@@ -20,7 +23,7 @@ interface PriceAlert {
   createdAt: string
   acknowledged: boolean
   inventoryItem: { id: string; itemName: string; packChain?: Array<{ unit: string; per: number }> | null; baseUnit: string | null; pricePerBaseUnit: string | number | null }
-  session: { id: string; supplierName: string | null; invoiceDate: string | null }
+  session: { id: string; supplierName: string | null; invoiceDate: string | null; supplier?: { name: string } | null }
   /** Both prices restated in the unit the item is bought in (per case, per lb …). */
   buyingPrice: { unit: string; previous: number | null; next: number | null } | null
 }
@@ -31,7 +34,7 @@ interface RecipeAlert {
   createdAt: string
   acknowledged: boolean
   recipe: { id: string; name: string; menuPrice: number | null; type?: string }
-  session: { id: string; supplierName: string | null }
+  session: { id: string; supplierName: string | null; supplier?: { name: string } | null }
 }
 
 /** A non-primary supplier's box is now notably cheaper than the primary's. */
@@ -40,7 +43,7 @@ interface SupplierAlert {
   createdAt: string
   changePct: string | number | null
   inventoryItem: { id: string; itemName: string }
-  session: { id: string; supplierName: string | null; invoiceDate: string | null }
+  session: { id: string; supplierName: string | null; invoiceDate: string | null; supplier?: { name: string } | null }
   primarySupplierName: string | null
   unit: string
   primaryPrice: number
@@ -55,6 +58,18 @@ interface AlertsData {
 }
 
 export default function PriceAlertsPage() {
+  return <Suspense fallback={null}><PriceAlertsBody /></Suspense>
+}
+
+/**
+ * ?supplier=Sysco narrows the price rows to one supplier (any spelling of it);
+ * ?show=recipes / ?show=prices shows one kind. The Invoices tab's Do next rows
+ * link here that way.
+ */
+function PriceAlertsBody() {
+  const params = useSearchParams()
+  const supplierFilter = params.get('supplier')
+  const show = params.get('show')
   const [data, setData] = useState<AlertsData | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [confirmAll, setConfirmAll] = useState(false)
@@ -91,9 +106,12 @@ export default function PriceAlertsPage() {
     } finally { setBusyId(null) }
   }
 
-  const priceAlerts    = data?.priceAlerts    ?? []
-  const supplierAlerts = data?.supplierAlerts ?? []
-  const recipeAlerts   = data?.recipeAlerts   ?? []
+  const fromSupplier = (a: { session: { supplierName: string | null; supplier?: { name: string } | null } }) =>
+    !supplierFilter || supplierKey(supplierLabel(a.session)) === supplierKey(supplierFilter)
+  const priceAlerts    = show === 'recipes' ? [] : (data?.priceAlerts    ?? []).filter(fromSupplier)
+  const supplierAlerts = show === 'recipes' ? [] : (data?.supplierAlerts ?? []).filter(fromSupplier)
+  const recipeAlerts   = show === 'prices' || supplierFilter ? [] : data?.recipeAlerts ?? []
+  const filtered = !!supplierFilter || show === 'recipes' || show === 'prices'
   const total = priceAlerts.length + supplierAlerts.length + recipeAlerts.length
 
   // "Acknowledge all" marks only the rows on this screen — never an alert that
@@ -118,8 +136,9 @@ export default function PriceAlertsPage() {
     <>
       <InboxSubNav />
       <div className="p-4 md:p-6 md:px-8 max-w-7xl mx-auto w-full">
+        <ReportsPhoneNav />
         <PageHead
-          crumbs={<span>INBOX / PRICE ALERTS</span>}
+          crumbs={<Link href="/invoices" className="hover:text-ink-2">INVOICES / PRICE ALERTS</Link>}
           title="Price alerts"
           sub={<>Ingredients whose <b>purchase price</b> moved ≥15% on approval — this re-costs every recipe that uses them.</>}
           actions={
@@ -131,6 +150,17 @@ export default function PriceAlertsPage() {
             ) : null
           }
         />
+
+        {filtered && (
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-ink text-paper text-[12.5px]">
+              {supplierFilter ? `Only ${supplierFilter}` : show === 'recipes' ? 'Only food cost' : 'Only prices'}
+            </span>
+            <Link href="/invoices/price-alerts" className="inline-flex items-center gap-1 h-8 px-3 rounded-full border border-line bg-paper text-[12.5px] text-ink-2 hover:border-ink-3">
+              <X size={12} /> Show all
+            </Link>
+          </div>
+        )}
 
         {confirmAll && total > 0 && (
           <div role="alertdialog" aria-label="Confirm acknowledge all"
@@ -184,9 +214,9 @@ export default function PriceAlertsPage() {
                             {a.inventoryItem.itemName} <ExternalLink size={11} className="text-ink-4" />
                           </Link>
                           <div className="font-mono text-[10.5px] text-ink-3 mt-0.5">
-                            {a.session.supplierName ?? '—'} · {fmtAlertDate(a.session.invoiceDate ?? a.createdAt)}
+                            {supplierLabel(a.session, '—')} · {fmtAlertDate(a.session.invoiceDate ?? a.createdAt)}
                             {canSeeMoney && (
-                              <> · <Link href={`/invoices/prices?item=${a.inventoryItem.id}`} className="text-gold-2 hover:underline">Price history</Link></>
+                              <> · <Link href={`/invoices/history?item=${a.inventoryItem.id}`} className="text-gold-2 hover:underline">Price history</Link></>
                             )}
                           </div>
                         </div>
@@ -219,7 +249,7 @@ export default function PriceAlertsPage() {
                 <div className="bg-paper border border-line rounded-[12px] overflow-hidden">
                   {supplierAlerts.map(a => {
                     const pct = a.changePct != null && Number.isFinite(Number(a.changePct)) ? Number(a.changePct) : null
-                    const cheaperName = a.session.supplierName ?? 'Another supplier'
+                    const cheaperName = supplierLabel(a.session, 'Another supplier')
                     const primaryName = a.primarySupplierName ?? 'your main supplier'
                     return (
                       <div key={a.id} className="grid grid-cols-[36px_1.4fr_1.2fr_1fr_auto] items-center gap-3 px-[18px] py-3.5 border-b border-line last:border-0">
@@ -279,7 +309,7 @@ export default function PriceAlertsPage() {
                             {a.recipe.name} <ExternalLink size={11} className="text-ink-4" />
                           </Link>
                           <div className="font-mono text-[10.5px] text-ink-3 mt-0.5">
-                            triggered by {a.session.supplierName ?? '—'} · {fmtAlertDate(a.createdAt)}
+                            triggered by {supplierLabel(a.session, '—')} · {fmtAlertDate(a.createdAt)}
                           </div>
                         </div>
                         <div className={`font-mono text-[13px] font-semibold tabular-nums ${overTarget ? 'text-red-text' : 'text-ink-2'}`}>

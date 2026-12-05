@@ -1,29 +1,30 @@
 'use client'
 import { useState, useMemo, useEffect, useCallback, useRef, type ReactNode } from 'react'
-import { Trash2, X, ChevronsUpDown, ChevronUp, ChevronDown, Search, FileText, Upload, MoreHorizontal, RotateCcw } from 'lucide-react'
+import { useSearchParams } from 'next/navigation'
+import { Trash2, X, ChevronsUpDown, ChevronUp, ChevronDown, Search, MoreHorizontal, RotateCcw } from 'lucide-react'
 import { SessionSummary, SessionStatus } from './types'
 import { formatCurrency } from '@/lib/utils'
 import { batchSummary, batchTitle, batchNoun } from '@/lib/invoices/inbox-items'
-import { formatInvoiceDay } from '@/lib/invoices/format-day'
 import { useRc } from '@/contexts/RevenueCenterContext'
+import { useUser } from '@/contexts/UserContext'
+import { atLeast } from '@/lib/roles'
 import { setScopeParams } from '@/lib/scope-params'
-import type { HistoryStatus, HistorySort } from '@/lib/invoices/history-query'
+import { prepDayKey } from '@/lib/prep-day'
+import type { HistorySort } from '@/lib/invoices/history-query'
 import { historyRefreshKey, reviewTabCount, reloadRequests, MAX_PAGE_SIZE } from '@/lib/invoices/history-query'
+import { supplierLabel } from '@/lib/invoice/supplier-label'
+import { deliveredDay, formatListDay, statusPill, PILL_CLASS } from '@/lib/invoice/delivered-day'
+import {
+  WHEN_PRESETS, STATUS_CHIPS, whenRange, rangeWords, splitSearch, pickProduct, rowsInRange,
+  type WhenPreset, type HistoryChip,
+} from '@/lib/invoice/history-filters'
+import { ProductPriceStrip, ProductInvoiceList, type ProductHistory } from './history/ProductPrices'
 
 // History is searched, filtered, sorted and paged on the server
 // (GET /api/invoices/sessions?view=history) — it never loads every invoice.
-type Tab    = HistoryStatus
+type Tab    = HistoryChip
 type ColKey = HistorySort
 type ColDir = 'asc' | 'desc'
-
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'all',      label: 'All' },
-  { id: 'REVIEW',   label: 'Review' },
-  { id: 'APPROVED', label: 'Approved' },
-  { id: 'REJECTED', label: 'Rejected' },
-  { id: 'ERROR',    label: 'Error' },
-  { id: 'UNSORTED', label: 'Unsorted' },
-]
 
 // First-click direction: text cols A→Z, numeric/date cols newest/highest first
 const COL_DEFAULT_DIR: Record<ColKey, ColDir> = {
@@ -38,13 +39,6 @@ const PAGE_SIZE = 50
 /** A History row: the list's session plus how many RC copies hang off it. */
 type HistoryRow = SessionSummary & { _count: SessionSummary['_count'] & { clones?: number } }
 
-/** "$412.50" (or "412.50") searches by invoice total; anything else is text. */
-function splitSearch(text: string): { q: string | null; amount: string | null } {
-  const t = text.trim()
-  if (!t) return { q: null, amount: null }
-  if (/^\$\s?[\d,]+(\.\d{1,2})?$/.test(t) || /^[\d,]*\.\d{2}$/.test(t)) return { q: null, amount: t.replace(/[$,\s]/g, '') }
-  return { q: t, amount: null }
-}
 
 // ── Delete plan (mirrors GET /api/invoices/sessions/[id]/delete-plan) ───────
 
@@ -107,8 +101,6 @@ function skippedNames(plan: DeletePlan): string[] {
 interface Props {
   sessions: SessionSummary[]
   onSelect: (id: string) => void
-  onUploadClick: () => void
-  onScanClick?: () => void
   onDelete: (id: string, status: SessionStatus) => Promise<void>
   onBulkDelete: (ids: string[]) => Promise<void>
   onRetry: (id: string) => Promise<void>
@@ -116,25 +108,30 @@ interface Props {
 
 // ── Branded status badge ─────────────────────────────────────────────────────
 
-function StatusBadge({ status }: { status: SessionStatus }) {
-  const map: Partial<Record<SessionStatus, { label: string; bg: string; text: string; dot: string; pulse?: boolean }>> = {
-    REVIEW:     { label: 'Review',     bg: 'bg-gold-soft',  text: 'text-gold-2',    dot: 'bg-gold' },
-    GROUPING:   { label: 'Unsorted',   bg: 'bg-blue-soft',  text: 'text-blue-text', dot: 'bg-blue' },
-    APPROVED:   { label: 'Approved',   bg: 'bg-green-soft', text: 'text-green-text', dot: 'bg-green' },
-    REJECTED:   { label: 'Rejected',   bg: 'bg-red-soft',   text: 'text-red-text',  dot: 'bg-red' },
-    PROCESSING: { label: 'Processing', bg: 'bg-blue-soft',  text: 'text-blue-text', dot: 'bg-blue', pulse: true },
-    APPROVING:  { label: 'Applying',   bg: 'bg-blue-soft',  text: 'text-blue-text', dot: 'bg-blue', pulse: true },
-    UPLOADING:  { label: 'Uploading',  bg: 'bg-bg-2',       text: 'text-ink-3',     dot: 'bg-ink-4', pulse: true },
-    ERROR:      { label: 'Error',      bg: 'bg-red-soft',   text: 'text-red-text',  dot: 'bg-red' },
-  }
-  const t = map[status] ?? { label: String(status), bg: 'bg-bg-2', text: 'text-ink-3', dot: 'bg-ink-4' }
+// The same pill (label + soft ground) the Invoices tab uses — delivered-day.ts.
+function StatusBadge({ status, files = 1 }: { status: SessionStatus; files?: number }) {
+  const p = statusPill(status, files)
+  const moving = status === 'PROCESSING' || status === 'APPROVING' || status === 'UPLOADING'
   return (
-    <span className={`inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.04em] font-medium px-2 py-0.5 rounded-full ${t.bg} ${t.text}`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${t.dot} ${t.pulse ? 'animate-pulse' : ''}`} />
-      {t.label}
+    <span className={`inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase font-medium px-2 py-0.5 rounded-full whitespace-nowrap ${PILL_CLASS[p.tone]}`}>
+      {moving && <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />}
+      {p.label}
     </span>
   )
 }
+
+function Chip({ on, onClick, children, label }: { on: boolean; onClick: () => void; children: ReactNode; label?: string }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={on} aria-label={label}
+      className={`h-8 min-w-[44px] px-3 rounded-full text-[12.5px] whitespace-nowrap transition-colors ${on
+        ? 'bg-ink text-paper'
+        : 'bg-paper border border-line text-ink-2 hover:border-ink-3'}`}>
+      {children}
+    </button>
+  )
+}
+
+const Divider = () => <span className="hidden sm:block w-px h-[22px] bg-line mx-2" aria-hidden />
 
 function SortIcon({ col, colSort }: { col: ColKey; colSort: { col: ColKey; dir: ColDir } | null }) {
   if (!colSort || colSort.col !== col)
@@ -191,12 +188,24 @@ function batchLine(s: SessionSummary): string {
 
 // ── Main ─────────────────────────────────────────────────────────────────────
 
-export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, onDelete, onBulkDelete, onRetry }: Props) {
-  const [tab, setTab]                     = useState<Tab>('all')
-  const [search, setSearch]               = useState('')
-  const [debounced, setDebounced]         = useState('')
-  const [from, setFrom]                   = useState('')
-  const [to, setTo]                       = useState('')
+export function InvoiceListV2({ sessions, onSelect, onDelete, onBulkDelete, onRetry }: Props) {
+  // Links land here with ?q= (a search), ?status=TO_CHECK, or ?item=<id> (the
+  // old Prices page: that product, searched).
+  const params = useSearchParams()
+  const initialStatus = params.get('status')
+  const [tab, setTab]                     = useState<Tab>(
+    STATUS_CHIPS.some(c => c.id === initialStatus) ? initialStatus as Tab : 'all')
+  const [search, setSearch]               = useState(params.get('q') ?? '')
+  const [debounced, setDebounced]         = useState(params.get('q') ?? '')
+  const [when, setWhen]                   = useState<WhenPreset | 'custom' | null>(null)
+  const [customFrom, setCustomFrom]       = useState('')
+  const [customTo, setCustomTo]           = useState('')
+  const [supplierId, setSupplierId]       = useState('')
+  const [suppliers, setSuppliers]         = useState<Array<{ id: string; name: string }>>([])
+  const today = prepDayKey()
+  const year = Number(today.slice(0, 4))
+  const range = when === 'custom' ? { from: customFrom, to: customTo } : when ? whenRange(when, today) : { from: '', to: '' }
+  const { from, to } = range
   const [openMenu, setOpenMenu]           = useState<string | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; status: SessionStatus } | null>(null)
   const [isDeleting, setIsDeleting]       = useState(false)
@@ -209,6 +218,20 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
   const [loadFailed, setLoadFailed] = useState(false)
   const reqSeq = useRef(0)
   const { activeRcId, activeRc, activeKind, activeLocationId, ready: scopeReady } = useRc()
+  // Prices are money: the "what you paid" strip is for managers and up, like its API.
+  const { role } = useUser()
+  const canSeePrices = !!role && atLeast(role, 'MANAGER')
+
+  // The supplier picker: every Supplier record.
+  useEffect(() => {
+    let alive = true
+    fetch('/api/suppliers', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : []))
+      .then((rows: Array<{ id: string; name: string }>) => { if (alive && Array.isArray(rows)) setSuppliers(rows.map(r => ({ id: r.id, name: r.name }))) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+  const supplierName = suppliers.find(x => x.id === supplierId)?.name ?? null
 
   const [selectedIds, setSelectedIds]             = useState<Set<string>>(new Set())
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false)
@@ -244,10 +267,67 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
     if (from) p.set('from', from)
     if (to) p.set('to', to)
     if (tab !== 'all') p.set('status', tab)
+    if (supplierId) p.set('supplierId', supplierId)
     p.set('sort', colSort.col)
     p.set('dir', colSort.dir)
     return p.toString()
-  }, [activeKind, activeRcId, activeRc, activeLocationId, debounced, from, to, tab, colSort])
+  }, [activeKind, activeRcId, activeRc, activeLocationId, debounced, from, to, tab, supplierId, colSort])
+
+  // ── A search that names a stock product → "<Item> — what you paid" ──
+  const scopeQs = useCallback((p: URLSearchParams) => {
+    setScopeParams(p, { activeKind, activeRcId, activeRc, activeLocationId })
+    return p.toString()
+  }, [activeKind, activeRcId, activeRc, activeLocationId])
+  const pinnedItem = useRef<string | null>(params.get('item'))
+  const [product, setProduct] = useState<{ id: string; itemName: string } | null>(null)
+  const [productData, setProductData] = useState<ProductHistory | null>(null)
+  // ?item=<id>: put that product's name in the search box.
+  useEffect(() => {
+    const id = pinnedItem.current
+    if (!id || !scopeReady || !canSeePrices) return
+    let alive = true
+    fetch(`/api/invoices/prices?${scopeQs(new URLSearchParams({ itemId: id, perSupplier: '50' }))}`, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then((j: ProductHistory | null) => {
+        if (!alive || !j?.item) return
+        setSearch(j.item.itemName); setDebounced(j.item.itemName)
+        setProduct({ id: j.item.id, itemName: j.item.itemName }); setProductData(j)
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [scopeReady, canSeePrices, scopeQs])
+  useEffect(() => {
+    if (!scopeReady || !canSeePrices) { setProduct(null); return }
+    const { q } = splitSearch(debounced)
+    if (!q || q.length < 2) { setProduct(null); return }
+    let alive = true
+    fetch(`/api/invoices/prices?${scopeQs(new URLSearchParams({ q }))}`, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : { items: [] }))
+      .then((j: { items?: Array<{ id: string; itemName: string }> }) => {
+        if (!alive) return
+        const hits = j.items ?? []
+        const pinned = pinnedItem.current ? hits.find(h => h.id === pinnedItem.current) : undefined
+        const hit = pinned ?? pickProduct(q, hits)
+        setProduct(prev => (prev?.id === hit?.id ? prev : hit ? { id: hit.id, itemName: hit.itemName } : null))
+      })
+      .catch(() => { if (alive) setProduct(null) })
+    return () => { alive = false }
+  }, [debounced, scopeReady, canSeePrices, scopeQs])
+  useEffect(() => {
+    if (!product) { setProductData(null); return }
+    if (productData?.item.id === product.id) return
+    let alive = true
+    fetch(`/api/invoices/prices?${scopeQs(new URLSearchParams({ itemId: product.id, perSupplier: '50' }))}`, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then((j: ProductHistory | null) => { if (alive) setProductData(j) })
+      .catch(() => { if (alive) setProductData(null) })
+    return () => { alive = false }
+  }, [product, productData, scopeQs])
+  const productRows = useMemo(
+    () => (productData ? rowsInRange(productData.rows, from || null, to || null, supplierName) : []),
+    [productData, from, to, supplierName],
+  )
+  const productMode = !!(product && productData && productData.item.id === product.id)
 
   // Page 1 replaces the list; "Load more" appends. A newer request always wins.
   const loadPage = useCallback(async (pageNum: number, append: boolean) => {
@@ -423,80 +503,75 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
   }
 
   return (
-    <div className="space-y-3">
-      {/* ── Toolbar ── */}
-      <div className="flex items-center gap-2 flex-wrap">
-        {/* Filter pills */}
-        <div className="inline-flex bg-paper border border-line rounded-[9px] p-[3px] gap-0.5">
-          {TABS.map(({ id: t, label }) => (
-            <button key={t} onClick={() => { setTab(t); clearSelection() }}
-              className={`font-mono text-[11px] px-3 py-1.5 rounded-[6px] tracking-[0.02em] uppercase transition-colors inline-flex items-center gap-1.5 ${
-                tab === t ? 'bg-ink text-paper' : 'text-ink-3 hover:text-ink-2'
-              }`}
-            >
-              {label}
-              {t === 'REVIEW' && reviewCount > 0 && (
-                <span className={`font-mono text-[10px] px-1.5 rounded-full leading-tight ${tab === t ? 'bg-gold text-ink' : 'bg-gold-soft text-gold-2'}`}>{reviewCount}</span>
-              )}
-            </button>
-          ))}
-        </div>
-
-        {/* Search */}
-        <div className="flex-1 min-w-[200px] relative">
-          <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
-          <input
-            value={search}
-            onChange={e => { setSearch(e.target.value); clearSelection() }}
-            placeholder="Search supplier, invoice #, item or $ total…"
-            className="w-full bg-paper border border-line rounded-[9px] pl-8 pr-3 py-[7px] text-[13px] text-ink placeholder-ink-4 focus:outline-none focus:ring-2 focus:ring-gold"
-          />
-        </div>
-
-        {/* Invoice date range */}
-        <div className="flex items-center gap-1.5 font-mono text-[11px] text-ink-3">
-          <input type="date" value={from} max={to || undefined} aria-label="Invoice date from"
-            onChange={e => { setFrom(e.target.value); clearSelection() }}
-            className="bg-paper border border-line rounded-[8px] px-2 py-[6px] text-[12px] text-ink focus:outline-none focus:ring-2 focus:ring-gold" />
-          <span>to</span>
-          <input type="date" value={to} min={from || undefined} aria-label="Invoice date to"
-            onChange={e => { setTo(e.target.value); clearSelection() }}
-            className="bg-paper border border-line rounded-[8px] px-2 py-[6px] text-[12px] text-ink focus:outline-none focus:ring-2 focus:ring-gold" />
-          {(from || to) && (
-            <button onClick={() => { setFrom(''); setTo('') }} aria-label="Clear dates" className="w-6 h-6 grid place-items-center rounded text-ink-3 hover:text-ink hover:bg-bg-2">
-              <X size={12} />
-            </button>
-          )}
-        </div>
-
-        {/* Sort by invoice date or by when it was uploaded */}
-        <div className="inline-flex bg-paper border border-line rounded-[9px] p-[3px] gap-0.5">
-          {([['invoiceDate', 'Invoice date'], ['uploaded', 'Uploaded']] as const).map(([col, label]) => (
-            <button key={col} onClick={() => handleSort(col)}
-              className={`font-mono text-[11px] px-2.5 py-1.5 rounded-[6px] tracking-[0.02em] uppercase transition-colors inline-flex items-center ${
-                colSort.col === col ? 'bg-ink text-paper' : 'text-ink-3 hover:text-ink-2'
-              }`}
-            >
-              {label}{colSort.col === col && (colSort.dir === 'desc' ? <ChevronDown size={10} className="ml-0.5" /> : <ChevronUp size={10} className="ml-0.5" />)}
-            </button>
-          ))}
-        </div>
-
-        {/* Actions */}
-        <div className="flex items-center gap-2">
-          {onScanClick && (
-            <button onClick={onScanClick}
-              className="inline-flex items-center gap-1.5 border border-line bg-paper text-ink-2 px-3 py-[7px] rounded-[8px] text-[12.5px] font-medium hover:border-ink-3 transition-colors">
-              <FileText size={12} className="text-ink-3" /> Scan
-            </button>
-          )}
-          <button onClick={onUploadClick}
-            className="inline-flex items-center gap-1.5 bg-ink text-paper px-3 py-[7px] rounded-[8px] text-[12.5px] font-medium hover:bg-[#18181b] transition-colors">
-            <Upload size={12} className="text-gold" /> Upload
-          </button>
-        </div>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-2.5">
+        <h1 className="text-[28px] md:text-[36px] font-semibold tracking-[-0.04em] leading-none text-ink">History</h1>
+        <p className="text-[15px] leading-[1.45] text-ink-2">Every invoice, ever. Search a supplier, an invoice number, a dollar amount or a product.</p>
       </div>
 
+      {/* ── Search + filters ── */}
+      <section aria-label="Search and filters" className="flex flex-col gap-3">
+        <label className="flex items-center gap-2.5 h-12 px-4 bg-paper border border-line-2 rounded-[12px] text-[15px] focus-within:ring-2 focus-within:ring-gold">
+          <Search size={16} className="text-ink-3 shrink-0" aria-hidden />
+          <input
+            value={search}
+            onChange={e => { setSearch(e.target.value); pinnedItem.current = null; clearSelection() }}
+            placeholder="Supplier, invoice #, $ amount or product"
+            aria-label="Search invoices"
+            className="flex-1 min-w-0 bg-transparent outline-none text-ink placeholder:text-ink-4"
+          />
+          {search && (
+            <button type="button" onClick={() => { setSearch(''); pinnedItem.current = null }} aria-label="Clear search"
+              className="w-8 h-8 grid place-items-center rounded-md text-ink-3 hover:text-ink hover:bg-bg-2"><X size={14} /></button>
+          )}
+          <span className="font-mono text-[12px] text-ink-3 shrink-0">
+            {productMode ? productRows.length : total} {(productMode ? productRows.length : total) === 1 ? 'invoice' : 'invoices'}
+          </span>
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[13px] text-ink-3 mr-1">When</span>
+          {WHEN_PRESETS.map(w => (
+            <Chip key={w.id} on={when === w.id} onClick={() => { setWhen(when === w.id ? null : w.id); clearSelection() }}>{w.label}</Chip>
+          ))}
+          <Chip on={when === 'custom'} onClick={() => { setWhen(when === 'custom' ? null : 'custom'); clearSelection() }}>Pick dates…</Chip>
+          {when === 'custom' && (
+            <span className="flex items-center gap-1.5 font-mono text-[11px] text-ink-3">
+              <input type="date" value={customFrom} max={customTo || undefined} aria-label="Delivered from"
+                onChange={e => { setCustomFrom(e.target.value); clearSelection() }}
+                className="h-8 bg-paper border border-line rounded-[8px] px-2 text-[12px] text-ink focus:outline-none focus:ring-2 focus:ring-gold" />
+              <span>to</span>
+              <input type="date" value={customTo} min={customFrom || undefined} aria-label="Delivered to"
+                onChange={e => { setCustomTo(e.target.value); clearSelection() }}
+                className="h-8 bg-paper border border-line rounded-[8px] px-2 text-[12px] text-ink focus:outline-none focus:ring-2 focus:ring-gold" />
+            </span>
+          )}
+          <Divider />
+          <span className="text-[13px] text-ink-3 mr-1">Supplier</span>
+          <select value={supplierId} onChange={e => { setSupplierId(e.target.value); clearSelection() }} aria-label="Supplier"
+            className={`h-8 pl-3 pr-7 rounded-full text-[12.5px] border focus:outline-none focus:ring-2 focus:ring-gold max-w-[220px] ${supplierId ? 'bg-ink text-paper border-ink' : 'bg-paper text-ink-2 border-line'}`}>
+            <option value="">All suppliers</option>
+            {suppliers.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
+          </select>
+          <Divider />
+          <span className="text-[13px] text-ink-3 mr-1">Status</span>
+          {STATUS_CHIPS.map(c => (
+            <Chip key={c.id} on={tab === c.id} onClick={() => { setTab(c.id); clearSelection() }}>
+              {c.label}
+              {c.id === 'TO_CHECK' && reviewCount > 0 && <span className="font-mono ml-1">{reviewCount}</span>}
+            </Chip>
+          ))}
+        </div>
+      </section>
+
+      {productMode && productData && (
+        <>
+          <ProductPriceStrip data={productData} rows={productRows} rangeLabel={rangeWords(when, from || null, to || null)} year={year} />
+          <ProductInvoiceList itemName={productData.item.itemName} rows={productRows} year={year}
+            unit={productRows.find(r => r.perUnit)?.perUnit?.unit ?? null} onOpen={onSelect} />
+        </>
+      )}
+
+      {!productMode && <>
       {/* ── Bulk action bar ── */}
       {selectedInView.length > 0 && (
         <div className="flex items-center gap-3 px-4 py-2.5 bg-ink text-paper rounded-[10px]">
@@ -521,7 +596,7 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
         <div className="hidden sm:grid grid-cols-[36px_1fr_110px_120px_70px_110px_36px] gap-2 px-[18px] py-2.5 bg-bg-2 border-b border-line items-center">
           <Checkbox checked={allSelected} indeterminate={someSelected && !allSelected} onChange={toggleAll} />
           <SortTh col="supplier" label="Supplier / Invoice" colSort={colSort} onSort={handleSort} />
-          <SortTh col="invoiceDate" label="Date"            colSort={colSort} onSort={handleSort} />
+          <SortTh col="invoiceDate" label="Delivered"       colSort={colSort} onSort={handleSort} />
           <SortTh col="total"    label="Total"              colSort={colSort} onSort={handleSort} className="justify-self-end" />
           <span className="font-mono text-[10px] uppercase tracking-[0.04em] text-ink-3 justify-self-end">Items</span>
           <span className="font-mono text-[10px] uppercase tracking-[0.04em] text-ink-3">Status</span>
@@ -558,7 +633,7 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="text-[13.5px] font-medium text-ink tracking-[-0.005em] truncate">
-                        {s.status === 'GROUPING' ? batchTitle(s) : (s.supplierName ?? 'Unknown supplier')}
+                        {s.status === 'GROUPING' ? batchTitle(s) : supplierLabel(s)}
                       </span>
                       {s.parentSessionId && (
                         <span className="font-mono text-[9px] uppercase tracking-[0.04em] font-semibold bg-bg-2 text-ink-3 px-1.5 py-0.5 rounded-[4px] shrink-0">Copy</span>
@@ -590,12 +665,12 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
                       </div>
                     )}
                   </div>
-                  <div className="font-mono text-[12px] text-ink-2">{formatInvoiceDay(s.invoiceDate, { month: 'short', day: 'numeric', year: 'numeric' }) ?? '—'}</div>
+                  <div className="font-mono text-[12px] text-ink-2">{formatListDay(deliveredDay(s), year)}</div>
                   <div className="font-mono text-[13px] font-semibold text-ink tabular-nums text-right tracking-[-0.01em]">
                     {s.total ? formatCurrency(Number(s.total)) : '—'}
                   </div>
                   <div className="font-mono text-[12px] text-ink-2 text-right tabular-nums">{s._count.scanItems}</div>
-                  <div><StatusBadge status={s.status} /></div>
+                  <div><StatusBadge status={s.status} files={s.files.length} /></div>
                   <div className="relative justify-self-end" onClick={e => e.stopPropagation()}>
                     <button
                       onClick={() => setOpenMenu(openMenu === s.id ? null : s.id)}
@@ -644,19 +719,19 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-[13.5px] font-medium text-ink tracking-[-0.005em] truncate">
-                          {s.status === 'GROUPING' ? batchTitle(s) : (s.supplierName ?? 'Unknown supplier')}
+                          {s.status === 'GROUPING' ? batchTitle(s) : supplierLabel(s)}
                         </span>
                         {s.parentSessionId && (
                           <span className="font-mono text-[9px] uppercase tracking-[0.04em] font-semibold bg-bg-2 text-ink-3 px-1.5 py-0.5 rounded-[4px] shrink-0">Copy</span>
                         )}
                       </div>
-                      <StatusBadge status={s.status} />
+                      <StatusBadge status={s.status} files={s.files.length} />
                     </div>
                     <div className="font-mono text-[10.5px] text-ink-3 mt-1 tracking-[0] flex items-center gap-2 flex-wrap">
                       {s.status === 'GROUPING' ? <span>{batchLine(s)}</span> : (
                         <>
                           {s.total && <span className="font-medium text-ink-2">{formatCurrency(Number(s.total))}</span>}
-                          <span>{formatInvoiceDay(s.invoiceDate, { month: 'short', day: 'numeric', year: 'numeric' }) ?? '—'}</span>
+                          <span>{formatListDay(deliveredDay(s), year)}</span>
                           {s._count.priceAlerts > 0 && (
                             <span className="text-gold-2 font-semibold">⚠ {s._count.priceAlerts} alert{s._count.priceAlerts !== 1 ? 's' : ''}</span>
                           )}
@@ -720,14 +795,11 @@ export function InvoiceListV2({ sessions, onSelect, onUploadClick, onScanClick, 
         </div>
       )}
 
-      {/* Footer hint */}
-      <div className="flex justify-between font-mono text-[10.5px] text-ink-3 tracking-wide pt-1">
-        <span>SHOWING {filtered.length} OF {total} {total === 1 ? 'INVOICE' : 'INVOICES'}</span>
-        <span>
-          <kbd className="font-mono text-[10px] bg-bg-2 border border-line rounded px-1 py-px text-ink-2">⌘U</kbd> UPLOAD ·
-          <kbd className="font-mono text-[10px] bg-bg-2 border border-line rounded px-1 py-px text-ink-2 ml-1">⌘F</kbd> SEARCH
-        </span>
+      {/* Footer */}
+      <div className="font-mono text-[11px] text-ink-3 pt-1">
+        Showing {filtered.length} of {total} {total === 1 ? 'invoice' : 'invoices'}
       </div>
+      </>}
 
       {/* ── Single delete confirmation modal ── */}
       {deleteConfirm && (
@@ -859,7 +931,7 @@ function BulkDeletePlanLines({ approvedSessions, plans, loading }: {
     <div className="space-y-1.5">
       {approvedSessions.map(s => {
         const plan = plans.get(s.id)
-        const label = s.supplierName ?? 'Unknown supplier'
+        const label = supplierLabel(s)
         const line = !plan
           ? '—'
           : plan.isClone

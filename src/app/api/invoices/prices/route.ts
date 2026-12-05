@@ -1,5 +1,6 @@
 // GET /api/invoices/prices?q=goat          → stock items to pick from
 // GET /api/invoices/prices?itemId=…        → that item's recent invoice prices
+//     (&perSupplier=N, 1–50, default 10 — History asks for more)
 // (+ ?rcId / ?locationId). Approved invoice lines linked to the item; the maths
 // is src/lib/invoice/price-history.ts.
 import { NextRequest, NextResponse } from 'next/server'
@@ -51,6 +52,7 @@ export async function GET(req: NextRequest) {
   })
   if (!item) return NextResponse.json({ error: 'Item not found' }, { status: 404 })
 
+  const perSupplier = Math.min(50, Math.max(1, Math.floor(Number(sp.get('perSupplier')) || PER_SUPPLIER_LIMIT)))
   const lines = await prisma.invoiceScanItem.findMany({
     where: { ...PRICED_LINE, matchedItemId: itemId, session: sessionWhere },
     // Newest first; an undated invoice last, so it never crowds dated ones out
@@ -61,8 +63,8 @@ export async function GET(req: NextRequest) {
       { sortOrder: 'desc' },
       { id: 'desc' },
     ],
-    // Enough for 10 per supplier across the usual handful of suppliers.
-    take: PER_SUPPLIER_LIMIT * 12,
+    // Enough for `perSupplier` per supplier across the usual handful of suppliers.
+    take: perSupplier * 12,
     select: {
       id: true, rawQty: true, rawUnit: true, rawUnitPrice: true, rawLineTotal: true,
       rate: true, rateUOM: true, pricingMode: true, invoicePackQty: true, invoicePackSize: true,
@@ -83,7 +85,7 @@ export async function GET(req: NextRequest) {
     createdAt: s.createdAt,
     invoiceNumber: s.invoiceNumber,
     supplierName: s.supplier?.name ?? s.supplierName,
-  })), item.baseUnit)
+  })), item.baseUnit, perSupplier)
 
   return NextResponse.json({ item, rows, suppliers }, { headers: { 'Cache-Control': 'no-store' } })
 }
