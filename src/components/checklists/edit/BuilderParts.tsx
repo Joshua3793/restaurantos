@@ -1,5 +1,5 @@
 'use client'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { chipName, stationMeta, type EditStation, type EditTempUnit } from '@/lib/checklists/edit-format'
 import { dueText, type Phase } from '@/lib/checklists/rules'
 import { andList, phaseWord, previewList, readyBy, weekdayIndex, type TidyUp } from '@/lib/checklists/builder'
@@ -8,31 +8,62 @@ import { DAY_NAMES } from '@/lib/checklists/edit-format'
 // The computer-width parts of the list builder: the station rail on the left,
 // the "Preview as a cook" card, and the tidy-up bar across the top.
 
-/** Left rail: every list with what is on it ("10 items · 6 opening · 8 closing"), or "Not set up yet". */
-export function StationRail({ stations, selectedId, onSelect }: {
+/**
+ * Left rail: every list with what is on it ("10 items · 6 opening · 8 closing"), or "Not set up yet".
+ * While a Prep list item is being dragged (`dragging`), every other station that has a Prep
+ * list becomes a drop target: drop to move the item there, with Option (Alt) or Ctrl held to copy.
+ * Nothing is added or removed while dragging, so the cards never shift under the pointer.
+ */
+export function StationRail({ stations, selectedId, onSelect, dragging = false, onDropItem }: {
   stations: EditStation[]
   selectedId: string | null
   onSelect: (id: string) => void
+  dragging?: boolean
+  onDropItem?: (stationId: string, copy: boolean) => void
 }) {
+  const [over, setOver] = useState<{ id: string; copy: boolean } | null>(null)
+  useEffect(() => { if (!dragging) setOver(null) }, [dragging])
   return (
     <nav aria-label="Stations" className="flex flex-col gap-1.5">
       {stations.map(s => {
         const on = s.id === selectedId
         const meta = stationMeta(s)
+        const target = dragging && !!onDropItem && !on && !s.isShared
+        const hot = target && over?.id === s.id
+        const copy = (e: React.DragEvent) => e.altKey || e.ctrlKey
         return (
           <button
             key={s.id}
             type="button"
             aria-pressed={on}
             onClick={() => onSelect(s.id)}
+            onDragOver={target ? e => {
+              e.preventDefault()
+              const c = copy(e)
+              e.dataTransfer.dropEffect = c ? 'copy' : 'move'
+              if (over?.id !== s.id || over.copy !== c) setOver({ id: s.id, copy: c })
+            } : undefined}
+            onDragLeave={target ? () => setOver(o => (o?.id === s.id ? null : o)) : undefined}
+            onDrop={target ? e => { e.preventDefault(); setOver(null); onDropItem?.(s.id, copy(e)) } : undefined}
             // The unselected card carries 1px less border: the margin keeps the rail from jumping.
-            className={`text-left rounded-xl px-3.5 py-3 min-h-[60px] flex flex-col gap-1 ${on ? 'bg-paper border-2 border-ink' : 'm-px border border-line-2 hover:bg-paper'}`}
+            className={`text-left rounded-xl px-3.5 py-3 min-h-[60px] flex flex-col gap-1 ${
+              on ? 'bg-paper border-2 border-ink'
+                : hot ? 'bg-gold-soft border-2 border-gold'
+                  : target ? 'm-px border border-dashed border-gold bg-paper'
+                    : `m-px border border-line-2 hover:bg-paper ${dragging ? 'opacity-50' : ''}`
+            }`}
           >
             <span className="flex items-center gap-2 min-w-0 text-[15px] font-semibold">
               <span className="w-2 h-2 rounded-full flex-none" style={{ background: s.color }} aria-hidden />
               <span className="truncate">{chipName(s)}</span>
             </span>
-            <span className={`font-mono text-[11.5px] ${meta.empty ? 'text-gold-2 font-semibold' : 'text-ink-3'}`}>{meta.text}</span>
+            {target ? (
+              <span className="font-mono text-[11.5px] font-semibold text-gold-2">
+                {hot ? (over?.copy ? 'Let go to copy it here' : 'Let go to move it here') : 'Drop here to move'}
+              </span>
+            ) : (
+              <span className={`font-mono text-[11.5px] ${meta.empty ? 'text-gold-2 font-semibold' : 'text-ink-3'}`}>{meta.text}</span>
+            )}
           </button>
         )
       })}

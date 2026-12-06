@@ -11,7 +11,8 @@ import {
   chipName, chipOrder, moveId, phaseCount,
   type CategoryTree, type EditItem, type EditStation, type EditView,
 } from '@/lib/checklists/edit-format'
-import { LineListEditor } from '@/components/checklists/edit/LineListEditor'
+import { LineListEditor, type SendTarget } from '@/components/checklists/edit/LineListEditor'
+import { transferText, type TransferMode } from '@/lib/line-check/transfer'
 import { linkStations, listsOf, phaseWord, readyBy, tidyUps, type TidyUp } from '@/lib/checklists/builder'
 import { StationChips } from '@/components/checklists/edit/StationChips'
 import { CategoryCard, type DragJob } from '@/components/checklists/edit/CategoryCard'
@@ -130,6 +131,10 @@ export default function ChecklistEditPage() {
   const [sheet, setSheet] = useState<SheetState>(null)
   const [drag, setDrag] = useState<DragJob>(null)
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set())
+  // A Prep list item held by its drag handle: the station rail turns into drop targets.
+  const [dragLine, setDragLine] = useState<{ id: string; name: string } | null>(null)
+  // Bumped when the page itself changed the open Prep list, so the editor reads it again.
+  const [listVersion, setListVersion] = useState(0)
 
   useEffect(() => { setDismissed(readDismissed()) }, [])
 
@@ -262,6 +267,27 @@ export default function ChecklistEditPage() {
     return null
   }
 
+  /** Copy or move Prep list items to another station. An error message, or null when it saved. */
+  const transfer = async (ids: string[], toStationId: string, mode: TransferMode, label: string): Promise<string | null> => {
+    const r = await send<{ done: number; skipped: string[]; station: string }>('/api/line-checks/transfer', 'POST', { itemIds: ids, toStationId, mode })
+    if (!r.ok) return r.error
+    const said = transferText(mode, label, r.data.station, r.data.done, r.data.skipped)
+    if (!said.ok) return said.text
+    toast.show({ type: 'success', title: said.text })
+    setListVersion(v => v + 1)
+    await load()
+    return null
+  }
+
+  /** An item dragged from the Prep list and dropped on a station in the rail. */
+  const dropLine = async (toStationId: string, copy: boolean) => {
+    const d = dragLine
+    setDragLine(null)
+    if (!d) return
+    const err = await transfer([d.id], toStationId, copy ? 'copy' : 'move', d.name)
+    if (err) showError(err)
+  }
+
   const saveItem = (itemId: string | null, data: ItemData) =>
     itemId ? write(`/api/checklists/items/${itemId}`, 'PATCH', data) : write('/api/checklists/items', 'POST', data)
 
@@ -349,6 +375,10 @@ export default function ChecklistEditPage() {
   const jobCount = station ? phaseCount(station, phase) : 0
   const by = station ? readyBy(station, phase) : null
   const pickStation = (id: string) => { setStationId(id); setSheet(null); setOnPrep(true) }
+  // Where a Prep list item can go: every other station of this kitchen that has a Prep list.
+  const sendTargets: SendTarget[] = ordered
+    .filter(s => !s.isShared && s.id !== station?.id)
+    .map(s => ({ id: s.id, name: chipName(s), color: s.color, items: s.lineItems ?? 0 }))
 
   return shell(
     <>
@@ -356,7 +386,7 @@ export default function ChecklistEditPage() {
 
       <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[264px_minmax(0,1fr)] lg:gap-5 lg:items-start">
         <div className="hidden lg:block lg:sticky lg:top-4">
-          <StationRail stations={ordered} selectedId={station?.id ?? null} onSelect={pickStation} />
+          <StationRail stations={ordered} selectedId={station?.id ?? null} onSelect={pickStation} dragging={!!dragLine} onDropItem={dropLine} />
         </div>
 
         <div className="flex flex-col gap-3.5 min-w-0">
@@ -407,7 +437,16 @@ export default function ChecklistEditPage() {
               </div>
 
               {tab === 'PREP' ? (
-                <LineListEditor key={station.id} stationId={station.id} stationName={chipName(station)} onChanged={load} />
+                <LineListEditor
+                  key={station.id}
+                  stationId={station.id}
+                  stationName={chipName(station)}
+                  onChanged={load}
+                  targets={sendTargets}
+                  version={listVersion}
+                  onTransfer={transfer}
+                  onDragItem={setDragLine}
+                />
               ) : (
                 <div className="flex flex-col gap-3.5 xl:grid xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-4 xl:items-start">
                   <div className="flex flex-col gap-3 min-w-0">
