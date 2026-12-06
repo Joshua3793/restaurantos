@@ -1479,6 +1479,13 @@ model LineItem {
   inventoryItemId String?
   container       String?
   par             String?
+  // What the cook does to it on the line ("Chop", "Fry"). Free text; null = none.
+  action          String?
+  // Which priorities the cook may use on this item. Par is always allowed.
+  canBackup       Boolean   @default(true)
+  canUrgent       Boolean   @default(true)
+  // "Send to Production" is offered on this item. Recipe items only (prepItemId set).
+  canPrep         Boolean   @default(true)
   sortOrder       Int       @default(0)
   isActive        Boolean   @default(true)
   createdAt       DateTime  @default(now())
@@ -1498,8 +1505,17 @@ model LineCheck {
   prepItemId   String?
   container    String?
   par          String?
+  // Frozen from the LineItem when the run was built, so past days stay true.
+  action       String?
+  canBackup    Boolean        @default(true)
+  canPrep      Boolean        @default(true)
+  canUrgent    Boolean        @default(true)
   sortOrder    Int
+  // The priority: PAR | BACKUP | URGENT. PREP is the first version's fourth state
+  // and is no longer written; it reads as BACKUP + needsPrep.
   state        LineState?
+  // The cook tapped "Send to Production" (recipe items only): an ask for the chef.
+  needsPrep    Boolean        @default(false)
   markedById   String?
   markedByName String?
   markedAt     DateTime?

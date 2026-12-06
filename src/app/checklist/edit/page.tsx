@@ -20,14 +20,16 @@ import { CategorySheet, CopySheet, Sheet, StationSheet } from '@/components/chec
 import { PreviewCard, StationRail, TidyUpBar } from '@/components/checklists/edit/BuilderParts'
 import { ChecklistTabs } from '@/components/checklists/ChecklistTabs'
 
-// /checklist/edit — MANAGER+ builder for each station's opening and closing
-// list: stations, categories and jobs. Changes apply from the next shift; a list
-// a cook has already opened keeps its snapshot.
+// /checklist/edit — MANAGER+ builder for each station: its Prep list (what the
+// station holds) and its opening and closing checklists (categories and jobs).
+// Changes apply from the next shift; a list a cook has already opened keeps its
+// snapshot.
 //
-// Phone: one list at a time (station chips, Opening/Closing toggle), jobs edit
-// in a bottom sheet. Computer (lg+): lists on the left, Opening and Closing side
-// by side, the job form and a cook preview on the right; jobs drag between
-// categories and across the two halves of the day.
+// One station at a time, three tabs: Prep list · Opening checklist · Closing
+// checklist (the whole-kitchen list has no Prep list). Phone: station chips, jobs
+// edit in a bottom sheet. Computer: stations on the left (lg+); on a checklist
+// tab the job form and a cook preview sit on the right (xl+), and jobs drag
+// between categories.
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string; status: number }
 
@@ -92,7 +94,7 @@ const asData = (it: EditItem, categoryId: string): ItemData => ({
 function useWide(): boolean {
   const [wide, setWide] = useState(false)
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1024px)')
+    const mq = window.matchMedia('(min-width: 1280px)')
     const on = () => setWide(mq.matches)
     on()
     mq.addEventListener('change', on)
@@ -111,45 +113,6 @@ function readDismissed(): Set<string> {
   }
 }
 
-/** One half of the day for the selected station: its categories, then "+ Add category". */
-function PhaseColumn({
-  station, phase, className, children, onAddCategory, onCopy,
-}: {
-  station: EditStation
-  phase: Phase
-  className: string
-  children: React.ReactNode
-  onAddCategory: () => void
-  /** null on the whole-kitchen list, which can't copy from a station. */
-  onCopy: (() => void) | null
-}) {
-  const count = phaseCount(station, phase)
-  const by = readyBy(station, phase)
-  return (
-    <div className={`flex-col gap-3 min-w-0 ${className}`}>
-      <div className="hidden lg:flex items-center gap-2 pl-1">
-        <h3 className="m-0 text-[15px] font-semibold">{phaseWord(phase)}</h3>
-        <span className="flex-1 font-mono text-[10.5px] text-ink-3">
-          {count} {count === 1 ? 'job' : 'jobs'}{by ? ` · ready by ${dueText(by)}` : ''}
-        </span>
-        {onCopy && (
-          <button type="button" onClick={onCopy} className="min-h-[36px] px-2 font-mono text-[11px] text-ink-3 hover:text-ink">
-            Copy from…
-          </button>
-        )}
-      </div>
-      {children}
-      <button
-        type="button"
-        onClick={onAddCategory}
-        className="min-h-[50px] rounded-xl border border-dashed border-line-2 text-[14px] font-medium text-ink-2"
-      >
-        + Add category
-      </button>
-    </div>
-  )
-}
-
 export default function ChecklistEditPage() {
   const { activeRcId, ready } = useRc()
   const { role } = useUser()
@@ -161,6 +124,9 @@ export default function ChecklistEditPage() {
   const [stationId, setStationId] = useState<string | null>(null)
   // Opens on the half of the day the clock is in, like the cook screen and the board.
   const [phase, setPhase] = useState<Phase>(() => defaultPhase())
+  // A station opens on its Prep list; picking a checklist tab leaves it.
+  const [onPrep, setOnPrep] = useState(true)
+  const goPhase = (p: Phase) => { setPhase(p); setOnPrep(false) }
   const [sheet, setSheet] = useState<SheetState>(null)
   const [drag, setDrag] = useState<DragJob>(null)
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set())
@@ -309,7 +275,7 @@ export default function ChecklistEditPage() {
   const actOn = async (t: TidyUp) => {
     if (t.kind === 'must') {
       setStationId(t.stationId)
-      setPhase(t.phase)
+      goPhase(t.phase)
       window.scrollTo({ top: 0, behavior: 'smooth' })
       return
     }
@@ -372,31 +338,25 @@ export default function ChecklistEditPage() {
   // A job removed elsewhere while open: close the form.
   const staleItem = itemSheet?.itemId != null && !openItem
 
-  const copyButton = (p: Phase, cls: string) => (
-    <button
-      type="button"
-      disabled={!station || station.isShared}
-      title={station?.isShared ? 'The whole-kitchen list can’t copy from a station' : undefined}
-      onClick={() => setSheet({ kind: 'copy', phase: p })}
-      className={`min-h-[44px] px-2.5 rounded-[9px] border border-line-2 bg-paper text-[13px] text-ink-2 whitespace-nowrap disabled:opacity-40 ${cls}`}
-    >
-      Copy from…
-    </button>
-  )
+  const tab: 'PREP' | Phase = station && !station.isShared && onPrep ? 'PREP' : phase
+  const tabs: { key: 'PREP' | Phase; label: string; tail: string; count: number }[] = station ? [
+    ...(station.isShared ? [] : [{ key: 'PREP' as const, label: 'Prep list', tail: '', count: station.lineItems ?? 0 }]),
+    { key: 'OPEN', label: 'Opening', tail: ' checklist', count: phaseCount(station, 'OPEN') },
+    { key: 'CLOSE', label: 'Closing', tail: ' checklist', count: phaseCount(station, 'CLOSE') },
+  ] : []
+  const cooks = station?.usualCooks ?? []
+  const cats = station ? station.phases[phase] : []
+  const jobCount = station ? phaseCount(station, phase) : 0
+  const by = station ? readyBy(station, phase) : null
+  const pickStation = (id: string) => { setStationId(id); setSheet(null); setOnPrep(true) }
 
   return shell(
     <>
       <TidyUpBar items={tidy} onAct={actOn} onDismiss={dismiss} />
 
-      <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[200px_minmax(0,1fr)_340px] lg:gap-4 lg:items-start">
+      <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[264px_minmax(0,1fr)] lg:gap-5 lg:items-start">
         <div className="hidden lg:block lg:sticky lg:top-4">
-          <StationRail
-            stations={ordered}
-            selectedId={station?.id ?? null}
-            onSelect={id => { setStationId(id); setSheet(null) }}
-            onEdit={s => setSheet({ kind: 'station', station: s })}
-            onAdd={() => setSheet({ kind: 'station', station: null })}
-          />
+          <StationRail stations={ordered} selectedId={station?.id ?? null} onSelect={pickStation} />
         </div>
 
         <div className="flex flex-col gap-3.5 min-w-0">
@@ -404,116 +364,119 @@ export default function ChecklistEditPage() {
             <StationChips
               stations={ordered}
               selectedId={station?.id ?? null}
-              onSelect={id => { setStationId(id); setSheet(null) }}
+              onSelect={pickStation}
               onEdit={s => setSheet({ kind: 'station', station: s })}
               onAdd={() => setSheet({ kind: 'station', station: null })}
             />
           </div>
 
-          {!station ? panel('No lists yet. Tap “+ New list” to add one.') : (
-            <>
-              <div className="hidden lg:flex items-center gap-2.5">
-                <span className="w-3 h-3 rounded-full flex-none" style={{ background: station.color }} aria-hidden />
-                <h2 className="m-0 flex-1 text-[24px] font-semibold tracking-[-0.03em]">{chipName(station)}</h2>
-              </div>
-
-              <div className="flex lg:hidden items-center gap-1.5">
-                <div className="flex bg-bg-2 rounded-full p-[3px]" role="group" aria-label="Opening or closing">
-                  {PHASES.map(p => (
-                    <button
-                      key={p}
-                      type="button"
-                      aria-pressed={phase === p}
-                      onClick={() => setPhase(p)}
-                      className={`rounded-full font-mono text-[11px] font-medium px-3 min-h-[44px] whitespace-nowrap ${phase === p ? 'bg-paper text-ink shadow-[0_1px_2px_rgba(0,0,0,0.04)]' : 'text-ink-3'}`}
-                    >
-                      {phaseWord(p)} · {phaseCount(station, p)}
-                    </button>
-                  ))}
+          {!station ? panel('No stations yet. Tap “+ New station” to add one.') : (
+            <div className="flex flex-col gap-4 min-w-0 lg:bg-paper lg:border lg:border-line lg:rounded-xl lg:p-5">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex flex-col gap-1 min-w-0">
+                  <h2 className="m-0 hidden lg:flex items-center gap-2.5 text-[22px] font-semibold tracking-[-0.02em]">
+                    <span className="w-3 h-3 rounded-full flex-none" style={{ background: station.color }} aria-hidden />
+                    {chipName(station)}
+                  </h2>
+                  <span className="font-mono text-[12px] text-ink-3">
+                    {station.isShared ? 'Jobs every cook sees, whatever their station' : cooks.length ? `Usual cooks: ${cooks.join(' · ')}` : 'No usual cooks yet'}
+                  </span>
                 </div>
-                <span className="flex-1" />
-                <button type="button" onClick={() => setSheet({ kind: 'preview' })} className="min-h-[44px] px-2.5 rounded-[9px] border border-line-2 bg-paper text-[13px] text-ink-2">
-                  Preview
-                </button>
-                {copyButton(phase, '')}
+                {!station.isShared && (
+                  <button type="button" onClick={() => setSheet({ kind: 'station', station })} className="hidden lg:block min-h-[44px] px-3.5 rounded-[9px] border border-line-2 bg-paper text-[13px] text-ink-2">
+                    Edit station
+                  </button>
+                )}
               </div>
 
-              <p className="m-0 text-[13px] leading-[1.45] text-ink-3">
-                Changes start on the next shift. Lists already started keep what they had, so history stays true.
-                <span className="hidden lg:inline"> Type in “Add a job…” and press Enter to keep adding. Drag a job by its handle to move it, even across to the other half of the day.</span>
-              </p>
-
-              <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-2 lg:gap-3 lg:items-start">
-                {PHASES.map(p => {
-                  const cats = station.phases[p]
+              <div className="flex gap-5 sm:gap-6 border-b border-line overflow-x-auto overflow-y-hidden" role="group" aria-label={`${chipName(station)} lists`}>
+                {tabs.map(t => {
+                  const on = tab === t.key
                   return (
-                    <PhaseColumn
-                      key={p}
-                      station={station}
-                      phase={p}
-                      className={p === phase ? 'flex' : 'hidden lg:flex'}
-                      onAddCategory={() => setSheet({ kind: 'category', category: null, phase: p })}
-                      onCopy={station.isShared ? null : () => setSheet({ kind: 'copy', phase: p })}
+                    <button
+                      key={t.key}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => { setSheet(null); if (t.key === 'PREP') setOnPrep(true); else goPhase(t.key) }}
+                      className={`flex-none min-h-[44px] pt-1 pb-2.5 border-b-2 text-[14px] whitespace-nowrap ${on ? 'border-gold font-semibold text-ink' : 'border-transparent text-ink-3'}`}
                     >
-                      {cats.length === 0 && panel(`${chipName(station)} has nothing on its ${p === 'OPEN' ? 'opening' : 'closing'} list yet. Add a category, or copy one from another list.`)}
-                      {cats.map((c, i) => (
-                        <CategoryCard
-                          key={c.id}
-                          category={c}
-                          phase={p}
-                          first={i === 0}
-                          last={i === cats.length - 1}
-                          tempUnitName={unitName}
-                          listCount={it => listsOf(links[p], it, station.id).length}
-                          selectedId={wide && itemSheet ? itemSheet.itemId : null}
-                          drag={drag}
-                          onMove={dir => moveCategory(p, i, dir)}
-                          onEdit={() => setSheet({ kind: 'category', category: c, phase: p })}
-                          onMoveItem={(idx, dir) => moveItem(p, c, idx, dir)}
-                          onOpenItem={it => { setPhase(p); setSheet({ kind: 'item', itemId: it.id, categoryId: c.id, phase: p }) }}
-                          onAddItem={draft => { setPhase(p); setSheet({ kind: 'item', itemId: null, categoryId: c.id, phase: p, draft }) }}
-                          onQuickAdd={title => quickAdd(c, title)}
-                          onDragStart={id => setDrag({ itemId: id, categoryId: c.id })}
-                          onDragEnd={() => setDrag(null)}
-                          onDrop={idx => dropJob(p, c, idx)}
-                        />
-                      ))}
-                    </PhaseColumn>
+                      {t.label}<span className="hidden sm:inline">{t.tail}</span> <span className="font-mono text-[12px] font-medium text-ink-3">{t.count}</span>
+                    </button>
                   )
                 })}
               </div>
-              {!station.isShared && <LineListEditor key={station.id} stationId={station.id} stationName={chipName(station)} />}
-            </>
+
+              {tab === 'PREP' ? (
+                <LineListEditor key={station.id} stationId={station.id} stationName={chipName(station)} onChanged={load} />
+              ) : (
+                <div className="flex flex-col gap-3.5 xl:grid xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-4 xl:items-start">
+                  <div className="flex flex-col gap-3 min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="flex-1 min-w-[140px] font-mono text-[11.5px] text-ink-3">
+                        {jobCount} {jobCount === 1 ? 'job' : 'jobs'}{by ? ` · ready by ${dueText(by)}` : ''}
+                      </span>
+                      <button type="button" onClick={() => setSheet({ kind: 'preview' })} className="xl:hidden min-h-[44px] px-2.5 rounded-[9px] border border-line-2 bg-paper text-[13px] text-ink-2">
+                        Preview
+                      </button>
+                      {!station.isShared && (
+                        <button type="button" onClick={() => setSheet({ kind: 'copy', phase })} className="min-h-[44px] px-2.5 rounded-[9px] border border-line-2 bg-paper text-[13px] text-ink-2 whitespace-nowrap">
+                          Copy from…
+                        </button>
+                      )}
+                    </div>
+                    {cats.length === 0 && panel(`${chipName(station)} has nothing on its ${phase === 'OPEN' ? 'opening' : 'closing'} checklist yet. Add a category${station.isShared ? '' : ', or copy one from another station'}.`)}
+                    {cats.map((c, i) => (
+                      <CategoryCard
+                        key={c.id}
+                        category={c}
+                        phase={phase}
+                        first={i === 0}
+                        last={i === cats.length - 1}
+                        tempUnitName={unitName}
+                        listCount={it => listsOf(links[phase], it, station.id).length}
+                        selectedId={wide && itemSheet ? itemSheet.itemId : null}
+                        drag={drag}
+                        onMove={dir => moveCategory(phase, i, dir)}
+                        onEdit={() => setSheet({ kind: 'category', category: c, phase })}
+                        onMoveItem={(idx, dir) => moveItem(phase, c, idx, dir)}
+                        onOpenItem={it => setSheet({ kind: 'item', itemId: it.id, categoryId: c.id, phase })}
+                        onAddItem={draft => setSheet({ kind: 'item', itemId: null, categoryId: c.id, phase, draft })}
+                        onQuickAdd={title => quickAdd(c, title)}
+                        onDragStart={id => setDrag({ itemId: id, categoryId: c.id })}
+                        onDragEnd={() => setDrag(null)}
+                        onDrop={idx => dropJob(phase, c, idx)}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setSheet({ kind: 'category', category: null, phase })}
+                      className="min-h-[50px] rounded-xl border border-dashed border-line-2 text-[14px] font-medium text-ink-2"
+                    >
+                      + Add category
+                    </button>
+                    <p className="m-0 font-mono text-[11.5px] text-ink-3 leading-[1.6]">
+                      Changes start on the next shift. Lists already started keep what they had, so history stays true.
+                      <span className="hidden xl:inline"> Type in “Add a job…” and press Enter to keep adding. Drag a job by its handle to move it.</span>
+                    </p>
+                  </div>
+
+                  <aside className="hidden xl:flex xl:sticky xl:top-4 flex-col gap-3 min-w-0 max-h-[calc(100vh-2rem)] overflow-y-auto">
+                    {wide && formProps && !staleItem ? (
+                      <div className="bg-paper border border-line rounded-[14px] p-4">
+                        <ItemForm key={itemSheet?.itemId ?? `new-${itemSheet?.categoryId}`} {...formProps} variant="panel" />
+                      </div>
+                    ) : (
+                      <div className="bg-paper border border-dashed border-line-2 rounded-[14px] p-4 text-[13px] text-ink-3 leading-[1.45]">
+                        Pick a job to edit it here. Type in “Add a job…” and press Enter to add one fast.
+                      </div>
+                    )}
+                    <PreviewCard station={station} phase={phase} tempUnits={view.tempUnits} kitchenJobs={station.isShared ? null : kitchenList} />
+                  </aside>
+                </div>
+              )}
+            </div>
           )}
         </div>
-
-        {station && (
-          <aside className="hidden lg:flex lg:sticky lg:top-4 flex-col gap-3 min-w-0 max-h-[calc(100vh-2rem)] overflow-y-auto">
-            {wide && formProps && !staleItem ? (
-              <div className="bg-paper border border-line rounded-[14px] p-4">
-                <ItemForm key={itemSheet?.itemId ?? `new-${itemSheet?.categoryId}`} {...formProps} variant="panel" />
-              </div>
-            ) : (
-              <div className="bg-paper border border-dashed border-line-2 rounded-[14px] p-4 text-[13px] text-ink-3 leading-[1.45]">
-                Pick a job to edit it here. Type in “Add a job…” and press Enter to add one fast.
-              </div>
-            )}
-            <div className="flex bg-bg-2 rounded-full p-[3px] self-start" role="group" aria-label="Preview opening or closing">
-              {PHASES.map(p => (
-                <button
-                  key={p}
-                  type="button"
-                  aria-pressed={phase === p}
-                  onClick={() => setPhase(p)}
-                  className={`rounded-full font-mono text-[10.5px] font-medium px-3 min-h-[34px] ${phase === p ? 'bg-paper text-ink shadow-[0_1px_2px_rgba(0,0,0,0.04)]' : 'text-ink-3'}`}
-                >
-                  {phaseWord(p)}
-                </button>
-              ))}
-            </div>
-            <PreviewCard station={station} phase={phase} tempUnits={view.tempUnits} kitchenJobs={station.isShared ? null : kitchenList} />
-          </aside>
-        )}
       </div>
 
       {!wide && formProps && !staleItem && (
@@ -552,6 +515,11 @@ export default function ChecklistEditPage() {
         <CopySheet target={station} stations={ordered} phase={sheet.phase} onClose={() => setSheet(null)} onCopy={id => copyFrom(sheet.phase, id)} />
       )}
     </>,
-    <span className="hidden lg:inline font-mono text-[11px] text-ink-3">Changes start next shift</span>,
+    <span className="hidden lg:flex items-center gap-3">
+      <span className="font-mono text-[11px] text-ink-3">Changes start next shift</span>
+      <button type="button" onClick={() => setSheet({ kind: 'station', station: null })} className="min-h-[44px] px-4 rounded-[9px] bg-ink text-paper text-[13px] font-medium">
+        <span className="text-gold" aria-hidden>+</span> New station
+      </button>
+    </span>,
   )
 }

@@ -1,9 +1,10 @@
 'use client'
 import { useState } from 'react'
 import { Check } from 'lucide-react'
-import { priorities, type LineState } from '@/lib/line-check/rules'
+import { canSendToProduction, jobTitle, priorities, type Priority } from '@/lib/line-check/rules'
 import type { LineBlock, LineView } from '@/lib/line-check/view'
 import { StateButtons } from './StateButtons'
+import { ProductionButton } from './ProductionButton'
 
 // Opening: last night's close turned into today's jobs, most urgent first.
 // A tick marks it done (tonight's close starts fresh anyway).
@@ -23,10 +24,12 @@ function productionMeta(l: LineView): string {
   return `${who}${p.dueTime ? `ready by ${p.dueTime}` : p.posted ? 'on today’s list' : 'being planned'}`
 }
 
-function Section({ title, sub, tone, lines, locked, busy, onTick, meta }: {
+function Section({ title, sub, tone, lines, locked, busy, onTick, meta, job }: {
   title: string; sub: string; tone: 'red' | 'gold' | 'blue'
   lines: LineView[]; locked: boolean; busy: ReadonlySet<string>
   onTick: (l: LineView) => void; meta: (l: LineView) => string
+  /** The cook's own job: lead with the action ("Slice chives"). Off for what Production makes. */
+  job?: boolean
 }) {
   if (lines.length === 0) return null
   const ink = tone === 'red' ? 'text-red-text' : tone === 'gold' ? 'text-gold-2' : 'text-blue-text'
@@ -52,8 +55,11 @@ function Section({ title, sub, tone, lines, locked, busy, onTick, meta }: {
                 {done && <Check size={16} strokeWidth={3} aria-hidden />}
               </span>
               <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                <span className={`text-[15px] font-medium ${done ? 'text-ink-4 line-through' : ''}`}>{l.name}</span>
+                <span className={`text-[15px] font-medium ${done ? 'text-ink-4 line-through' : ''}`}>{job ? jobTitle(l.action, l.name) : l.name}</span>
                 <span className="font-mono text-[11.5px] text-ink-3">{done ? `Done · ${l.doneByName ?? ''} ${clock(l.doneAt)}` : meta(l)}</span>
+                {job && !done && l.needsPrep && (
+                  <span className="font-mono text-[11.5px] text-blue-text">Production: {productionMeta(l)}</span>
+                )}
               </span>
             </button>
           )
@@ -68,15 +74,15 @@ export function LineOpening({ block, locked, busy, onTick, onAdd }: {
   locked: boolean
   busy: ReadonlySet<string>
   onTick: (l: LineView) => void
-  onAdd: (lineItemId: string, s: LineState) => void
+  onAdd: (lineItemId: string, s: Priority, needsPrep?: boolean) => void
 }) {
   const [adding, setAdding] = useState(false)
   const p = priorities(block.lines)
   const where = (l: LineView) => [l.container, l.par ? `par ${l.par}` : null].filter(Boolean).join(' · ')
   return (
     <div className="flex flex-col">
-      <Section title="911 · NONE ON THE LINE" sub="Do these first. The chef already knows." tone="red" lines={p.urgent} locked={locked} busy={busy} onTick={onTick} meta={where} />
-      <Section title="BACKUP · REFILL FROM THE WALK-IN" sub="Before service." tone="gold" lines={p.backup} locked={locked} busy={busy} onTick={onTick} meta={where} />
+      <Section title="911 · NONE ON THE LINE" sub="Do these first. The chef already knows." tone="red" lines={p.urgent} locked={locked} busy={busy} onTick={onTick} meta={where} job />
+      <Section title="BACKUP · REFILL FROM THE WALK-IN" sub="Before service." tone="gold" lines={p.backup} locked={locked} busy={busy} onTick={onTick} meta={where} job />
       <Section title="COMING FROM PRODUCTION" sub="Tick when it lands on your station." tone="blue" lines={p.fromProduction} locked={locked} busy={busy} onTick={onTick} meta={productionMeta} />
       {p.urgent.length + p.backup.length + p.fromProduction.length === 0 && (
         <div className="mt-4 bg-paper border border-line rounded-xl p-4 text-[14px] text-green-text">Nothing to refill. The station closed on par.</div>
@@ -96,7 +102,9 @@ export function LineOpening({ block, locked, busy, onTick, onAdd }: {
             {block.others.map(o => (
               <div key={o.lineItemId} className="p-3 border-t border-line flex flex-col gap-2">
                 <span className="text-[15px] font-medium">{o.name} <span className="font-mono text-[11.5px] text-ink-3">{o.groupName}</span></span>
-                <StateButtons line={{ prepItemId: o.prepItemId, state: null, name: o.name }} onPick={s => { if (s && s !== 'PAR') onAdd(o.lineItemId, s) }} />
+                <StateButtons line={{ ...o, state: null }} onPick={s => { if (s && s !== 'PAR') onAdd(o.lineItemId, s) }} />
+                {/* Enough on the line, none behind it: it stays on par and goes to the chef. */}
+                {canSendToProduction(o) && <ProductionButton name={o.name} on={false} onToggle={() => onAdd(o.lineItemId, 'PAR', true)} />}
               </div>
             ))}
           </div>

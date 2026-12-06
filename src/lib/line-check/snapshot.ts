@@ -12,7 +12,7 @@ async function templates(db: Db, stationId: string): Promise<GroupTemplate[]> {
     orderBy: { sortOrder: 'asc' },
     select: {
       name: true, sortOrder: true, isActive: true,
-      items: { select: { id: true, name: true, prepItemId: true, container: true, par: true, sortOrder: true, isActive: true } },
+      items: { select: { id: true, name: true, prepItemId: true, container: true, par: true, action: true, canBackup: true, canPrep: true, canUrgent: true, sortOrder: true, isActive: true } },
     },
   })
 }
@@ -26,7 +26,8 @@ export async function previousClose(db: Db, stationId: string, businessDate: str
       lineChecks: {
         select: {
           lineItemId: true, groupName: true, groupOrder: true, name: true, prepItemId: true, container: true, par: true,
-          sortOrder: true, state: true, markedById: true, markedByName: true, markedAt: true, askStatus: true, askNote: true, askByName: true,
+          action: true, canBackup: true, canPrep: true, canUrgent: true,
+          sortOrder: true, state: true, needsPrep: true, markedById: true, markedByName: true, markedAt: true, askStatus: true, askNote: true, askByName: true,
         },
       },
     },
@@ -37,7 +38,8 @@ export async function previousClose(db: Db, stationId: string, businessDate: str
 function closeLine(c: CloseLine & { askNote?: string | null; askByName?: string | null }): CloseLine {
   return {
     lineItemId: c.lineItemId, groupName: c.groupName, groupOrder: c.groupOrder, name: c.name, prepItemId: c.prepItemId,
-    container: c.container, par: c.par, sortOrder: c.sortOrder, state: c.state,
+    container: c.container, par: c.par, sortOrder: c.sortOrder, state: c.state, needsPrep: c.needsPrep,
+    action: c.action, canBackup: c.canBackup, canPrep: c.canPrep, canUrgent: c.canUrgent,
     markedById: c.markedById, markedByName: c.markedByName, markedAt: c.markedAt, askStatus: c.askStatus,
   }
 }
@@ -64,7 +66,7 @@ export async function topUpLineChecks(runId: string): Promise<void> {
     where: { id: runId },
     select: {
       id: true, stationId: true, phase: true, businessDate: true, status: true,
-      lineChecks: { select: { state: true, markedAt: true, doneAt: true } },
+      lineChecks: { select: { state: true, needsPrep: true, markedAt: true, doneAt: true } },
     },
   })
   if (!run || run.status === 'SIGNED') return
@@ -76,14 +78,14 @@ export async function topUpLineChecks(runId: string): Promise<void> {
     return
   }
   if (run.phase !== 'OPEN') return
-  const untouched = lines.every(l => l.state === null && !l.markedAt && !l.doneAt)
+  const untouched = lines.every(l => l.state === null && !l.needsPrep && !l.markedAt && !l.doneAt)
   if (!untouched) return
   const prev = await previousClose(prisma, run.stationId, run.businessDate)
   if (openingMode(prev) !== 'FROM_CLOSE') return
   await prisma.$transaction(async tx => {
     // A cook may have marked a line since the read above: then the list stays as it is.
     const touched = await tx.lineCheck.count({
-      where: { runId: run.id, OR: [{ state: { not: null } }, { markedAt: { not: null } }, { doneAt: { not: null } }] },
+      where: { runId: run.id, OR: [{ state: { not: null } }, { needsPrep: true }, { markedAt: { not: null } }, { doneAt: { not: null } }] },
     })
     if (touched > 0) return
     await tx.lineCheck.deleteMany({ where: { runId: run.id } })

@@ -5,7 +5,7 @@ import { Check, ChevronRight } from 'lucide-react'
 import type { Phase } from '@/lib/checklists/rules'
 import type { CookView } from '@/lib/checklists/cook-view'
 import type { LineBlock } from '@/lib/line-check/view'
-import { priorities } from '@/lib/line-check/rules'
+import { priorities, sentToProduction } from '@/lib/line-check/rules'
 
 // First thing on the cook's start page: your station. No station yet → pick
 // one. Picked → Open / Close it, with what is waiting. Signed → a green line.
@@ -33,10 +33,12 @@ export function stationLine(blocks: LineBlock[]): string | null {
   }
   const open = blocks.flatMap(b => b.lines).filter(l => !l.doneAt)
   const p = priorities(open)
+  // Every line sent to Production, whatever its priority.
+  const sent = open.filter(sentToProduction).length
   const bits = [
     p.urgent.length ? `${p.urgent.length} × 911` : null,
     p.backup.length ? `${p.backup.length} backup` : null,
-    p.fromProduction.length ? `${p.fromProduction.length} coming from Production` : null,
+    sent ? `${sent} coming from Production` : null,
   ].filter(Boolean)
   return bits.length ? bits.join(' · ') : 'Station is on par'
 }

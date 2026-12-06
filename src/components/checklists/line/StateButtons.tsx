@@ -1,7 +1,8 @@
 'use client'
-import { statesFor, stateWord, type LineState } from '@/lib/line-check/rules'
+import { statesFor, stateWord, type LineFlags, type LineState, type Priority } from '@/lib/line-check/rules'
 
-// One tap per item: Par · Backup · Prep · 911 (Prep only on recipe items).
+// One tap per item: its priority, Par · Backup · 911, minus the ones the manager
+// switched off for it in Build lists. (Send to Production is its own button.)
 // Tapping the picked one clears it.
 
 const TONE: Record<LineState, string> = {
@@ -12,9 +13,9 @@ const TONE: Record<LineState, string> = {
 }
 
 export function StateButtons({ line, disabled, onPick }: {
-  line: { prepItemId: string | null; state: LineState | null; name: string }
+  line: LineFlags & { state: LineState | null; name: string }
   disabled?: boolean
-  onPick: (s: LineState | null) => void
+  onPick: (s: Priority | null) => void
 }) {
   const states = statesFor(line)
   return (

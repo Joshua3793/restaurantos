@@ -1,6 +1,6 @@
 'use client'
 import { useMemo, useState } from 'react'
-import { chipName, phaseCount, type EditStation, type EditTempUnit } from '@/lib/checklists/edit-format'
+import { chipName, stationMeta, type EditStation, type EditTempUnit } from '@/lib/checklists/edit-format'
 import { dueText, type Phase } from '@/lib/checklists/rules'
 import { andList, phaseWord, previewList, readyBy, weekdayIndex, type TidyUp } from '@/lib/checklists/builder'
 import { DAY_NAMES } from '@/lib/checklists/edit-format'
@@ -8,45 +8,34 @@ import { DAY_NAMES } from '@/lib/checklists/edit-format'
 // The computer-width parts of the list builder: the station rail on the left,
 // the "Preview as a cook" card, and the tidy-up bar across the top.
 
-/** Left rail: every list with its opening · closing job counts. */
-export function StationRail({ stations, selectedId, onSelect, onEdit, onAdd }: {
+/** Left rail: every list with what is on it ("10 items · 6 opening · 8 closing"), or "Not set up yet". */
+export function StationRail({ stations, selectedId, onSelect }: {
   stations: EditStation[]
   selectedId: string | null
   onSelect: (id: string) => void
-  onEdit: (s: EditStation) => void
-  onAdd: () => void
 }) {
   return (
-    <nav aria-label="Lists" className="bg-paper border border-line rounded-[14px] p-2 flex flex-col gap-0.5">
-      <span className="font-mono text-[10px] font-medium tracking-[0.08em] text-ink-3 px-3 pt-1.5 pb-1">LISTS</span>
+    <nav aria-label="Stations" className="flex flex-col gap-1.5">
       {stations.map(s => {
         const on = s.id === selectedId
+        const meta = stationMeta(s)
         return (
-          <div key={s.id} className={`flex items-center rounded-[9px] ${on ? 'bg-ink text-paper' : 'hover:bg-bg-2'}`}>
-            <button
-              type="button"
-              aria-pressed={on}
-              onClick={() => onSelect(s.id)}
-              className="flex-1 min-w-0 flex items-center gap-2 min-h-[40px] pl-3 pr-1 text-left text-[13.5px]"
-            >
+          <button
+            key={s.id}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onSelect(s.id)}
+            // The unselected card carries 1px less border: the margin keeps the rail from jumping.
+            className={`text-left rounded-xl px-3.5 py-3 min-h-[60px] flex flex-col gap-1 ${on ? 'bg-paper border-2 border-ink' : 'm-px border border-line-2 hover:bg-paper'}`}
+          >
+            <span className="flex items-center gap-2 min-w-0 text-[15px] font-semibold">
               <span className="w-2 h-2 rounded-full flex-none" style={{ background: s.color }} aria-hidden />
-              <span className={`flex-1 min-w-0 truncate ${on ? 'font-semibold' : ''}`}>{chipName(s)}</span>
-              <span className={`font-mono text-[10.5px] ${on ? 'text-ink-4' : 'text-ink-4'}`} title="opening · closing jobs">
-                {phaseCount(s, 'OPEN')}·{phaseCount(s, 'CLOSE')}
-              </span>
-            </button>
-            {on && (
-              <button type="button" onClick={() => onEdit(s)} className="flex-none min-h-[40px] px-2 font-mono text-[10.5px] text-ink-4 hover:text-paper">
-                Edit
-              </button>
-            )}
-          </div>
+              <span className="truncate">{chipName(s)}</span>
+            </span>
+            <span className={`font-mono text-[11.5px] ${meta.empty ? 'text-gold-2 font-semibold' : 'text-ink-3'}`}>{meta.text}</span>
+          </button>
         )
       })}
-      <button type="button" onClick={onAdd} className="min-h-[40px] px-3 text-left font-mono text-[11px] font-medium text-gold-2">
-        + New list
-      </button>
-      <span className="px-3 pb-1 font-mono text-[10px] text-ink-4">numbers = opening · closing jobs</span>
     </nav>
   )
 }

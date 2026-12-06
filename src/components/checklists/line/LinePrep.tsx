@@ -1,6 +1,6 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { allMarked, type LineState } from '@/lib/line-check/rules'
+import { allMarked, autoSend, type Priority } from '@/lib/line-check/rules'
 import type { LineBlock, LineView } from '@/lib/line-check/view'
 import { LineClosing } from './LineClosing'
 import { LineOpening } from './LineOpening'
@@ -80,12 +80,14 @@ export function LinePrep({ runIds, blocks, patchLine, reload, onError }: {
     if (r.ok) patchLine(r.data.line)
     else { patchLine(line); onError(r.error) }
   }
-  const onMark = (l: LineView, s: LineState | null) => save(l, { state: s }, { state: s })
+  // 911 on an item that can go to Production sends it there too, as the server does.
+  const onMark = (l: LineView, s: Priority | null) => save(l, { state: s }, autoSend(l, s) ? { state: s, needsPrep: true } : { state: s })
+  const onSend = (l: LineView, on: boolean) => save(l, { needsPrep: on }, { needsPrep: on })
   const onTick = (l: LineView) => save(l, { done: !l.doneAt }, { doneAt: l.doneAt ? null : new Date().toISOString() })
   // Only lines still unmarked on the server: a 911 marked on another phone is never overwritten.
   const onRestPar = (ls: LineView[]) => { for (const l of ls) save(l, { state: 'PAR', onlyIfUnmarked: true }, { state: 'PAR' }) }
-  const onAdd = async (runId: string, lineItemId: string, state: LineState) => {
-    const r = await send<{ line: LineView }>(`/api/line-checks/runs/${runId}/add`, { method: 'POST', body: JSON.stringify({ lineItemId, state }) })
+  const onAdd = async (runId: string, lineItemId: string, state: Priority, needsPrep?: boolean) => {
+    const r = await send<{ line: LineView }>(`/api/line-checks/runs/${runId}/add`, { method: 'POST', body: JSON.stringify({ lineItemId, state, needsPrep }) })
     if (r.ok) patchLine(r.data.line)
     else { onError(r.error); reload() }
   }
@@ -117,10 +119,10 @@ export function LinePrep({ runIds, blocks, patchLine, reload, onError }: {
                 <div className="pt-3 font-mono text-[12px] text-ink-3">
                   {locked ? 'Signed off' : left === 0 ? 'All checked. Sign off when you are done.' : `${left} of ${b.lines.length} left to check`}
                 </div>
-                <LineClosing lines={b.lines} locked={locked} busy={busy} onMark={onMark} onRestPar={onRestPar} />
+                <LineClosing lines={b.lines} locked={locked} busy={busy} onMark={onMark} onSend={onSend} onRestPar={onRestPar} />
               </>
             ) : (
-              <LineOpening block={b} locked={locked} busy={busy} onTick={onTick} onAdd={(id, s) => onAdd(b.runId, id, s)} />
+              <LineOpening block={b} locked={locked} busy={busy} onTick={onTick} onAdd={(id, s, prep) => onAdd(b.runId, id, s, prep)} />
             )}
           </section>
         )
