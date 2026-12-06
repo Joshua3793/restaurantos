@@ -639,7 +639,7 @@ function ChecklistScreen() {
 
       <section className="pt-2.5 flex flex-col gap-2.5">
         <div className="font-mono text-[10.5px] tracking-[0.08em] text-ink-3">{crumb}</div>
-        <h1 className="m-0 text-[26px] leading-[1.1] font-semibold tracking-[-0.035em]">
+        <h1 className="m-0 text-[26px] leading-[1.1] font-semibold tracking-[-0.035em] [overflow-wrap:anywhere]">
           {visiting
             ? <>{visiting.name} · {phase === 'OPEN' ? 'opening' : 'closing'}</>
             : <>{phase === 'OPEN' ? 'Morning' : 'Close down'}, <em className="font-fraunces italic font-medium text-gold-2">{name}</em>.</>}
@@ -679,11 +679,12 @@ function ChecklistScreen() {
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
-            className="self-start inline-flex items-center gap-2 border border-line bg-paper rounded-full px-3.5 min-h-[44px] text-[13px] font-medium text-ink-2"
+            // Two long station names wrap inside the pill instead of pushing it off the screen.
+            className="self-start max-w-full inline-flex items-center gap-2 border border-line bg-paper rounded-[22px] px-3.5 py-2 min-h-[44px] text-[13px] leading-[1.3] font-medium text-ink-2 text-left"
           >
-            <span className="w-2 h-2 rounded-full" style={{ background: picked[0].color }} aria-hidden />
-            <span>On <b className="font-semibold">{picked.map(s => s.name).join(' + ')}</b> today</span>
-            <span className="font-mono text-[11px] text-ink-3 inline-flex items-center gap-0.5">change <ChevronDown size={12} aria-hidden /></span>
+            <span className="flex-none w-2 h-2 rounded-full" style={{ background: picked[0].color }} aria-hidden />
+            <span className="min-w-0 [overflow-wrap:anywhere]">On <b className="font-semibold">{picked.map(s => s.name).join(' + ')}</b> today</span>
+            <span className="flex-none font-mono text-[11px] text-ink-3 inline-flex items-center gap-0.5">change <ChevronDown size={12} aria-hidden /></span>
           </button>
         )}
       </section>
