@@ -19,8 +19,7 @@ import { InventoryItemDrawer } from '@/components/inventory/InventoryItemDrawer'
 import { AdoptFormatModal } from './AdoptFormatModal'
 import { ApproveSummary } from './ApproveSummary'
 import { ApprovedView } from './ApprovedReport'
-import { CheckScreen, type AddLineInput } from './check/CheckScreen'
-import { checkV2Enabled, prefersOldScreen, approveOffClient, CHECK_V2_STORAGE_KEY } from '@/lib/invoice/check-flags'
+import { approveOffClient } from '@/lib/invoice/check-flags'
 import { formatLongDay } from '@/lib/invoice/delivered-day'
 import type { Session, ScanItem, SessionSummary, SessionStatus, LineItemAction } from '@/components/invoices/types'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
@@ -195,15 +194,12 @@ function InvoiceIdentityFields({
   invoiceDate,
   uploadedAt,
   onChange,
-  roomy = false,
 }: {
   invoiceNumber: string | null
   invoiceDate: string | null
   /** Session createdAt — the date is judged against the upload, not today. */
   uploadedAt: string
   onChange: (patch: { invoiceNumber?: string | null; invoiceDate?: string | null }) => void
-  /** The check screen's top line: bigger boxes, plain "No." label, no top margin. */
-  roomy?: boolean
 }) {
   const [numDraft, setNumDraft] = useState(invoiceNumber ?? '')
   useEffect(() => { setNumDraft(invoiceNumber ?? '') }, [invoiceNumber])
@@ -222,9 +218,9 @@ function InvoiceIdentityFields({
   const isOld = issue?.kind === 'far'
 
   return (
-    <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-3 ${roomy ? 'text-[13px] [&_input]:h-11 md:[&_input]:h-8 [&_input]:text-[13px] [&_input]:rounded-lg [&_input]:bg-paper [&_input]:text-ink [&_input]:px-2' : 'mt-[5px] font-mono text-[11px]'}`}>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-[5px] font-mono text-[11px] text-ink-3">
       <label className="flex items-center gap-1">
-        <span className={roomy ? 'text-[12px] text-ink-3' : 'text-ink-4'}>{roomy ? 'No.' : '#'}</span>
+        <span className="text-ink-4">#</span>
         <input
           type="text"
           value={numDraft}
@@ -510,10 +506,10 @@ function DrawerFooter({
   onReject,
   saveStatus,
   reviewUnsaved,
-  onNewScreen,
+  approveOff = false,
 }: {
-  /** Back to the new check screen (only where it is switched on). */
-  onNewScreen?: () => void
+  /** A test copy of the app: Approve is not offered (the route refuses it too). */
+  approveOff?: boolean
   priceWrites: number
   newItems: number
   supplierLink: boolean
@@ -561,7 +557,6 @@ function DrawerFooter({
           {saveStatus === 'saving' && <span className="inline-flex items-center gap-1 text-ink-4"><Loader2 size={11} className="animate-spin" /> saving</span>}
           {saveStatus === 'error'  && <span className="inline-flex items-center gap-1 text-red"><AlertTriangle size={11} /> save failed</span>}
           {reviewUnsaved && <span className="text-ink-4" role="status">{REVIEW_NOT_SAVED_TEXT}</span>}
-          {onNewScreen && <button type="button" onClick={onNewScreen} className="underline underline-offset-2 text-ink-3">new screen</button>}
         </div>
       </div>
       <div className="flex gap-2 w-full sm:w-auto sm:shrink-0">
@@ -572,7 +567,15 @@ function DrawerFooter({
         >
           Reject invoice
         </button>
-        {!mayApprove ? (
+        {approveOff ? (
+          <span
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-[18px] py-2.5 text-[13.5px] font-medium rounded-[9px] bg-bg-2 text-ink-3"
+            role="status"
+            title="This is a test copy. Approve the invoice on the live app."
+          >
+            Test copy: Approve is off
+          </span>
+        ) : !mayApprove ? (
           <span
             className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-[18px] py-2.5 text-[13.5px] font-medium rounded-[9px] ${
               canApprove ? 'bg-green-soft text-green-text' : 'bg-bg-2 text-ink-3'
@@ -834,20 +837,6 @@ export function InvoiceReviewDrawer({
   const [activeBboxItemId,   setActiveBboxItemId]    = useState<string | null>(null)
   const [mobileTab,          setMobileTab]          = useState<'review' | 'image'>('review')
   const [reviewSegment,      setReviewSegment]      = useState<ReviewSegment>('all')
-  // The "read along with the paper" screen (check/CheckScreen.tsx). On only where
-  // the environment switches it on; a browser can ask for the old screen back.
-  const [oldScreen, setOldScreen] = useState(false)
-  useEffect(() => {
-    try { setOldScreen(prefersOldScreen(window.localStorage.getItem(CHECK_V2_STORAGE_KEY))) } catch {}
-  }, [])
-  const checkV2 = checkV2Enabled() && !oldScreen
-  const approveOff = approveOffClient()
-  const chooseScreen = useCallback((old: boolean) => {
-    setOldScreen(old)
-    try { window.localStorage.setItem(CHECK_V2_STORAGE_KEY, old ? 'old' : 'new') } catch {}
-  }, [])
-  // The new screen is one list in paper order: J/K and "Next to check" walk it.
-  useEffect(() => { setReviewSegment(checkV2 ? 'paper' : 'all') }, [checkV2])
   const [supplierSkipped,    setSupplierSkipped]    = useState(false)
   const [bannerDismissed,    setBannerDismissed]    = useState(false)
   const [matchedFolded,      setMatchedFolded]      = useState(false)
@@ -1438,27 +1427,59 @@ export function InvoiceReviewDrawer({
     }
   }, [session])
 
-  // ── Add a line the scanner skipped (a deposit, or a product) ────────────────
-  // Returns a plain sentence when it did not go through.
-  const handleAddLine = useCallback(async (input: AddLineInput): Promise<string | null> => {
-    if (!session) return 'No invoice is open.'
+  // ── Add a line the scanner missed ───────────────────────────────────────────
+  // The new line is a normal line in every way (same card, same checks). It
+  // lands at the bottom, opened, ready for its wording and numbers.
+  const [addingLine, setAddingLine] = useState(false)
+  const [addLineError, setAddLineError] = useState<string | null>(null)
+  const handleAddLine = useCallback(async () => {
+    if (!session || addingLine) return
+    setAddingLine(true)
+    setAddLineError(null)
     try {
       const res = await fetch(`/api/invoices/sessions/${session.id}/scanitems`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          description: input.description, qty: input.qty, unitPrice: input.unitPrice, lineTotal: input.lineTotal,
-          kind: input.kind,
-        }),
+        body: JSON.stringify({ addedByHand: true, unit: 'cs' }),
       })
       if (!res.ok) {
         const msg = (await res.json().catch(() => null))?.error
-        return typeof msg === 'string' ? msg : 'The line was not added. Try again.'
+        setAddLineError(typeof msg === 'string' ? msg : 'The line was not added. Try again.')
+        return
       }
+      const created = await res.json().catch(() => null) as { id?: string } | null
       await refreshSessionRef.current?.(session.id)
-      return null
+      if (created?.id) {
+        setReviewSegment(seg => (seg === 'matched' ? 'all' : seg))
+        scrollPendingRef.current = created.id
+        setExpandedLineIds(prev => new Set(prev).add(created.id!))
+      }
     } catch {
-      return 'The line was not added. Check your connection and try again.'
+      setAddLineError('The line was not added. Check your connection and try again.')
+    } finally {
+      setAddingLine(false)
+    }
+  }, [session, addingLine])
+
+  // Remove a line that was added by hand (the server refuses a scanned line).
+  const removeAddedLine = useCallback(async (id: string) => {
+    if (!session) return
+    const ok = window.confirm('Remove this line? It was added by hand, so nothing from the scan is lost.')
+    if (!ok) return
+    // Nothing still waiting to save may land on a line that is gone.
+    pendingEditsRef.current.delete(id)
+    try {
+      const res = await fetch(`/api/invoices/sessions/${session.id}/scanitems/${id}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const msg = (await res.json().catch(() => null))?.error
+        setAddLineError(typeof msg === 'string' ? msg : 'The line was not removed. Try again.')
+        return
+      }
+      setEditedLines(prev => { if (!prev.has(id)) return prev; const n = new Map(prev); n.delete(id); return n })
+      setExpandedLineIds(prev => { if (!prev.has(id)) return prev; const n = new Set(prev); n.delete(id); return n })
+      await refreshSessionRef.current?.(session.id)
+    } catch {
+      setAddLineError('The line was not removed. Check your connection and try again.')
     }
   }, [session])
 
@@ -1903,6 +1924,7 @@ export function InvoiceReviewDrawer({
     setLineRc,
     startLinkPicker: (id) => setPickingLinkForId(id),
     closeLinkPicker: ()   => setPickingLinkForId(null),
+    removeAddedLine,
     openCreateNew:          (item) => { setCreatingNewForItem(item); setActiveBboxItemId(item.id) },
     openInventoryEdit:      (id)   => setEditingInventoryItemId(id),
     adoptInvoiceFormat:     (item) => setAdoptingForItem(item),
@@ -1924,7 +1946,7 @@ export function InvoiceReviewDrawer({
     receiveOnlyLines, unitConfirmedLines, serverBlocks, mathAcceptedLines, optsFor, tieOut,
     getEffectiveLine, getItemRc, updateLine, clearLineEdits, linkExistingItem, toggleExpand,
     setLineRc, bridgeAndReceiveAsCount, setItemDensity, acknowledgePrice, acknowledgeConf,
-    toggleReceiveOnly, toggleUnitConfirmed, acceptLineMath, runDefaultAction, activeBboxItemId, showLineOnImage, toggleFilter,
+    toggleReceiveOnly, toggleUnitConfirmed, acceptLineMath, runDefaultAction, activeBboxItemId, showLineOnImage, toggleFilter, removeAddedLine,
   ])
 
   // ── Panel open/close animation ───────────────────────────────────────────────
@@ -1946,7 +1968,7 @@ export function InvoiceReviewDrawer({
           isOpen ? 'translate-x-0' : 'translate-x-full'
         }`}
         style={{
-          width: (!approved && session?.status !== 'APPROVED' && session?.status !== 'REJECTED' && (session?.files?.length || checkV2))
+          width: (!approved && session?.status !== 'APPROVED' && session?.status !== 'REJECTED' && session?.files?.length)
             ? '1340px' : '620px',
           maxWidth: '100vw',
         }}
@@ -1968,203 +1990,6 @@ export function InvoiceReviewDrawer({
           />
         ) : (
           <DrawerContext.Provider value={ctxValue}>
-            {checkV2 ? (
-              <CheckScreen
-                lines={sections.paper}
-                files={session.files}
-                problemById={sections.problemById}
-                openCount={openProblemCount + (supplierNeedsLink && initialAttention.supplier ? 1 : 0)}
-                total={session.total ? Number(session.total) : null}
-                onClose={onClose}
-                supplier={
-                  <HeaderSupplierPicker
-                    displayName={(linkedSupplierId ? allSuppliers.find(x => x.id === linkedSupplierId)?.name : null) ?? session.supplier?.name ?? session.supplierName ?? 'Unknown supplier'}
-                    linkedSupplierId={linkedSupplierId}
-                    suppliers={allSuppliers}
-                    open={supplierComboOpen}
-                    search={supplierSearch}
-                    onToggle={() => { loadSuppliers(); setSupplierComboOpen(v => !v) }}
-                    onSearch={setSupplierSearch}
-                    onPick={handleLinkSupplier}
-                    onCreate={(name) => { void handleCreateSupplier({ name }) }}
-                    onClear={handleClearSupplier}
-                  />
-                }
-                identity={
-                  <InvoiceIdentityFields
-                    invoiceNumber={session.invoiceNumber}
-                    invoiceDate={session.invoiceDate}
-                    uploadedAt={session.createdAt}
-                    onChange={handleIdentityChange}
-                    roomy
-                  />
-                }
-                identitySummary={[
-                  session.invoiceNumber ? `No. ${session.invoiceNumber}` : 'No number',
-                  (session.invoiceDate && formatInvoiceDay(session.invoiceDate)) || 'No date',
-                  revenueCenters.find(r => r.id === session.revenueCenterId)?.name ?? '',
-                ].filter(Boolean).join(' · ')}
-                identityAlert={!session.invoiceDate || !session.invoiceNumber || !!checkInvoiceDate(session.invoiceDate, session.createdAt)}
-                kitchen={
-                  <label className="inline-flex items-center gap-1.5 text-[12px] text-ink-3">
-                    For
-                    <select
-                      value={session.revenueCenterId ?? ''}
-                      onChange={e => handleSessionRcChange(e.target.value)}
-                      aria-label="Which kitchen this invoice is for"
-                      className="h-11 md:h-8 text-[13px] text-ink bg-paper border border-line rounded-lg px-2 focus:outline-none focus:border-ink cursor-pointer"
-                    >
-                      {revenueCenters.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                    </select>
-                  </label>
-                }
-                banners={
-                  <>
-                    {duplicateSessions.length > 0 && !bannerDismissed && (
-                      <div className="flex items-center gap-3 bg-red-soft border-b border-[#fecaca] px-3 md:px-5 py-2.5 text-[13px] text-red-text">
-                        <AlertTriangle size={16} className="shrink-0" />
-                        <span className="flex-1 min-w-0">
-                          <b className="font-semibold">Scanned twice?</b>{' '}
-                          Invoice #{session.invoiceNumber} is already in the app
-                          {duplicateSessions[0].supplierName ? ` from ${duplicateSessions[0].supplierName}` : ''}{' '}
-                          ({duplicateSessions[0].status.toLowerCase()}).
-                        </span>
-                        <button type="button" onClick={() => setBannerDismissed(true)} className="text-[13px] underline underline-offset-2 shrink-0 min-h-[32px]">OK</button>
-                      </div>
-                    )}
-                    {session.errorMessage && (
-                      <div className="flex items-start gap-3 bg-gold-soft border-b border-line px-3 md:px-5 py-2.5 text-[13px] text-gold-2" role="status">
-                        <AlertTriangle size={15} className="shrink-0 mt-[2px]" />
-                        <span className="flex-1 min-w-0">{session.errorMessage}</span>
-                      </div>
-                    )}
-                  </>
-                }
-                supplierCard={supplierNeedsLink ? (
-                  <SupplierLinkCard
-                    supplierName={session.supplierName}
-                    comboOpen={supplierComboOpen}
-                    suppliers={allSuppliers}
-                    search={supplierSearch}
-                    onSearch={setSupplierSearch}
-                    onOpenCombo={() => { loadSuppliers(); setSupplierComboOpen(v => !v) }}
-                    onPick={handleLinkSupplier}
-                    onCreate={handleCreateSupplier}
-                    onSkip={() => { setSupplierSkipped(true); setSupplierComboOpen(false) }}
-                  />
-                ) : null}
-                bulk={pendingBulk ? (
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gold bg-gold-soft px-3 py-2 text-[13px] text-ink-2" role="alert">
-                    <span className="flex-1 min-w-[200px]">{pendingBulk.confirm}</span>
-                    <ActButton variant="primary" onClick={() => runBulk(pendingBulk)}>{pendingBulk.ids.length === 1 ? 'Yes' : `Yes, do all ${pendingBulk.ids.length}`}</ActButton>
-                    <ActButton onClick={() => setPendingBulk(null)}>Cancel</ActButton>
-                  </div>
-                ) : bulk.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {bulk.map(a => <ActButton key={a.kind} onClick={() => requestBulk(a)}>{a.label}</ActButton>)}
-                  </div>
-                ) : null}
-                tieOut={tieOut}
-                figures={tieOut ? (
-                  <TieOutStrip
-                    tie={tieOut}
-                    values={{
-                      subtotal: session.subtotal, tax: session.tax, gst: session.gst ?? null, pst: session.pst ?? null,
-                      hst: session.hst ?? null, fuelSurcharge: session.fuelSurcharge ?? null, freight: session.freight ?? null,
-                      minimumOrderFee: session.minimumOrderFee ?? null, discount: session.discount ?? null,
-                      total: session.total, otherCharges: session.otherCharges ?? null,
-                    }}
-                    onSave={patch => { void handleHeaderMoney(patch) }}
-                    startOpen
-                  />
-                ) : null}
-                photo={session.files.length > 0 ? (
-                  <ImageViewerV2
-                    files={session.files}
-                    activeBbox={activeBbox}
-                    sessionId={session.id}
-                    activeBboxItemId={activeBboxItemId}
-                    onPickRegion={(id) => {
-                      focusLine(id)
-                      if (typeof window !== 'undefined' && window.innerWidth < 1024) setMobileTab('review')
-                    }}
-                    onFileRotated={(fileId, displayRotation) =>
-                      setSession(prev => prev ? {
-                        ...prev,
-                        files: prev.files.map(f => f.id === fileId ? { ...f, displayRotation } : f),
-                      } : prev)
-                    }
-                  />
-                ) : null}
-                pageOpen={mobileTab === 'image'}
-                onPageOpen={open => setMobileTab(open ? 'image' : 'review')}
-                listRef={listRef}
-                onNext={openProblemCount > 0 ? goNextProblem : undefined}
-                onAddLine={handleAddLine}
-                canApprove={canApprove}
-                mayApprove={mayApprove}
-                approving={approving}
-                approveOff={approveOff}
-                blockedText={blockedText}
-                approveError={approveError}
-                serverBlockedOpen={serverBlockedOpen}
-                saveStatus={saveStatus}
-                reviewUnsaved={reviewUnsaved}
-                onApprove={() => handleApprove()}
-                onReject={handleReject}
-                onOldScreen={() => chooseScreen(true)}
-                overlay={
-                  <>
-                {creatingNewForItem && (
-                  <CreateNewProductPanel
-                    item={creatingNewForItem}
-                    sessionId={session.id}
-                    sessionSupplierId={session.supplierId ?? null}
-                    sessionSupplierName={session.supplierName ?? null}
-                    hasImage={session.files.length > 0}
-                    similar={similarForNewItem ? {
-                      id:          similarForNewItem.id,
-                      itemName:    similarForNewItem.itemName,
-                      recipeCount: similarForNewItem.recipeCount,
-                    } : null}
-                    onUseExisting={(itemId) => {
-                      if (creatingNewForItem && similarForNewItem && similarForNewItem.id === itemId) {
-                        // Same-good, different supplier — link the line to the existing item as
-                        // a NEW supplier offer rather than spawning a duplicate item. Waits for
-                        // the PATCH, then drops the staged partial matchedItem and refreshes —
-                        // see linkExistingItem.
-                        void linkExistingItem(creatingNewForItem.id, similarForNewItem, 'ADD_SUPPLIER')
-                      } else if (session) {
-                        refreshSession(session.id)
-                      }
-                      setCreatingNewForItem(null)
-                      setSimilarForNewItem(null)
-                    }}
-                    onSaved={(newItemDataJson) => {
-                      if (creatingNewForItem) {
-                        updateLine(creatingNewForItem.id, {
-                          action: 'CREATE_NEW',
-                          isNewItem: true,
-                          matchedItemId: null,
-                          matchedItem: null,
-                          // staged locally so the card reads as configured immediately —
-                          // isUnlinked/isCreateNew key off newItemData being present
-                          newItemData: newItemDataJson,
-                        })
-                      }
-                      setCreatingNewForItem(null)
-                      setSimilarForNewItem(null)
-                      if (session) refreshSession(session.id)
-                    }}
-                    onShowOnInvoice={() => showLineOnImage(creatingNewForItem.id)}
-                    onClose={() => { setCreatingNewForItem(null); setSimilarForNewItem(null) }}
-                  />
-                )}
-                  </>
-                }
-              />
-            ) : (
-            <>
             {/* Full-width header */}
             <InvoiceHeader
               session={session}
@@ -2406,6 +2231,20 @@ export function InvoiceReviewDrawer({
                   {reviewSegment !== 'paper' && sections.attention.length === 0 && sections.matched.length === 0 && sections.charges.length === 0 && (
                     <div className="flex items-center justify-center h-32 text-[13px] text-ink-4">No line items.</div>
                   )}
+
+                  {/* The scanner missed a line: add it, with the same card as the rest. */}
+                  <div className="pt-2 flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { void handleAddLine() }}
+                      disabled={addingLine}
+                      className={`self-start inline-flex items-center gap-1.5 px-3 py-[7px] text-[12.5px] font-medium rounded-[7px] bg-paper text-ink-2 border border-dashed border-line-2 hover:border-ink-4 hover:text-ink transition-colors disabled:opacity-50 ${TOUCH_TARGET}`}
+                    >
+                      {addingLine ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+                      Add a line the scanner missed
+                    </button>
+                    {addLineError && <div className="text-[12.5px] text-red-text" role="alert">{addLineError}</div>}
+                  </div>
                 </div>
 
                 {/* Approve refused some lines (409 LINES_BLOCKED) — one plain line, no popup. */}
@@ -2432,7 +2271,7 @@ export function InvoiceReviewDrawer({
                     onReject={handleReject}
                     saveStatus={saveStatus}
                     reviewUnsaved={reviewUnsaved}
-                    onNewScreen={checkV2Enabled() ? () => chooseScreen(false) : undefined}
+                    approveOff={approveOffClient()}
                   />
                 ) : (
                   <div
@@ -2494,8 +2333,6 @@ export function InvoiceReviewDrawer({
                 )}
               </div>
             </div>
-            </>
-            )}
           </DrawerContext.Provider>
         )}
       </div>

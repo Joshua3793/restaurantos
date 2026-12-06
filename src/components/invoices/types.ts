@@ -106,9 +106,6 @@ export interface ScanItem {
   taxFlag?: string | null
   lineTaxAmount?: string | null
   bbox?: { page: number; x: number; y: number; w: number; h: number } | null
-  /** The case size the scanner read off THIS paper (session GET, REVIEW only). The
-   *  line's own pack may have been filled in from the last approved invoice. */
-  scanPack?: { packQty: number | null; packSize: number | null; packUOM: string | null } | null
   /** The last APPROVED line for this item from the same supplier (session GET, REVIEW only). */
   lastSupplierLine?: LastSupplierLine | null
 }
