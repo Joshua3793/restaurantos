@@ -32,22 +32,26 @@ export function LineClosing({ lines, locked, busy, onMark, onSend, onRestPar }: 
         const unmarked = g.lines.filter(l => l.state === null)
         return (
           <section key={g.name} aria-label={g.name}>
-            <div className="flex items-center justify-between pt-4 pb-2">
-              <span className="font-mono text-[12px] font-semibold text-ink-2 uppercase">{g.name} · {g.lines.length}</span>
+            {/* min-h keeps the header the same height once "Rest on par" goes away,
+                so the rows under it do not jump as the last item is marked. */}
+            <div className="flex items-center justify-between gap-3 pt-4 pb-2 min-h-[64px]">
+              <span className="min-w-0 font-mono text-[12px] font-semibold text-ink-2 uppercase [overflow-wrap:anywhere]">{g.name} · {g.lines.length}</span>
               {!locked && unmarked.length > 0 && (
-                <button type="button" onClick={() => onRestPar(unmarked)} className="min-h-[36px] px-3 rounded-full border border-line-2 bg-paper text-[12.5px] text-green-text">
+                <button type="button" onClick={() => onRestPar(unmarked)} className="flex-none min-h-[40px] px-3.5 rounded-full border border-line-2 bg-paper text-[13px] font-medium text-green-text whitespace-nowrap">
                   Rest on par
                 </button>
               )}
             </div>
             <div className="bg-paper border border-line rounded-xl">
-              {g.lines.map((l, i) => (
+              {g.lines.map((l, i) => {
+                const meta = [l.action, l.container, l.par ? `par ${l.par}` : null].filter(Boolean).join(' · ') || (l.prepItemId ? '' : 'used as is')
+                return (
                 <div key={l.id} className={`p-3 flex flex-col gap-2 ${i ? 'border-t border-line' : ''}`}>
-                  <div className="flex justify-between gap-2 items-baseline">
-                    <span className="text-[15px] font-medium min-w-0">{l.name}</span>
-                    <span className="font-mono text-[11.5px] text-ink-3 whitespace-nowrap">
-                      {[l.action, l.container, l.par ? `par ${l.par}` : null].filter(Boolean).join(' · ') || (l.prepItemId ? '' : 'used as is')}
-                    </span>
+                  {/* The name gets the full width and the detail sits under it: side by
+                      side, a long detail squeezed the name to one word a line, or ran over it. */}
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-[15px] leading-[1.3] font-medium [overflow-wrap:anywhere]">{l.name}</span>
+                    {meta && <span className="font-mono text-[11.5px] leading-[1.4] text-ink-3 [overflow-wrap:anywhere]">{meta}</span>}
                   </div>
                   <StateButtons line={l} disabled={locked || busy.has(l.id)} onPick={s => onMark(l, s)} />
                   {(canSendToProduction(l) || l.needsPrep) && (
@@ -61,10 +65,11 @@ export function LineClosing({ lines, locked, busy, onMark, onSend, onRestPar }: 
                     />
                   )}
                   {l.askStatus === 'DECLINED' && l.askNote && (
-                    <span className="font-mono text-[11.5px] text-ink-3">Chef: {l.askNote}</span>
+                    <span className="font-mono text-[11.5px] leading-[1.4] text-ink-3 [overflow-wrap:anywhere]">Chef: {l.askNote}</span>
                   )}
                 </div>
-              ))}
+                )
+              })}
             </div>
           </section>
         )

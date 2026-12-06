@@ -36,7 +36,7 @@ function Section({ title, sub, tone, lines, locked, busy, onTick, meta, job }: {
   return (
     <section aria-label={title}>
       <div className="pt-4 pb-2 flex flex-col gap-0.5">
-        <span className={`font-mono text-[12px] font-semibold ${ink}`}>{title}</span>
+        <span className={`font-mono text-[12px] leading-[1.35] font-semibold ${ink}`}>{title}</span>
         <span className="text-[13px] text-ink-3">{sub}</span>
       </div>
       <div className={`bg-paper rounded-xl ${tone === 'red' ? 'border-[1.5px] border-red' : 'border border-line'}`}>
@@ -55,10 +55,12 @@ function Section({ title, sub, tone, lines, locked, busy, onTick, meta, job }: {
                 {done && <Check size={16} strokeWidth={3} aria-hidden />}
               </span>
               <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                <span className={`text-[15px] font-medium ${done ? 'text-ink-4 line-through' : ''}`}>{job ? jobTitle(l.action, l.name) : l.name}</span>
-                <span className="font-mono text-[11.5px] text-ink-3">{done ? `Done · ${l.doneByName ?? ''} ${clock(l.doneAt)}` : meta(l)}</span>
+                <span className={`text-[15px] leading-[1.3] font-medium [overflow-wrap:anywhere] ${done ? 'text-ink-4 line-through' : ''}`}>{job ? jobTitle(l.action, l.name) : l.name}</span>
+                {(done || meta(l)) && (
+                  <span className="font-mono text-[11.5px] leading-[1.4] text-ink-3 [overflow-wrap:anywhere]">{done ? `Done · ${l.doneByName ?? ''} ${clock(l.doneAt)}` : meta(l)}</span>
+                )}
                 {job && !done && l.needsPrep && (
-                  <span className="font-mono text-[11.5px] text-blue-text">Production: {productionMeta(l)}</span>
+                  <span className="font-mono text-[11.5px] leading-[1.4] text-blue-text [overflow-wrap:anywhere]">Production: {productionMeta(l)}</span>
                 )}
               </span>
             </button>
@@ -101,7 +103,10 @@ export function LineOpening({ block, locked, busy, onTick, onAdd }: {
             </div>
             {block.others.map(o => (
               <div key={o.lineItemId} className="p-3 border-t border-line flex flex-col gap-2">
-                <span className="text-[15px] font-medium">{o.name} <span className="font-mono text-[11.5px] text-ink-3">{o.groupName}</span></span>
+                <span className="flex flex-col gap-0.5">
+                  <span className="text-[15px] leading-[1.3] font-medium [overflow-wrap:anywhere]">{o.name}</span>
+                  <span className="font-mono text-[11.5px] leading-[1.4] text-ink-3 uppercase [overflow-wrap:anywhere]">{o.groupName}</span>
+                </span>
                 <StateButtons line={{ ...o, state: null }} onPick={s => { if (s && s !== 'PAR') onAdd(o.lineItemId, s) }} />
                 {/* Enough on the line, none behind it: it stays on par and goes to the chef. */}
                 {canSendToProduction(o) && <ProductionButton name={o.name} on={false} onToggle={() => onAdd(o.lineItemId, 'PAR', true)} />}

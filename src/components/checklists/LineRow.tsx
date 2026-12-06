@@ -219,8 +219,10 @@ export function LineRow({
             when a job has none. */}
         <span className="flex-1 min-w-0 flex flex-col gap-1.5 md:flex-row md:items-center md:gap-3">
           <span className="flex-1 min-w-0 flex flex-col gap-[3px]">
-            <span className={`text-[15px] leading-[1.3] tracking-[-0.01em] ${title}`}>{line.title}</span>
-            {sub && <span className={`font-mono text-[10.5px] leading-[1.4] truncate ${subTone}`}>{sub}</span>}
+            <span className={`text-[15px] leading-[1.3] tracking-[-0.01em] [overflow-wrap:anywhere] ${title}`}>{line.title}</span>
+            {/* Phones: two lines of the how-to before it is cut (one line lost the
+                point: "Downsize to hotel pans the hot food…"). The rest is under "⋯". */}
+            {sub && <span className={`font-mono text-[11px] leading-[1.4] line-clamp-2 md:line-clamp-1 [overflow-wrap:anywhere] ${subTone}`}>{sub}</span>}
           </span>
           <span className="flex flex-wrap items-center gap-1.5 md:flex-nowrap md:flex-none md:gap-3 empty:hidden">
             {shared && <Pill>KITCHEN</Pill>}

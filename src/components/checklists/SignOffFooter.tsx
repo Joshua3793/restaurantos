@@ -86,11 +86,18 @@ export function SignOffFooter({
         )
       })}
 
-      {/* z-[56]: above the AI chat bubble (z-[55], same bottom offset), below the sheets (z-[60]). */}
+      {/* Phones: this line scrolls with the page, so the bar that stays on screen is one button tall. */}
+      {!rail && phase === 'CLOSE' && openRuns.length > 0 && (
+        <p className="m-0 mt-3 text-center font-mono text-[10.5px] text-ink-3">YOUR NAME AND TIME ARE SAVED ON EVERY JOB</p>
+      )}
+
+      {/* z-[56]: above the AI chat bubble (z-[55]), below the sheets (z-[60]).
+          Phones: it sits flush on the tab bar (MobileTabBar: 48px + its bottom
+          padding). A taller offset left a strip where the list showed through. */}
       <footer
         className={rail
           ? 'bg-paper border border-line rounded-[14px] px-4 py-3.5 flex flex-col gap-2'
-          : 'sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-0 z-[56] mt-4 -mx-4 md:mx-0 px-4 py-3 bg-paper border-t border-line flex flex-col gap-2'}
+          : 'sticky bottom-[calc(48px+max(env(safe-area-inset-bottom,0px),8px))] md:bottom-0 z-[56] mt-3 -mx-4 md:mx-0 px-4 py-2.5 bg-paper border-t border-line flex flex-col gap-2'}
       >
         {runs.map(run => {
           const name = nameOf(run)
@@ -99,7 +106,7 @@ export function SignOffFooter({
             return (
               <div key={run.id} className="flex items-center gap-2 min-h-[50px]">
                 <CheckCircle2 size={18} className="text-green flex-none" aria-hidden />
-                <span className="flex-1 min-w-0 font-mono text-[12px] text-green-text">
+                <span className="flex-1 min-w-0 font-mono text-[12px] leading-[1.35] text-green-text [overflow-wrap:anywhere]">
                   {many && `${name} · `}Signed off by {firstName(run.signedOffByName) || 'someone'}{at && ` · ${at}`}
                 </span>
                 {canReopen && (
@@ -127,7 +134,7 @@ export function SignOffFooter({
                 ? `${left} of yours left`
                 : phase === 'OPEN' ? `${left} before doors left` : `${left} left`
             return (
-              <button key={run.id} type="button" disabled className="h-[50px] rounded-xl bg-bg-2 text-ink-3 text-[14px] font-medium">
+              <button key={run.id} type="button" disabled className="min-h-[50px] px-3 py-2 rounded-xl bg-bg-2 text-ink-3 text-[14px] leading-[1.25] font-medium [overflow-wrap:anywhere]">
                 {label} · {why}
               </button>
             )
@@ -138,13 +145,13 @@ export function SignOffFooter({
               type="button"
               disabled={busy === run.id}
               onClick={() => sign(run)}
-              className="h-[50px] rounded-xl bg-ink text-paper text-[14px] font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+              className="min-h-[50px] px-3 py-2 rounded-xl bg-ink text-paper text-[14px] leading-[1.25] font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
             >
-              {busy === run.id ? 'Signing off…' : <>{label} <ArrowRight size={16} className="text-gold" aria-hidden /></>}
+              {busy === run.id ? 'Signing off…' : <><span className="min-w-0 [overflow-wrap:anywhere]">{label}</span> <ArrowRight size={16} className="flex-none text-gold" aria-hidden /></>}
             </button>
           )
         })}
-        {phase === 'CLOSE' && openRuns.length > 0 && (
+        {rail && phase === 'CLOSE' && openRuns.length > 0 && (
           <span className="text-center font-mono text-[10.5px] text-ink-3">YOUR NAME AND TIME ARE SAVED ON EVERY JOB</span>
         )}
       </footer>
