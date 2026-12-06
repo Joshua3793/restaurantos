@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireSession } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { parseName } from '@/lib/checklists/item-input'
+import { LINE_NAME_MAX } from '@/lib/line-check/rules'
 import { caught, fail, notFound, readBody } from '@/lib/checklists/edit-server'
 import { SETUP_ITEM_SELECT, groupWithStation, itemWithStation, optFlag, optText } from '@/lib/line-check/setup-server'
 
@@ -27,7 +28,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       canBackup?: boolean; canPrep?: boolean; canUrgent?: boolean; groupId?: string; isActive?: boolean
     } = {}
     if (b.name !== undefined) {
-      const n = parseName(b.name, 'Give the item a name')
+      const n = parseName(b.name, 'Give the item a name', LINE_NAME_MAX)
       if (!n.ok) return fail(400, n.error)
       data.name = n.name
     }

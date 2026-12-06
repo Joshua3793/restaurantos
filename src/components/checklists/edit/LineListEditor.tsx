@@ -205,7 +205,7 @@ function ConfirmRemove({ label, question, onRemove }: { label: string; question:
 }
 
 /** One add box for the whole list: search recipes and inventory, pick the group it goes into. */
-function AddItem({ groups, onAdd }: { groups: SetupGroup[]; onAdd: (groupId: string, p: AddPayload) => Promise<void> }) {
+function AddItem({ groups, onAdd }: { groups: SetupGroup[]; onAdd: (groupId: string, p: AddPayload) => Promise<boolean> }) {
   const [q, setQ] = useState('')
   const [groupId, setGroupId] = useState('')
   const [hits, setHits] = useState<{ recipes: Pick[]; inventory: Pick[] }>({ recipes: [], inventory: [] })
@@ -223,7 +223,8 @@ function AddItem({ groups, onAdd }: { groups: SetupGroup[]; onAdd: (groupId: str
     }, 200)
     return () => clearTimeout(t)
   }, [q])
-  const done = async (p: AddPayload) => { await onAdd(target.id, p); setQ('') }
+  /** Clear the box only when it saved: a refused add keeps what was typed, under the reason. */
+  const done = async (p: AddPayload) => { if (await onAdd(target.id, p)) setQ('') }
   const term = q.trim()
   return (
     <div className="relative flex-1 min-w-[240px] flex flex-wrap gap-2">
@@ -361,26 +362,36 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
   const cols = arrows ? TABLE_COLS_ROOMY : TABLE_COLS
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
-  const load = useCallback(async () => {
+  /**
+   * `keepError`: this reload follows a save that failed. A good reload must not wipe the
+   * reason, or the chef sees nothing happen and no message (the Cornbread bug).
+   */
+  const load = useCallback(async (keepError = false) => {
     const res = await fetch(`/api/line-checks/setup?stationId=${encodeURIComponent(stationId)}`, { cache: 'no-store' }).catch(() => null)
     const d = res && res.ok ? await res.json().catch(() => null) : null
-    if (d) { setGroups(d.groups); setKitchenActions(Array.isArray(d.actions) ? d.actions : []); setError(null) } else setError('Could not load the Prep list.')
+    if (d) {
+      setGroups(d.groups); setKitchenActions(Array.isArray(d.actions) ? d.actions : [])
+      if (!keepError) setError(null)
+    } else setError('Could not load the Prep list.')
   }, [stationId])
-  useEffect(() => { setGroups(null); setSelId(null); load() }, [load])
+  useEffect(() => { setGroups(null); setSelId(null); setError(null); load() }, [load])
 
-  const fail = (err: string) => { setError(err); load() }
+  const fail = (err: string) => { setError(err); load(true) }
 
-  /** A change that adds or removes rows: save, reload, tell the page. */
-  const run = async (url: string, method: string, body?: unknown) => {
+  /** A change that adds or removes rows: save, reload, tell the page. True when it saved. */
+  const run = async (url: string, method: string, body?: unknown): Promise<boolean> => {
+    setError(null)
     const err = await send(url, method, body)
     if (err) setError(err)
-    await load()
+    await load(!!err)
     if (!err) onChanged?.()
+    return !err
   }
 
   /** A change to one item's fields: paint it now, save behind. */
   const patchItem = async (id: string, patch: Partial<SetupItem>) => {
     setSelId(id)
+    setError(null)
     setGroups(gs => gs && gs.map(g => ({ ...g, items: g.items.map(i => (i.id === id ? { ...i, ...patch } : i)) })))
     if (typeof patch.action === 'string' && patch.action) setKitchenActions(a => (a.includes(patch.action as string) ? a : [...a, patch.action as string]))
     const err = await send(`/api/line-checks/items/${id}`, 'PATCH', patch)
@@ -388,6 +399,7 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
   }
 
   const reorder = async (kind: 'group' | 'item', ids: string[], apply: (gs: SetupGroup[]) => SetupGroup[]) => {
+    setError(null)
     setGroups(gs => gs && apply(gs))
     const err = await send('/api/line-checks/reorder', 'POST', { stationId, kind, ids })
     if (err) fail(err)
@@ -419,6 +431,7 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
     const at = beforeId ? Math.max(0, rest.indexOf(beforeId)) : rest.length
     const ids = [...rest.slice(0, at), d.itemId, ...rest.slice(at)]
     if (from.id === target.id && ids.join() === target.items.map(i => i.id).join()) return
+    setError(null)
     setGroups(gs => gs && gs.map(g => {
       if (g.id === target.id) {
         const pool = [...g.items.filter(i => i.id !== d.itemId), moved]
@@ -437,8 +450,7 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
   const addGroup = async () => {
     const name = newGroup.trim()
     if (!name) return
-    await run('/api/line-checks/groups', 'POST', { stationId, name })
-    setNewGroup(''); setAddingGroup(false)
+    if (await run('/api/line-checks/groups', 'POST', { stationId, name })) { setNewGroup(''); setAddingGroup(false) }
   }
 
   const actionOptions = useMemo(() => {
@@ -459,7 +471,7 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
         onKeyDown={e => { if (e.key === 'Escape') { setNewGroup(''); setAddingGroup(false) } }}
         aria-label="New group name"
         placeholder="New group, e.g. Sauces & bottles"
-        maxLength={60}
+        maxLength={40}
         className="flex-1 min-w-0 min-h-[44px] px-3 rounded-[9px] border border-line-2 bg-paper text-[16px] sm:text-[14px] outline-none focus:border-ink-3"
       />
       <button type="submit" className="min-h-[44px] px-4 rounded-[9px] bg-ink text-paper text-[13px] font-medium whitespace-nowrap">Add group</button>

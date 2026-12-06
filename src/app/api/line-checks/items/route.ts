@@ -5,7 +5,7 @@ import { assertRcWritable } from '@/lib/rc-scope'
 import { parseName } from '@/lib/checklists/item-input'
 import { caught, fail, notFound, readBody } from '@/lib/checklists/edit-server'
 import { SETUP_ITEM_SELECT, groupWithStation, optFlag, optText } from '@/lib/line-check/setup-server'
-import { defaultFlags } from '@/lib/line-check/rules'
+import { LINE_NAME_MAX, defaultFlags } from '@/lib/line-check/rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
       if (!v) return fail(400, 'That inventory item is gone')
       picked = v.itemName
     }
-    const n = parseName(b.name ?? picked, 'Give the item a name')
+    const n = parseName(b.name ?? picked, 'Give the item a name', LINE_NAME_MAX)
     if (!n.ok) return fail(400, n.error)
 
     const max = await prisma.lineItem.aggregate({ where: { groupId: g.id }, _max: { sortOrder: true } })
