@@ -54,7 +54,8 @@ export function LineClosing({ lines, locked, busy, onMark, onSend, onRestPar }: 
                     <ProductionButton
                       name={l.name}
                       on={l.needsPrep}
-                      disabled={locked || busy.has(l.id)}
+                      // Not held while the priority is saving: Backup then Send to Production is one quick motion.
+                      disabled={locked}
                       note={l.askStatus === 'ADDED' ? 'On the prep list' : l.askStatus === 'DECLINED' ? 'Chef: not needed' : 'The chef will see it'}
                       onToggle={on => onSend(l, on)}
                     />

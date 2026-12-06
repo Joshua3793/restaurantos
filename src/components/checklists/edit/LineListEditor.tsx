@@ -36,8 +36,12 @@ const FILL: Record<Priority, string> = {
   BACKUP: 'bg-gold-soft text-gold-2',
   URGENT: 'bg-red-soft text-red-text',
 }
-const TABLE_MIN = 960
-const TABLE_COLS = 'grid-cols-[minmax(140px,1.4fr)_96px_120px_minmax(100px,1fr)_52px_186px_132px_104px]'
+// The table needs this much room; with a little more, the up/down arrows fit beside
+// the drag handle as well (they are always there in the card shape).
+const TABLE_MIN = 800
+const ROOMY_MIN = 880
+const TABLE_COLS = 'grid-cols-[minmax(120px,1.4fr)_88px_108px_minmax(84px,1fr)_44px_156px_108px_36px]'
+const TABLE_COLS_ROOMY = 'grid-cols-[minmax(120px,1.4fr)_88px_108px_minmax(84px,1fr)_44px_156px_108px_92px]'
 const FIELD = 'w-full min-w-0 min-h-[40px] px-2 rounded-[7px] border border-line bg-paper outline-none focus:border-ink-3'
 
 async function send(url: string, method: string, body?: unknown): Promise<string | null> {
@@ -55,20 +59,20 @@ async function send(url: string, method: string, body?: unknown): Promise<string
   }
 }
 
-/** True once the element is at least `min` px wide. */
-function useAtLeast(min: number): [React.RefObject<HTMLElement>, boolean] {
+/** The element's width in px (0 until measured). */
+function useWidth(): [React.RefObject<HTMLElement>, number] {
   const ref = useRef<HTMLElement>(null)
-  const [wide, setWide] = useState(false)
+  const [width, setWidth] = useState(0)
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const read = () => setWide(el.getBoundingClientRect().width >= min)
+    const read = () => setWidth(Math.round(el.getBoundingClientRect().width))
     read()
     const ro = new ResizeObserver(read)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [min])
-  return [ref, wide]
+  }, [])
+  return [ref, width]
 }
 
 function TextCell({ value, label, placeholder, className, onSave }: {
@@ -163,7 +167,7 @@ function ProductionSwitch({ item, wide, onToggle }: { item: SetupItem; wide: boo
   if (!item.prepItemId) {
     return (
       <span className={`min-h-[40px] flex items-center font-mono text-[11.5px] text-ink-3 ${wide ? 'justify-center' : ''}`} title="Only recipe items can be sent to Production">
-        {wide ? '—' : 'Not a recipe: can’t be sent to Production'}
+        {wide ? '—' : 'Not a recipe · can’t go to Production'}
       </span>
     )
   }
@@ -351,7 +355,10 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
   const [selId, setSelId] = useState<string | null>(null)
   const [drag, setDrag] = useState<{ itemId: string; groupId: string } | null>(null)
   const [over, setOver] = useState<string | null>(null)
-  const [boxRef, table] = useAtLeast(TABLE_MIN)
+  const [boxRef, width] = useWidth()
+  const table = width >= TABLE_MIN
+  const arrows = !table || width >= ROOMY_MIN
+  const cols = arrows ? TABLE_COLS_ROOMY : TABLE_COLS
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   const load = useCallback(async () => {
@@ -484,7 +491,7 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
 
           <div className="flex flex-col">
             {table && (
-              <div className={`grid ${TABLE_COLS} gap-x-2.5 items-center bg-bg-2 rounded-[7px] px-2.5 py-2 font-mono text-[11.5px] font-semibold text-ink-2`} aria-hidden>
+              <div className={`grid ${cols} gap-x-2 items-center bg-bg-2 rounded-[7px] px-2 py-2 font-mono text-[11px] font-semibold text-ink-2`} aria-hidden>
                 <span>ITEM</span><span>TYPE</span><span>ACTION</span><span>ON THE LINE</span><span>PAR</span><span>PRIORITIES</span><span>TO PRODUCTION</span><span />
               </div>
             )}
@@ -522,7 +529,7 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
                       ref={el => { rowRefs.current[it.id] = el }}
                       onDragOver={e => { if (!drag) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== it.id) setOver(it.id) }}
                       onDrop={e => { e.preventDefault(); dropOn(g, it.id) }}
-                      className={`grid items-center border-t border-line ${table ? `${TABLE_COLS} gap-x-2.5 px-2.5 py-1.5` : 'grid-cols-[minmax(0,1fr)_auto_auto] gap-2 py-3 px-1'} ${sel ? 'bg-bg' : ''} ${over === it.id && drag?.itemId !== it.id ? 'shadow-[inset_0_2px_0_#d97706]' : ''} ${drag?.itemId === it.id ? 'opacity-50' : ''}`}
+                      className={`grid items-center border-t border-line ${table ? `${cols} gap-x-2 px-2 py-1.5` : 'grid-cols-[minmax(0,1fr)_auto_auto] gap-2 py-3 px-1'} ${sel ? 'bg-bg' : ''} ${over === it.id && drag?.itemId !== it.id ? 'shadow-[inset_0_2px_0_#d97706]' : ''} ${drag?.itemId === it.id ? 'opacity-50' : ''}`}
                     >
                       <div className="flex items-center gap-1 min-w-0">
                         {table && (
@@ -543,7 +550,7 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
                             <GripVertical size={15} />
                           </span>
                         )}
-                        <button type="button" aria-pressed={sel} onClick={() => setSelId(it.id)} title="Show what the cook gets" className="flex-1 min-w-0 min-h-[40px] text-left text-[14px] font-medium truncate">
+                        <button type="button" aria-pressed={sel} onClick={() => setSelId(it.id)} title="Show what the cook gets" className="flex-1 min-w-0 min-h-[40px] py-1 text-left text-[14px] leading-[1.25] font-medium break-words">
                           {it.name}
                         </button>
                       </div>
@@ -553,8 +560,12 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
                         </span>
                       </span>
                       <div className={`flex items-center justify-end ${table ? 'order-last' : ''}`}>
-                        <button type="button" aria-label={`Move ${it.name} up`} disabled={ii === 0} onClick={() => moveItem(g, ii, -1)} className="w-8 h-10 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowUp size={14} /></button>
-                        <button type="button" aria-label={`Move ${it.name} down`} disabled={ii === g.items.length - 1} onClick={() => moveItem(g, ii, 1)} className="w-8 h-10 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowDown size={14} /></button>
+                        {arrows && (
+                          <>
+                            <button type="button" aria-label={`Move ${it.name} up`} disabled={ii === 0} onClick={() => moveItem(g, ii, -1)} className="w-7 h-10 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowUp size={14} /></button>
+                            <button type="button" aria-label={`Move ${it.name} down`} disabled={ii === g.items.length - 1} onClick={() => moveItem(g, ii, 1)} className="w-7 h-10 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowDown size={14} /></button>
+                          </>
+                        )}
                         <button type="button" aria-label={`Remove ${it.name}`} onClick={() => run(`/api/line-checks/items/${it.id}`, 'PATCH', { isActive: false })} className="w-8 h-10 grid place-items-center text-ink-3 hover:text-ink"><X size={14} /></button>
                       </div>
                       <div className={table ? 'contents' : 'col-span-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_64px] gap-2'}>
@@ -562,11 +573,14 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
                         <TextCell value={it.container} label={`On the line: ${it.name}`} placeholder={table ? '1/6 pan' : 'On the line'} onSave={v => patchItem(it.id, { container: v.trim() || null })} />
                         <TextCell value={it.par} label={`Par for ${it.name}`} placeholder={table ? '2' : 'Par'} onSave={v => patchItem(it.id, { par: v.trim() || null })} />
                       </div>
-                      <div className={table ? '' : 'col-span-3'}>
-                        <FlagSwitches item={it} onToggle={(key, on) => patchItem(it.id, { [key]: on })} />
-                      </div>
-                      <div className={table ? '' : 'col-span-3'}>
-                        <ProductionSwitch item={it} wide={table} onToggle={on => patchItem(it.id, { canPrep: on })} />
+                      {/* Cards: priorities and the Production switch share a row when there is room. */}
+                      <div className={table ? 'contents' : 'col-span-3 flex flex-wrap gap-2'}>
+                        <div className={table ? '' : 'flex-1 basis-[220px] max-w-[340px]'}>
+                          <FlagSwitches item={it} onToggle={(key, on) => patchItem(it.id, { [key]: on })} />
+                        </div>
+                        <div className={table ? '' : 'flex-1 basis-[200px] max-w-[300px]'}>
+                          <ProductionSwitch item={it} wide={table} onToggle={on => patchItem(it.id, { canPrep: on })} />
+                        </div>
                       </div>
                     </div>
                   )
