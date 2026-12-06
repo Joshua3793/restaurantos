@@ -38,11 +38,15 @@ export function isPaletteColor(c: unknown): c is string {
   return typeof c === 'string' && (STATION_COLORS as readonly string[]).includes(c)
 }
 
-/** A station or category name: trimmed, 1–40 characters. */
-export function parseName(raw: unknown, error: string): { ok: true; name: string } | { ok: false; error: string } {
+/**
+ * A name: trimmed, 1–`max` characters. Station, category and group names keep the 40 default;
+ * a station Prep list item passes its own, longer limit (it carries a recipe's full name).
+ */
+export function parseName(raw: unknown, error: string, max: number = NAME_MAX): { ok: true; name: string } | { ok: false; error: string } {
   if (typeof raw !== 'string') return { ok: false, error }
   const name = raw.trim()
-  if (name.length < 1 || name.length > NAME_MAX) return { ok: false, error }
+  if (name.length < 1) return { ok: false, error }
+  if (name.length > max) return { ok: false, error: `Keep the name under ${max} letters` }
   return { ok: true, name }
 }
 

@@ -139,8 +139,12 @@ describe('parseName', () => {
     expect(parseName('', 'Give the station a name')).toEqual({ ok: false, error: 'Give the station a name' })
     expect(parseName('  ', 'm')).toEqual({ ok: false, error: 'm' })
     expect(parseName(7, 'm')).toEqual({ ok: false, error: 'm' })
-    expect(parseName('x'.repeat(41), 'm')).toEqual({ ok: false, error: 'm' })
+    expect(parseName('x'.repeat(41), 'm')).toEqual({ ok: false, error: 'Keep the name under 40 letters' })
     expect(parseName('x'.repeat(40), 'm')).toEqual({ ok: true, name: 'x'.repeat(40) })
+  })
+  it('takes a roomier limit when the caller passes one', () => {
+    expect(parseName('x'.repeat(47), 'm', 120)).toEqual({ ok: true, name: 'x'.repeat(47) })
+    expect(parseName('x'.repeat(121), 'm', 120)).toEqual({ ok: false, error: 'Keep the name under 120 letters' })
   })
 })
 

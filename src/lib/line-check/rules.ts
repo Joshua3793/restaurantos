@@ -46,6 +46,13 @@ export function sentToProduction(line: { state: LineState | null; needsPrep?: bo
 }
 
 /** Actions the setup offers before the kitchen has typed its own. */
+/**
+ * A station item's name. It is the picked recipe's or inventory item's own name, and those
+ * run long ("Cornbread (Charred Corn & Toasted Buckwheat) GF"), so this is far roomier
+ * than the 40 a station or group name gets.
+ */
+export const LINE_NAME_MAX = 120
+
 export const LINE_ACTIONS = ['Chop', 'Slice', 'Dice', 'Pick', 'Fry', 'Grill', 'Toast', 'Portion', 'Refill', 'Reheat', 'Mix'] as const
 
 /** "Slice chives", "Refill hollandaise", "Portion BBQ ribs"; just the name with no action. */

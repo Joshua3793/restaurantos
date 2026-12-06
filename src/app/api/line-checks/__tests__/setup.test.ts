@@ -75,6 +75,19 @@ describe('POST /api/line-checks/items', () => {
     const data = m.itemCreate.mock.calls[0][0].data
     expect(data).toMatchObject({ groupId: 'g1', prepItemId: 'p1', name: 'Hollandaise', container: 'squeeze bottle', par: '2', sortOrder: 3 })
   })
+  it('a recipe with a long name is added under its full name (Cornbread, 47 letters)', async () => {
+    const name = 'Cornbread (Charred Corn & Toasted Buckwheat) GF'
+    m.prepFindUnique.mockResolvedValue({ id: 'p1', name })
+    const res = await items.POST(req({ groupId: 'g1', prepItemId: 'p1' }))
+    expect(res.status).toBe(201)
+    expect(m.itemCreate.mock.calls[0][0].data).toMatchObject({ prepItemId: 'p1', name })
+  })
+  it('a name past 120 letters is refused with the reason (400)', async () => {
+    const res = await items.POST(req({ groupId: 'g1', name: 'x'.repeat(121) }))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('Keep the name under 120 letters')
+    expect(m.itemCreate).not.toHaveBeenCalled()
+  })
   it('a bare name is a used-as-is item', async () => {
     const res = await items.POST(req({ groupId: 'g1', name: '  Flaky salt ' }))
     expect(res.status).toBe(201)
