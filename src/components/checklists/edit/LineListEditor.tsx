@@ -1,7 +1,9 @@
 'use client'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Check, CornerUpRight, GripVertical, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Copy, CornerUpRight, GripVertical, X } from 'lucide-react'
 import { LINE_ACTIONS, canSendToProduction, jobTitle, stateWord, statesFor, type Priority } from '@/lib/line-check/rules'
+import type { TransferMode } from '@/lib/line-check/transfer'
+import { Sheet, SheetError, SheetHeader } from './EditSheets'
 
 // Build lists → a station's Prep list tab: what the station holds, by group, as
 // one table. Per item the manager sets the action (Chop, Fry…), the container,
@@ -13,6 +15,11 @@ import { LINE_ACTIONS, canSendToProduction, jobTitle, stateWord, statesFor, type
 //
 // One renderer, two shapes: a table when the panel is wide enough, cards when it
 // is not (measured, because the page's side rail and the app menu both eat width).
+//
+// An item (or a whole group) can go to another station of the same kitchen: the
+// copy button on its row opens a sheet (Copy / Move, then the station), and in the
+// table an item dragged by its handle can be dropped on a station in the page's
+// left rail. The page owns that save (`onTransfer`) because the rail is its own.
 
 type SetupItem = {
   id: string; name: string; prepItemId: string | null; inventoryItemId: string | null
@@ -23,6 +30,10 @@ type SetupGroup = { id: string; name: string; sortOrder: number; items: SetupIte
 type Pick = { id: string; name: string }
 type AddPayload = { prepItemId?: string; inventoryItemId?: string; name?: string }
 type FlagKey = 'canBackup' | 'canPrep' | 'canUrgent'
+/** Another station of this kitchen an item can go to. */
+export type SendTarget = { id: string; name: string; color: string; items: number }
+/** What is being sent: one item, or every item of a group. */
+type Sending = { ids: string[]; label: string }
 
 const STATES: Priority[] = ['PAR', 'BACKUP', 'URGENT']
 const FLAG_KEY: Record<Exclude<Priority, 'PAR'>, FlagKey> = { BACKUP: 'canBackup', URGENT: 'canUrgent' }
@@ -40,8 +51,8 @@ const FILL: Record<Priority, string> = {
 // the drag handle as well (they are always there in the card shape).
 const TABLE_MIN = 800
 const ROOMY_MIN = 880
-const TABLE_COLS = 'grid-cols-[minmax(120px,1.4fr)_88px_108px_minmax(84px,1fr)_44px_156px_108px_36px]'
-const TABLE_COLS_ROOMY = 'grid-cols-[minmax(120px,1.4fr)_88px_108px_minmax(84px,1fr)_44px_156px_108px_92px]'
+const TABLE_COLS = 'grid-cols-[minmax(120px,1.4fr)_84px_100px_minmax(84px,1fr)_40px_156px_96px_64px]'
+const TABLE_COLS_ROOMY = 'grid-cols-[minmax(120px,1.4fr)_84px_100px_minmax(84px,1fr)_40px_156px_96px_120px]'
 const FIELD = 'w-full min-w-0 min-h-[40px] px-2 rounded-[7px] border border-line bg-paper outline-none focus:border-ink-3'
 
 async function send(url: string, method: string, body?: unknown): Promise<string | null> {
@@ -271,6 +282,73 @@ function AddItem({ groups, onAdd }: { groups: SetupGroup[]; onAdd: (groupId: str
   )
 }
 
+/** Copy or move an item (or a group's items) to another station: pick which, then tap the station. */
+function SendSheet({ sending, fromName, targets, onClose, onSend }: {
+  sending: Sending
+  fromName: string
+  targets: SendTarget[]
+  onClose: () => void
+  onSend: (toStationId: string, mode: TransferMode) => Promise<string | null>
+}) {
+  const [mode, setMode] = useState<TransferMode>('copy')
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const pick = async (id: string) => {
+    if (busyId) return
+    setBusyId(id); setError(null)
+    const err = await onSend(id, mode)
+    setBusyId(null)
+    if (err) setError(err)
+    else onClose()
+  }
+  const many = sending.ids.length > 1
+  return (
+    <Sheet label={`Send ${sending.label} to another station`} onClose={onClose}>
+      <div className="flex flex-col gap-1.5">
+        <SheetHeader title={sending.label} meta={`FROM ${fromName.toUpperCase()}`} />
+        <p className="m-0 text-[14px] leading-[1.45] text-ink-3">
+          {mode === 'copy'
+            ? `Copy: ${many ? 'they stay' : 'it stays'} on ${fromName} and ${many ? 'are' : 'is'} added to the station you pick.`
+            : `Move: ${many ? 'they leave' : 'it leaves'} ${fromName} and ${many ? 'go' : 'goes'} to the station you pick.`}
+          {' '}Action, container, par and switches come along.
+        </p>
+      </div>
+      <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[11px] bg-bg-2" role="group" aria-label="Copy or move">
+        {(['copy', 'move'] as const).map(m => (
+          <button
+            key={m}
+            type="button"
+            aria-pressed={mode === m}
+            onClick={() => setMode(m)}
+            className={`min-h-[44px] rounded-[8px] text-[14px] font-semibold ${mode === m ? 'bg-paper text-ink shadow-[0_1px_2px_rgba(0,0,0,0.12)]' : 'text-ink-3'}`}
+          >
+            {m === 'copy' ? 'Copy' : 'Move'}
+          </button>
+        ))}
+      </div>
+      <SheetError error={error} />
+      <div className="flex flex-col gap-2">
+        {targets.length === 0 && <p className="m-0 text-[14px] text-ink-3">There is no other station in this kitchen yet.</p>}
+        {targets.map(t => (
+          <button
+            key={t.id}
+            type="button"
+            disabled={!!busyId}
+            onClick={() => pick(t.id)}
+            className="flex items-center gap-3 min-h-[56px] px-3.5 py-2 rounded-xl border border-line bg-paper text-left disabled:opacity-50 hover:bg-bg"
+          >
+            <span className="w-2.5 h-2.5 rounded-full flex-none" style={{ background: t.color }} aria-hidden />
+            <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">{t.name}</span>
+            <span className="font-mono text-[11.5px] text-ink-3 whitespace-nowrap">
+              {busyId === t.id ? 'Saving…' : `${t.items} ${t.items === 1 ? 'item' : 'items'}`}
+            </span>
+          </button>
+        ))}
+      </div>
+    </Sheet>
+  )
+}
+
 /** What the picked item becomes for the cook: the closing card, and what each button sets off. */
 function CookPreview({ item }: { item: SetupItem }) {
   const allowed = statesFor(item)
@@ -342,11 +420,19 @@ function CookPreview({ item }: { item: SetupItem }) {
   )
 }
 
-export function LineListEditor({ stationId, stationName, onChanged }: {
+export function LineListEditor({ stationId, stationName, onChanged, targets = [], version = 0, onTransfer, onDragItem }: {
   stationId: string
   stationName: string
   /** The list grew or shrank: the page refreshes its counts. */
   onChanged?: () => void
+  /** The other stations of this kitchen an item can be copied or moved to. */
+  targets?: SendTarget[]
+  /** Bumped by the page when it changed this list itself (an item dropped on another station). */
+  version?: number
+  /** Copy or move items to another station. Resolves to an error message, or null when it saved. */
+  onTransfer?: (ids: string[], toStationId: string, mode: TransferMode, label: string) => Promise<string | null>
+  /** An item is being dragged by its handle (null when the drag ends): the page lights up its station rail. */
+  onDragItem?: (item: { id: string; name: string } | null) => void
 }) {
   const [groups, setGroups] = useState<SetupGroup[] | null>(null)
   const [kitchenActions, setKitchenActions] = useState<string[]>([])
@@ -356,6 +442,7 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
   const [selId, setSelId] = useState<string | null>(null)
   const [drag, setDrag] = useState<{ itemId: string; groupId: string } | null>(null)
   const [over, setOver] = useState<string | null>(null)
+  const [sending, setSending] = useState<Sending | null>(null)
   const [boxRef, width] = useWidth()
   const table = width >= TABLE_MIN
   const arrows = !table || width >= ROOMY_MIN
@@ -375,6 +462,9 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
     } else setError('Could not load the Prep list.')
   }, [stationId])
   useEffect(() => { setGroups(null); setSelId(null); setError(null); load() }, [load])
+  // The page moved or copied something off this list: read it again, without the loading flash.
+  const seen = useRef(version)
+  useEffect(() => { if (seen.current !== version) { seen.current = version; load() } }, [version, load])
 
   const fail = (err: string) => { setError(err); load(true) }
 
@@ -522,6 +612,18 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
                     className="flex-1 min-w-0 min-h-[36px] px-1.5 rounded-[7px] border border-transparent hover:border-line focus:border-line-2 bg-transparent font-mono text-[12px] font-semibold text-ink-2 uppercase outline-none"
                   />
                   <span className="font-mono text-[12px] text-ink-3 pr-1">{g.items.length}</span>
+                  {onTransfer && (
+                    <button
+                      type="button"
+                      aria-label={`Copy or move the ${g.name} group to another station`}
+                      title="Copy or move this whole group to another station"
+                      disabled={g.items.length === 0}
+                      onClick={() => setSending({ ids: g.items.map(i => i.id), label: `${g.name} · ${g.items.length} ${g.items.length === 1 ? 'item' : 'items'}` })}
+                      className="w-9 h-9 grid place-items-center text-ink-3 hover:text-ink disabled:opacity-30"
+                    >
+                      <Copy size={15} />
+                    </button>
+                  )}
                   <button type="button" aria-label={`Move ${g.name} up`} disabled={gi === 0} onClick={() => moveGroup(gi, -1)} className="w-9 h-9 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowUp size={15} /></button>
                   <button type="button" aria-label={`Move ${g.name} down`} disabled={gi === groups.length - 1} onClick={() => moveGroup(gi, 1)} className="w-9 h-9 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowDown size={15} /></button>
                   <ConfirmRemove
@@ -549,13 +651,15 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
                             draggable
                             onDragStart={e => {
                               setDrag({ itemId: it.id, groupId: g.id })
-                              e.dataTransfer.effectAllowed = 'move'
+                              onDragItem?.({ id: it.id, name: it.name })
+                              // copyMove: a drop on another station moves, or copies with Option held.
+                              e.dataTransfer.effectAllowed = 'copyMove'
                               e.dataTransfer.setData('text/plain', it.name)
                               const row = rowRefs.current[it.id]
                               if (row) e.dataTransfer.setDragImage(row, 12, 20)
                             }}
-                            onDragEnd={() => { setDrag(null); setOver(null) }}
-                            title="Drag to move"
+                            onDragEnd={() => { setDrag(null); setOver(null); onDragItem?.(null) }}
+                            title="Drag to reorder, or onto another station to move it there"
                             aria-hidden
                             className="flex-none w-5 h-9 grid place-items-center text-ink-4 cursor-grab active:cursor-grabbing"
                           >
@@ -577,6 +681,9 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
                             <button type="button" aria-label={`Move ${it.name} up`} disabled={ii === 0} onClick={() => moveItem(g, ii, -1)} className="w-7 h-10 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowUp size={14} /></button>
                             <button type="button" aria-label={`Move ${it.name} down`} disabled={ii === g.items.length - 1} onClick={() => moveItem(g, ii, 1)} className="w-7 h-10 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowDown size={14} /></button>
                           </>
+                        )}
+                        {onTransfer && (
+                          <button type="button" aria-label={`Copy or move ${it.name} to another station`} title="Copy or move to another station" onClick={() => setSending({ ids: [it.id], label: it.name })} className="w-7 h-10 grid place-items-center text-ink-3 hover:text-ink"><Copy size={14} /></button>
                         )}
                         <button type="button" aria-label={`Remove ${it.name}`} onClick={() => run(`/api/line-checks/items/${it.id}`, 'PATCH', { isActive: false })} className="w-8 h-10 grid place-items-center text-ink-3 hover:text-ink"><X size={14} /></button>
                       </div>
@@ -605,9 +712,21 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
 
           <p className="m-0 font-mono text-[11.5px] text-ink-3 leading-[1.6]">
             Tap a priority to switch it on or off for that item. Par is always on. Send to Production is not a priority: it is an extra button on recipe items that sends the item to you in Production.
-            {table ? ' Drag the handle to match how the station is laid out.' : ''} Changes start on the next shift, so past days stay true.
+            {table ? ' Drag the handle to match how the station is laid out.' : ''}
+            {onTransfer ? (table
+              ? ' To send an item to another station, drag it onto that station on the left (hold Option to copy it instead), or use its copy button.'
+              : ' To send an item or a whole group to another station, use its copy button.') : ''} Changes start on the next shift, so past days stay true.
           </p>
         </>
+      )}
+      {sending && onTransfer && (
+        <SendSheet
+          sending={sending}
+          fromName={stationName}
+          targets={targets}
+          onClose={() => setSending(null)}
+          onSend={(to, mode) => onTransfer(sending.ids, to, mode, sending.label)}
+        />
       )}
     </section>
   )
