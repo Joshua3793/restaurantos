@@ -17,6 +17,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   const session = await prisma.invoiceSession.findUnique({ where: { id: params.id }, select: { id: true, status: true } })
   if (!session) return NextResponse.json({ error: 'Session not found' }, { status: 404 })
+  // A line can only be added while the invoice is being checked.
+  if ((body.kind === 'charge' || body.kind === 'stock') && session.status !== 'REVIEW') {
+    return NextResponse.json({ error: 'This invoice is not being checked, so a line cannot be added.' }, { status: 409 })
+  }
 
   // Get the next sort order
   const last = await prisma.invoiceScanItem.findFirst({
@@ -41,7 +45,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       rawLineTotal:   lineTotal,
       matchConfidence: 'NONE',
       matchScore:      0,
-      action:          'CREATE_NEW',
+      // A charge the scanner skipped (deposit, fuel, fee): counted in the bill,
+      // never stocked. Anything else arrives undecided, for the reviewer to pick.
+      action:          body.kind === 'charge' ? 'CHARGE' : body.kind === 'stock' ? 'PENDING' : 'CREATE_NEW',
       sortOrder:       (last?.sortOrder ?? -1) + 1,
     },
     include: {

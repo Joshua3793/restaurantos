@@ -592,7 +592,7 @@ export function LineItemCard({ lineId, displayNo, problem, dense = false }: {
 
 const SPLIT_TOL = (total: number) => Math.max(0.001, total * 0.005)
 
-function RcSplitEditor({ rcSplit, received, lineTotal, revenueCenters, onChange }: {
+export function RcSplitEditor({ rcSplit, received, lineTotal, revenueCenters, onChange }: {
   rcSplit: Array<{ rcId: string; qty: number }>
   received: { qty: number; countUom: string; via: ReceivedVia }
   lineTotal: number

@@ -783,12 +783,15 @@ export function TieOutStrip({
   tie,
   values,
   onSave,
+  startOpen = false,
 }: {
   tie: InvoiceTieOut
   values: HeaderMoneyValues
   onSave: (patch: HeaderMoneyPatch) => void
+  /** Show the figures straight away (the check screen opens this strip on demand). */
+  startOpen?: boolean
 }) {
-  const [open, setOpen] = useState(tie.status === 'short' || tie.status === 'over')
+  const [open, setOpen] = useState(startOpen || tie.status === 'short' || tie.status === 'over')
   const ok      = tie.status === 'ok'
   const off     = tie.status === 'short' || tie.status === 'over'
   const hasSplitTax = ['gst', 'pst', 'hst'].some(k => toNum(values[k as HeaderMoneyKey]) !== null)

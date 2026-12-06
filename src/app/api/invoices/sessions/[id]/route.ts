@@ -1,3 +1,4 @@
+import { scanPacksFor } from '@/lib/invoice/check-row'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
@@ -103,6 +104,33 @@ async function lastSupplierLines(session: {
 // transaction with it) before Prisma's own timeout ever fires.
 export const maxDuration = 300
 
+type ScanPack = { packQty: number | null; packSize: number | null; packUOM: string | null }
+
+/**
+ * The case size the scanner read off THIS paper, per line. A line's own pack can
+ * be the one learned from the last approved invoice, so the check screen shows
+ * both. Read from the stored scan result; never sent to the client whole.
+ */
+async function scannedPacks(sessionId: string, lines: Array<{ id: string; rawDescription: string | null }>): Promise<Map<string, ScanPack>> {
+  try {
+    const files = await prisma.invoiceFile.findMany({
+      where: { sessionId, ocrRawJson: { not: null } },
+      select: { ocrRawJson: true },
+      orderBy: { createdAt: 'asc' },
+    })
+    const ocrLines: Array<Record<string, unknown>> = []
+    for (const f of files) {
+      try {
+        const parsed = JSON.parse(f.ocrRawJson as string) as { lineItems?: unknown }
+        if (Array.isArray(parsed.lineItems)) ocrLines.push(...(parsed.lineItems as Array<Record<string, unknown>>))
+      } catch { /* an unreadable scan result just means no reading to show */ }
+    }
+    return scanPacksFor(lines, ocrLines)
+  } catch {
+    return new Map()
+  }
+}
+
 // GET /api/invoices/sessions/[id] — get session with full details
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
   try { await requireSession('LEAD') }
@@ -136,15 +164,18 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   })
 
   if (!session) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  const [reviewState, lastLines] = await Promise.all([
+  const [reviewState, lastLines, scanPacks] = await Promise.all([
     session.status === 'REVIEW' ? readReviewState(session.id, new Set(session.scanItems.map(s => s.id))) : Promise.resolve(null),
     session.status === 'REVIEW' ? lastSupplierLines(session) : Promise.resolve(new Map<string, LastSupplierLine>()),
+    session.status === 'REVIEW' ? scannedPacks(session.id, session.scanItems) : Promise.resolve(new Map<string, ScanPack>()),
   ])
   // Re-populate the computed pricePerBaseUnit on each matchedItem and on every
   // supplierPrices entry so the invoice review UI survives the stored-column drop.
   // offerPricePerBase derives from the offer's own packChain+pricing, priced
   // against the matched item's base unit + bridges (its select spreads PRICING_SELECT).
-  const scanItems = session.scanItems.map(si => {
+  const scanItems = session.scanItems.map(si0 => {
+    const scanPack = scanPacks.get(si0.id)
+    const si = scanPack ? { ...si0, scanPack } : si0
     const mi = si.matchedItem
     if (!mi) return si
     const lastSupplierLine = lastLines.get(mi.id) ?? null
