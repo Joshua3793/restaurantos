@@ -19,6 +19,7 @@ import { InventoryItemDrawer } from '@/components/inventory/InventoryItemDrawer'
 import { AdoptFormatModal } from './AdoptFormatModal'
 import { ApproveSummary } from './ApproveSummary'
 import { ApprovedView } from './ApprovedReport'
+import { approveOffClient } from '@/lib/invoice/check-flags'
 import { formatLongDay } from '@/lib/invoice/delivered-day'
 import type { Session, ScanItem, SessionSummary, SessionStatus, LineItemAction } from '@/components/invoices/types'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
@@ -505,7 +506,10 @@ function DrawerFooter({
   onReject,
   saveStatus,
   reviewUnsaved,
+  approveOff = false,
 }: {
+  /** A test copy of the app: Approve is not offered (the route refuses it too). */
+  approveOff?: boolean
   priceWrites: number
   newItems: number
   supplierLink: boolean
@@ -563,7 +567,15 @@ function DrawerFooter({
         >
           Reject invoice
         </button>
-        {!mayApprove ? (
+        {approveOff ? (
+          <span
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-[18px] py-2.5 text-[13.5px] font-medium rounded-[9px] bg-bg-2 text-ink-3"
+            role="status"
+            title="This is a test copy. Approve the invoice on the live app."
+          >
+            Test copy: Approve is off
+          </span>
+        ) : !mayApprove ? (
           <span
             className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-[18px] py-2.5 text-[13.5px] font-medium rounded-[9px] ${
               canApprove ? 'bg-green-soft text-green-text' : 'bg-bg-2 text-ink-3'
@@ -1415,6 +1427,62 @@ export function InvoiceReviewDrawer({
     }
   }, [session])
 
+  // ── Add a line the scanner missed ───────────────────────────────────────────
+  // The new line is a normal line in every way (same card, same checks). It
+  // lands at the bottom, opened, ready for its wording and numbers.
+  const [addingLine, setAddingLine] = useState(false)
+  const [addLineError, setAddLineError] = useState<string | null>(null)
+  const handleAddLine = useCallback(async () => {
+    if (!session || addingLine) return
+    setAddingLine(true)
+    setAddLineError(null)
+    try {
+      const res = await fetch(`/api/invoices/sessions/${session.id}/scanitems`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ addedByHand: true, unit: 'cs' }),
+      })
+      if (!res.ok) {
+        const msg = (await res.json().catch(() => null))?.error
+        setAddLineError(typeof msg === 'string' ? msg : 'The line was not added. Try again.')
+        return
+      }
+      const created = await res.json().catch(() => null) as { id?: string } | null
+      await refreshSessionRef.current?.(session.id)
+      if (created?.id) {
+        setReviewSegment(seg => (seg === 'matched' ? 'all' : seg))
+        scrollPendingRef.current = created.id
+        setExpandedLineIds(prev => new Set(prev).add(created.id!))
+      }
+    } catch {
+      setAddLineError('The line was not added. Check your connection and try again.')
+    } finally {
+      setAddingLine(false)
+    }
+  }, [session, addingLine])
+
+  // Remove a line that was added by hand (the server refuses a scanned line).
+  const removeAddedLine = useCallback(async (id: string) => {
+    if (!session) return
+    const ok = window.confirm('Remove this line? It was added by hand, so nothing from the scan is lost.')
+    if (!ok) return
+    // Nothing still waiting to save may land on a line that is gone.
+    pendingEditsRef.current.delete(id)
+    try {
+      const res = await fetch(`/api/invoices/sessions/${session.id}/scanitems/${id}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const msg = (await res.json().catch(() => null))?.error
+        setAddLineError(typeof msg === 'string' ? msg : 'The line was not removed. Try again.')
+        return
+      }
+      setEditedLines(prev => { if (!prev.has(id)) return prev; const n = new Map(prev); n.delete(id); return n })
+      setExpandedLineIds(prev => { if (!prev.has(id)) return prev; const n = new Set(prev); n.delete(id); return n })
+      await refreshSessionRef.current?.(session.id)
+    } catch {
+      setAddLineError('The line was not removed. Check your connection and try again.')
+    }
+  }, [session])
+
   // ── Mobile: jump to the image tab with a line's bbox highlighted ─────────────
   const showLineOnImage = useCallback((id: string) => {
     setActiveBboxItemId(id)
@@ -1856,6 +1924,7 @@ export function InvoiceReviewDrawer({
     setLineRc,
     startLinkPicker: (id) => setPickingLinkForId(id),
     closeLinkPicker: ()   => setPickingLinkForId(null),
+    removeAddedLine,
     openCreateNew:          (item) => { setCreatingNewForItem(item); setActiveBboxItemId(item.id) },
     openInventoryEdit:      (id)   => setEditingInventoryItemId(id),
     adoptInvoiceFormat:     (item) => setAdoptingForItem(item),
@@ -1877,7 +1946,7 @@ export function InvoiceReviewDrawer({
     receiveOnlyLines, unitConfirmedLines, serverBlocks, mathAcceptedLines, optsFor, tieOut,
     getEffectiveLine, getItemRc, updateLine, clearLineEdits, linkExistingItem, toggleExpand,
     setLineRc, bridgeAndReceiveAsCount, setItemDensity, acknowledgePrice, acknowledgeConf,
-    toggleReceiveOnly, toggleUnitConfirmed, acceptLineMath, runDefaultAction, activeBboxItemId, showLineOnImage, toggleFilter,
+    toggleReceiveOnly, toggleUnitConfirmed, acceptLineMath, runDefaultAction, activeBboxItemId, showLineOnImage, toggleFilter, removeAddedLine,
   ])
 
   // ── Panel open/close animation ───────────────────────────────────────────────
@@ -2162,6 +2231,20 @@ export function InvoiceReviewDrawer({
                   {reviewSegment !== 'paper' && sections.attention.length === 0 && sections.matched.length === 0 && sections.charges.length === 0 && (
                     <div className="flex items-center justify-center h-32 text-[13px] text-ink-4">No line items.</div>
                   )}
+
+                  {/* The scanner missed a line: add it, with the same card as the rest. */}
+                  <div className="pt-2 flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { void handleAddLine() }}
+                      disabled={addingLine}
+                      className={`self-start inline-flex items-center gap-1.5 px-3 py-[7px] text-[12.5px] font-medium rounded-[7px] bg-paper text-ink-2 border border-dashed border-line-2 hover:border-ink-4 hover:text-ink transition-colors disabled:opacity-50 ${TOUCH_TARGET}`}
+                    >
+                      {addingLine ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+                      Add a line the scanner missed
+                    </button>
+                    {addLineError && <div className="text-[12.5px] text-red-text" role="alert">{addLineError}</div>}
+                  </div>
                 </div>
 
                 {/* Approve refused some lines (409 LINES_BLOCKED) — one plain line, no popup. */}
@@ -2188,6 +2271,7 @@ export function InvoiceReviewDrawer({
                     onReject={handleReject}
                     saveStatus={saveStatus}
                     reviewUnsaved={reviewUnsaved}
+                    approveOff={approveOffClient()}
                   />
                 ) : (
                   <div

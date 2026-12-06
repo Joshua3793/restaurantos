@@ -5,17 +5,15 @@
 // inventory-cost comparison. Reads shared state from DrawerContext.
 
 import { useRef, useState, useEffect } from 'react'
-import { ChevronDown, ExternalLink, Ban, Receipt, Undo2, Check, ArrowUp, ArrowDown, Boxes, Calculator, Scale, Building2, Split, Plus, X, AlertTriangle, type LucideIcon } from 'lucide-react'
+import { ChevronDown, ExternalLink, Ban, Receipt, Check, ArrowUp, ArrowDown, Scale, Building2, Split, Plus, X, AlertTriangle, Tag, Trash2 } from 'lucide-react'
 import { rcHex } from '@/lib/rc-colors'
 import type { RevenueCenter } from '@/contexts/RevenueCenterContext'
 import { useDrawerContext } from './context'
 import { LineNumberChip, TOUCH_TARGET, type IssueKind } from './atoms'
-import {
-  LinkPicker,
-  CaseStructureEditor,
-  InvoiceMathFields,
-  type InventorySearchResult,
-} from './composites'
+import { LinkPicker, type InventorySearchResult } from './composites'
+import { LineFields } from './line-fields'
+import { isAddedByHand, lineKindOf, LINE_KINDS, type LineKind } from '@/lib/invoice/added-line'
+import { SKIP_PATCH } from '@/lib/invoice/review-ui'
 import {
   DimensionConflictIssue, NewSkuIssue, PriceIssue, ConfIssue, SupplierSwitchNote, NewSupplierNote, AttentionSummary,
   ApproveBlockIssue, UnitCheckIssue, type SummaryRow,
@@ -37,37 +35,6 @@ import type { ReceivedVia } from '@/lib/invoice/line-qty'
 import { receivedViaLabel } from '@/lib/invoice/received-copy'
 import { compareToLastSupplierPrice, lastPriceText } from '@/lib/invoice/last-supplier-price'
 import type { ProblemLine } from '@/lib/invoice/problems'
-
-// ─── Zone ────────────────────────────────────────────────────────────────────
-// One delineated band inside an expanded line: an icon-led label header + body.
-// Solid top border + alternating tone make Pack structure / Invoice math /
-// Inventory comparison read as distinct sections instead of one fused block.
-
-type ZoneTone = 'paper' | 'bg' | 'gold'
-function Zone({ icon: Icon, label, right, tone = 'paper', innerRef, children }: {
-  icon: LucideIcon
-  label: string
-  right?: React.ReactNode
-  tone?: ZoneTone
-  innerRef?: React.Ref<HTMLDivElement>
-  children: React.ReactNode
-}) {
-  const bg    = tone === 'bg' ? 'bg-bg' : tone === 'gold' ? 'bg-gold-soft/60' : 'bg-paper'
-  const accent = tone === 'gold' ? 'text-gold-2' : 'text-ink-3'
-  const iconC  = tone === 'gold' ? 'text-gold-2' : 'text-ink-4'
-  return (
-    <div ref={innerRef} className={`px-4 py-3 border-t border-line ${bg}`}>
-      <div className="flex items-center justify-between gap-2 mb-2.5">
-        <div className={`flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.06em] font-semibold ${accent}`}>
-          <Icon size={12} className={iconC} />
-          {label}
-        </div>
-        {right}
-      </div>
-      {children}
-    </div>
-  )
-}
 
 // ─── LineItemCard ──────────────────────────────────────────────────────────────
 
@@ -176,6 +143,15 @@ export function LineItemCard({ lineId, displayNo, problem, dense = false }: {
 
   const handleMathChange = (patch: Partial<ScanItem>) => ctx.updateLine(lineId, patch)
 
+  // What this line is: a stock item (the normal case), not stock, or a charge.
+  const setKind = (k: LineKind) => {
+    if (k === lineKindOf(item)) return
+    if (k === 'charge') ctx.updateLine(lineId, CHARGE_PATCH)
+    else if (k === 'not-stock') ctx.updateLine(lineId, SKIP_PATCH)
+    else ctx.updateLine(lineId, { action: item.matchedItemId ? 'UPDATE_PRICE' : 'PENDING' })
+  }
+  const addedByHand = isAddedByHand(item)
+
   // Fixes offered by a blocked line.
   const scrollToMath = () => mathRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   const handleEnterPrice = () => {
@@ -223,19 +199,13 @@ export function LineItemCard({ lineId, displayNo, problem, dense = false }: {
           <div className="font-mono text-[10.5px] text-ink-4 mt-0.5 flex items-center gap-1.5 flex-wrap">
             {isFeeCharge
               ? <><Receipt size={10} /> Charge — counted in what the invoice cost, never stocked</>
-              : <><Ban size={10} /> Skipped — no COGS impact</>}
+              : <><Ban size={10} /> Not stock — on the bill, never into stock or prices</>}
           </div>
         </div>
         <div className="font-mono text-[13px] font-semibold text-ink-3 tabular-nums shrink-0">
           {total !== null ? formatCurrency(total) : '—'}
         </div>
-        <button
-          type="button"
-          onClick={() => ctx.updateLine(lineId, { action: item.matchedItemId ? 'UPDATE_PRICE' : 'PENDING' })}
-          className={`font-mono text-[10.5px] font-semibold text-gold border-b border-dashed border-gold/70 hover:text-gold-2 shrink-0 inline-flex items-center gap-1 ${TOUCH_TARGET}`}
-        >
-          <Undo2 size={11} /> undo
-        </button>
+        <LineKindPicker value={lineKindOf(item)} onPick={setKind} compact />
       </article>
     )
   }
@@ -328,10 +298,20 @@ export function LineItemCard({ lineId, displayNo, problem, dense = false }: {
       >
         <LineNumberChip n={displayNo} tone={isAttention ? 'attention' : 'ok'} />
         <div className="min-w-0">
-          <div className="text-[14px] font-semibold text-ink leading-[1.3]">
-            {item.rawDescription || '(no description)'}
-          </div>
+          {addedByHand ? (
+            <AddedLineName value={item.rawDescription ?? ''} onCommit={v => ctx.updateLine(lineId, { rawDescription: v })} />
+          ) : (
+            <div className="text-[14px] font-semibold text-ink leading-[1.3]">
+              {item.rawDescription || '(no description)'}
+            </div>
+          )}
           <div className="font-mono text-[10.5px] text-ink-4 mt-[3px] flex items-center gap-1.5 flex-wrap">
+            {addedByHand && (
+              <>
+                <span className="text-gold-2">added by hand</span>
+                <span className="text-line-2">·</span>
+              </>
+            )}
             {item.supplierItemCode && (
               <>
                 <span>#{item.supplierItemCode}</span>
@@ -476,17 +456,13 @@ export function LineItemCard({ lineId, displayNo, problem, dense = false }: {
         </>
       )}
 
-      {/* invoice math */}
+      {/* The line itself — pack structure and invoice math on one row, in the
+          order the paper prints them; then one line for the inventory
+          comparison, one for the revenue center, one for what the line is. */}
       {!isPicking && (
         <>
-          {pricingMode === 'per_case' && (
-            <Zone icon={Boxes} label="Pack structure" tone="paper">
-              <CaseStructureEditor item={item} onChange={patch => ctx.updateLine(lineId, patch)} />
-            </Zone>
-          )}
-
-          <Zone icon={Calculator} label="Invoice math" tone="bg" innerRef={mathRef}>
-            <InvoiceMathFields
+          <div ref={mathRef} className="px-4 py-3 border-t border-line bg-paper" onClick={e => e.stopPropagation()} role="presentation">
+            <LineFields
               item={item}
               mode={pricingMode}
               onMode={m => ctx.updateLine(lineId, { pricingMode: m })}
@@ -494,90 +470,92 @@ export function LineItemCard({ lineId, displayNo, problem, dense = false }: {
               assumedUnit={weightUnit}
               mathAccepted={!!resolveOpts.mathAccepted}
               onKeepAsIs={() => ctx.acceptLineMath(lineId)}
+              packFlagged={approveBlock?.reason === 'PACK_DISAGREES' && !resolveOpts.receiveOnly}
             />
-          </Zone>
+          </div>
 
-          {/* inventory cost comparison — hidden when the price issue already shows it */}
-          {item.matchedItem && !isCreateNew && !bigPrice && (
-            <InventoryComparisonCard item={item} />
+          {item.matchedItem && !isCreateNew && (
+            <InventoryLine item={item} receivedText={received && received.qty > 0 ? `${(+received.qty.toFixed(3)).toLocaleString('en-CA')} ${received.countUom}` : null} />
           )}
 
-          {/* Revenue center — the primary allocation decision, given a prominent
-              gold band with colour-dot chips instead of a buried dropdown. */}
-          <div
-            className="px-4 py-3 border-t border-line bg-gold-soft/60"
-            onClick={e => e.stopPropagation()}
-            role="presentation"
-          >
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.06em] font-semibold text-gold-2">
-                <Building2 size={12} className="text-gold-2" />
-                Revenue center{splitActive ? ' · split' : ''}
+          {/* Revenue center — one line */}
+          <div className="px-4 py-2.5 border-t border-line bg-paper" onClick={e => e.stopPropagation()} role="presentation">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.06em] font-semibold text-ink-3 w-full sm:w-[118px] shrink-0">
+                <Building2 size={12} className="text-ink-4" />
+                Revenue center
               </div>
-              <div className="flex items-center gap-1">
-                {canSplit && (
-                  <button
-                    type="button"
-                    onClick={() => ctx.updateLine(lineId, {
-                      rcSplit: splitActive
-                        ? null
-                        : [{ rcId: item.revenueCenterId ?? defaultRcId, qty: received!.qty }],
-                    })}
-                    title={splitActive ? 'Use a single revenue center' : 'Split this quantity across revenue centers'}
-                    className={`inline-flex items-center gap-1 font-mono text-[10.5px] px-2 py-[3px] rounded transition-colors ${TOUCH_TARGET} ${
-                      splitActive ? 'bg-white text-gold-2 border border-[#fcd34d]' : 'text-gold-2 hover:bg-white/60'
-                    }`}
-                  >
-                    <Split size={11} /> {splitActive ? 'Single' : 'Split'}
-                  </button>
-                )}
+              {!splitActive && (
+                <div className="flex flex-wrap gap-1.5 flex-1 min-w-0">
+                  {ctx.revenueCenters.map(r => {
+                    const sel = (item.revenueCenterId ?? defaultRcId) === r.id
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => ctx.setLineRc(lineId, r)}
+                        aria-pressed={sel}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-[5px] rounded-full text-[12px] font-medium border transition-colors ${TOUCH_TARGET} ${
+                          sel ? 'bg-paper border-ink text-ink' : 'bg-bg-2 border-transparent text-ink-3 hover:text-ink-2'
+                        }`}
+                      >
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: rcHex(r.color) }} />
+                        {r.name}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {splitActive && <span className="flex-1 text-[12px] text-ink-3">Split between kitchens</span>}
+              {canSplit && (
                 <button
                   type="button"
-                  onClick={() => ctx.updateLine(lineId, { action: 'SKIP' })}
-                  title="Skip this line — won't affect COGS"
-                  className={`inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-4 hover:text-ink-2 hover:bg-white/60 px-2 py-[3px] rounded transition-colors ${TOUCH_TARGET}`}
+                  onClick={() => ctx.updateLine(lineId, {
+                    rcSplit: splitActive
+                      ? null
+                      : [{ rcId: item.revenueCenterId ?? defaultRcId, qty: received!.qty }],
+                  })}
+                  title={splitActive ? 'Use a single revenue center' : 'Split this quantity across revenue centers'}
+                  className={`inline-flex items-center gap-1 font-mono text-[10.5px] px-2 py-[3px] rounded transition-colors ${TOUCH_TARGET} ${
+                    splitActive ? 'bg-bg-2 text-ink' : 'text-ink-3 hover:bg-bg-2'
+                  }`}
                 >
-                  <Ban size={11} /> Skip
+                  <Split size={11} /> {splitActive ? 'Single' : 'Split'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => ctx.updateLine(lineId, CHARGE_PATCH)}
-                  title="A deposit, fuel or delivery charge — counted in what the invoice cost, never stocked or priced"
-                  className={`inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-4 hover:text-ink-2 hover:bg-white/60 px-2 py-[3px] rounded transition-colors ${TOUCH_TARGET}`}
-                >
-                  <Receipt size={11} /> Charge
-                </button>
-              </div>
+              )}
             </div>
-
-            {splitActive && received ? (
-              <RcSplitEditor
-                rcSplit={item.rcSplit as Array<{ rcId: string; qty: number }>}
-                received={received}
-                lineTotal={lineTotalNum}
-                revenueCenters={ctx.revenueCenters}
-                onChange={split => ctx.updateLine(lineId, { rcSplit: split })}
-              />
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {ctx.revenueCenters.map(r => {
-                  const sel = (item.revenueCenterId ?? defaultRcId) === r.id
-                  return (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => ctx.setLineRc(lineId, r)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] font-medium border transition-colors ${TOUCH_TARGET} ${
-                        sel ? 'bg-white border-[#fcd34d] text-ink shadow-sm' : 'bg-white/40 border-transparent text-ink-3 hover:bg-white/70'
-                      }`}
-                    >
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: rcHex(r.color) }} />
-                      {r.name}{r.isDefault && <span className="text-ink-4 font-normal ml-0.5">· default</span>}
-                    </button>
-                  )
-                })}
+            {splitActive && received && (
+              <div className="mt-2.5">
+                <RcSplitEditor
+                  rcSplit={item.rcSplit as Array<{ rcId: string; qty: number }>}
+                  received={received}
+                  lineTotal={lineTotalNum}
+                  revenueCenters={ctx.revenueCenters}
+                  onChange={split => ctx.updateLine(lineId, { rcSplit: split })}
+                />
               </div>
             )}
+          </div>
+
+          {/* What this line is — instead of a bare "Skip" */}
+          <div className="px-4 py-2.5 border-t border-line bg-bg" onClick={e => e.stopPropagation()} role="presentation">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.06em] font-semibold text-ink-3 w-full sm:w-[118px] shrink-0">
+                <Tag size={12} className="text-ink-4" />
+                This line is
+              </div>
+              <LineKindPicker value={lineKindOf(item)} onPick={setKind} />
+              <span className="flex-1" />
+              {addedByHand && (
+                <button
+                  type="button"
+                  onClick={() => { void ctx.removeAddedLine(lineId) }}
+                  className={`inline-flex items-center gap-1 text-[12px] text-red-text hover:bg-red-soft px-2 py-1 rounded ${TOUCH_TARGET}`}
+                >
+                  <Trash2 size={12} /> Remove this line
+                </button>
+              )}
+            </div>
           </div>
         </>
       )}
@@ -703,21 +681,20 @@ function VariancePill({ variance }: { variance: { percent: number; direction: 'u
   )
 }
 
-// ─── InventoryComparisonCard ───────────────────────────────────────────────────
-// Current linked cost vs. what this invoice would set it to (normalised $/unit).
+// ─── InventoryLine ─────────────────────────────────────────────────────────────
+// The inventory comparison on one line: what goes into stock, the cost this
+// invoice gives the item, the cost it has now, and how far apart they are.
 
-function InventoryComparisonCard({ item }: { item: ScanItem }) {
+function InventoryLine({ item, receivedText }: { item: ScanItem; receivedText: string | null }) {
+  const ctx = useDrawerContext()
   const norm = computeNormalisedPrices(item)
 
-  let prevLabel = '—'
-  let nextLabel = '—'
+  let prevLabel: string | null = null
+  let nextLabel: string | null = null
   let pct: number | null = null
-  let rateUnit = ''
 
   if (norm) {
-    const scale = priceDisplayScale(norm.baseUnit)
-    const factor = scale.factor
-    rateUnit  = scale.rateUnit
+    const { factor, rateUnit } = priceDisplayScale(norm.baseUnit)
     prevLabel = `${formatCurrency(norm.inventoryPPB * factor)}/${rateUnit}`
     nextLabel = `${formatCurrency(norm.invoicePPB * factor)}/${rateUnit}`
     pct       = norm.pctDiff
@@ -732,42 +709,87 @@ function InventoryComparisonCard({ item }: { item: ScanItem }) {
     }
   }
 
-  const ctx = useDrawerContext()
-  const isBad = pct !== null && pct > 0
-
+  const moved = pct !== null && Math.abs(pct) >= 0.1
+  const up = moved && pct! > 0
   return (
-    <Zone
-      icon={Scale}
-      label="Inventory comparison"
-      tone="paper"
-      right={item.matchedItem?.id && (
-        <button
-          type="button"
-          onClick={() => ctx.openInventoryEdit(item.matchedItem!.id)}
-          className="inline-flex items-center gap-1 font-mono text-[10.5px] text-gold hover:text-gold-2 font-semibold border-b border-dashed border-gold/70"
-        >
-          Edit <ExternalLink size={11} />
-        </button>
-      )}
-    >
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="bg-bg border border-line rounded-lg px-3 py-2.5">
-          <div className="font-mono text-[9.5px] uppercase tracking-[0.02em] text-ink-4">Current cost</div>
-          <div className="font-mono text-[13px] font-semibold text-ink-2 tabular-nums mt-1">{prevLabel}</div>
+    <div className="px-4 py-2.5 border-t border-line bg-bg" onClick={e => e.stopPropagation()} role="presentation">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.06em] font-semibold text-ink-3 w-full sm:w-[118px] shrink-0">
+          <Scale size={12} className="text-ink-4" />
+          Inventory
         </div>
-        <div className={`rounded-lg px-3 py-2.5 border ${isBad ? 'border-[#fecaca] bg-red-soft' : 'border-line bg-bg'}`}>
-          <div className="font-mono text-[9.5px] uppercase tracking-[0.02em] text-ink-4">Invoice cost</div>
-          <div className={`font-mono text-[13px] font-semibold tabular-nums mt-1 ${isBad ? 'text-red-text' : 'text-ink'}`}>
-            {nextLabel}
-            {pct !== null && Math.abs(pct) >= 0.1 && (
-              <span className={`ml-1.5 text-[11px] ${pct > 0 ? 'text-red' : 'text-green-text'}`}>
-                {pct > 0 ? '+' : ''}{pct.toFixed(1)}%
-              </span>
-            )}
-          </div>
+        <div className="flex-1 min-w-0 text-[13px] text-ink-2 leading-[1.4]">
+          {receivedText && <><b className="font-semibold text-ink">{receivedText}</b> into </>}
+          <span>{item.matchedItem?.itemName}</span>
+          {nextLabel && <> at <b className="font-mono font-medium text-ink tabular-nums">{nextLabel}</b></>}
+          {prevLabel && <span className="text-ink-3"> · now <span className="font-mono tabular-nums">{prevLabel}</span></span>}
         </div>
+        {pct !== null && (
+          <span className={`font-mono text-[11px] font-semibold tabular-nums px-2 py-[3px] rounded-full shrink-0 inline-flex items-center gap-0.5 ${
+            !moved ? 'bg-bg-2 text-ink-3' : up ? 'bg-red-soft text-red-text' : 'bg-green-soft text-green-text'
+          }`}>
+            {!moved ? 'same' : <>{up ? <ArrowUp size={10} /> : <ArrowDown size={10} />}{Math.abs(pct).toFixed(1)}%</>}
+          </span>
+        )}
+        {item.matchedItem?.id && (
+          <button
+            type="button"
+            onClick={() => ctx.openInventoryEdit(item.matchedItem!.id)}
+            className="inline-flex items-center gap-1 font-mono text-[10.5px] text-gold hover:text-gold-2 font-semibold border-b border-dashed border-gold/70 shrink-0"
+          >
+            Edit <ExternalLink size={11} />
+          </button>
+        )}
       </div>
-    </Zone>
+    </div>
   )
 }
 
+// ─── LineKindPicker ────────────────────────────────────────────────────────────
+// What a line is: a stock item, not stock (gloves, soap), or a charge (deposit,
+// fuel, delivery). Replaces the bare "Skip" / "Charge" links.
+
+function LineKindPicker({ value, onPick, compact = false }: { value: LineKind; onPick: (k: LineKind) => void; compact?: boolean }) {
+  return (
+    <div className="inline-flex flex-wrap gap-1.5 shrink-0" role="group" aria-label="What this line is">
+      {LINE_KINDS.map(k => {
+        const sel = k.kind === value
+        return (
+          <button
+            key={k.kind}
+            type="button"
+            title={k.hint}
+            aria-pressed={sel}
+            onClick={e => { e.stopPropagation(); onPick(k.kind) }}
+            className={`inline-flex items-center px-2.5 ${compact ? 'py-[3px] text-[11.5px]' : 'py-[5px] text-[12px]'} rounded-full font-medium border transition-colors ${TOUCH_TARGET} ${
+              sel ? 'bg-ink border-ink text-paper' : 'bg-paper border-line text-ink-3 hover:border-ink-4 hover:text-ink'
+            }`}
+          >
+            {k.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+// ─── AddedLineName ─────────────────────────────────────────────────────────────
+// The wording of a line a person added — typed as it is printed on the paper.
+
+function AddedLineName({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState(value)
+  useEffect(() => { setDraft(value) }, [value])
+  return (
+    <input
+      type="text"
+      value={draft}
+      placeholder="What the paper calls it"
+      aria-label="What the paper calls this line"
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={() => { const t = draft.trim(); if (t && t !== value) onCommit(t); else setDraft(value) }}
+      className="w-full text-[14px] font-semibold text-ink leading-[1.3] bg-paper border border-line rounded px-2 h-9 focus:outline-none focus:border-blue focus:ring-[3px] focus:ring-blue/10"
+    />
+  )
+}

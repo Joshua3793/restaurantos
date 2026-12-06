@@ -26,6 +26,7 @@ import { approvedErrorMessage } from '@/lib/invoice/scan-notes'
 import { learnAlias } from '@/lib/supplier-matcher'
 import { UndoCollector, OFFER_SELECT, offerState, itemState, offerCaptureFor } from '@/lib/invoice/approve-undo'
 import { requireSession, AuthError } from '@/lib/auth'
+import { approveOffServer, APPROVE_OFF_MESSAGE } from '@/lib/invoice/check-flags'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { resolvePurchaseDate } from '@/lib/purchase-date'
 import { tieOutInvoice, tieOutRefusal } from '@/lib/invoice/calculations'
@@ -1340,6 +1341,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
   }
+
+  // A test copy of the app (it reads the real database) must never approve.
+  if (approveOffServer()) return NextResponse.json({ error: APPROVE_OFF_MESSAGE, code: 'APPROVE_OFF' }, { status: 403 })
 
   const approvedBy: string = currentUser.name ?? currentUser.email
 

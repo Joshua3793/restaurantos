@@ -1,3 +1,4 @@
+import { ADDED_BY_HAND_NOTE, cleanLineWording } from '@/lib/invoice/added-line'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
@@ -269,6 +270,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         matchScore:         body.matchScore        !== undefined ? body.matchScore        : undefined,
       },
     })
+    // The wording can be typed only on a line a person added (the scanner's own
+    // wording is what the supplier printed, and is what gets learned).
+    if (count > 0 && body.rawDescription !== undefined) {
+      const wording = cleanLineWording(body.rawDescription)
+      if (wording) {
+        await prisma.invoiceScanItem.updateMany({
+          where: { id: body.scanItemId, sessionId: params.id, session: { status: 'REVIEW' }, ocrNotes: ADDED_BY_HAND_NOTE, ocrConfidence: null },
+          data: { rawDescription: wording },
+        })
+      }
+    }
     if (count === 0) {
       const onThis = await prisma.invoiceScanItem.findFirst({ where: { id: body.scanItemId, sessionId: params.id }, select: { id: true } })
       return onThis

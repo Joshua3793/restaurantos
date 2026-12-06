@@ -72,6 +72,9 @@ export interface DrawerContextValue {
   // of the partial snapshot forever shadowing it.
   linkExistingItem: (id: string, result: InventorySearchResult, action: LineItemAction) => Promise<void>
 
+  // ── Remove a line a person added by hand (never a scanned one) ─────────────
+  removeAddedLine: (id: string) => Promise<void>
+
   // ── Expand / collapse ──────────────────────────────────────────────────────
   toggleExpand: (id: string, forceOpen?: boolean) => void
 
