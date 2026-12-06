@@ -7,6 +7,8 @@ import { openingMode, type AskStatus, type LineState, type OpeningMode } from '.
 export type LineView = {
   id: string; runId: string; lineItemId: string | null; groupName: string; groupOrder: number; name: string
   prepItemId: string | null; container: string | null; par: string | null; sortOrder: number
+  /** What the cook does to it on the line ("Chop"), and the flags the manager allows. */
+  action: string | null; canBackup: boolean; canPrep: boolean; canUrgent: boolean
   state: LineState | null; markedByName: string | null; markedAt: string | null
   doneByName: string | null; doneAt: string | null
   askStatus: AskStatus | null; askNote: string | null; askByName: string | null
@@ -22,7 +24,7 @@ export type LineBlock = {
   parCount: number
   closedBy: { name: string | null; at: string | null } | null
   /** Station items not on this run (for "+ Something else is short"). */
-  others: { lineItemId: string; name: string; groupName: string; prepItemId: string | null }[]
+  others: { lineItemId: string; name: string; groupName: string; prepItemId: string | null; canBackup: boolean; canPrep: boolean; canUrgent: boolean }[]
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null)
@@ -30,6 +32,7 @@ const iso = (d: Date | null) => (d ? d.toISOString() : null)
 type Row = {
   id: string; runId: string; lineItemId: string | null; groupName: string; groupOrder: number; name: string
   prepItemId: string | null; container: string | null; par: string | null; sortOrder: number
+  action: string | null; canBackup: boolean; canPrep: boolean; canUrgent: boolean
   state: LineState | null; markedByName: string | null; markedAt: Date | null; doneByName: string | null; doneAt: Date | null
   askStatus: AskStatus | null; askNote: string | null; askByName: string | null
 }
@@ -38,6 +41,7 @@ export function toLineView(r: Row): LineView {
   return {
     id: r.id, runId: r.runId, lineItemId: r.lineItemId, groupName: r.groupName, groupOrder: r.groupOrder, name: r.name,
     prepItemId: r.prepItemId, container: r.container, par: r.par, sortOrder: r.sortOrder,
+    action: r.action, canBackup: r.canBackup, canPrep: r.canPrep, canUrgent: r.canUrgent,
     state: r.state, markedByName: r.markedByName, markedAt: iso(r.markedAt),
     doneByName: r.doneByName, doneAt: iso(r.doneAt),
     askStatus: r.askStatus, askNote: r.askNote, askByName: r.askByName,
@@ -92,9 +96,12 @@ export async function loadLineBlock(runId: string): Promise<LineBlock | null> {
   const items = await prisma.lineItem.findMany({
     where: { isActive: true, group: { stationId: run.stationId, isActive: true } },
     orderBy: [{ group: { sortOrder: 'asc' } }, { sortOrder: 'asc' }],
-    select: { id: true, name: true, prepItemId: true, group: { select: { name: true } } },
+    select: { id: true, name: true, prepItemId: true, canBackup: true, canPrep: true, canUrgent: true, group: { select: { name: true } } },
   })
-  const others = items.filter(i => !onRun.has(i.id)).map(i => ({ lineItemId: i.id, name: i.name, groupName: i.group.name, prepItemId: i.prepItemId }))
+  const others = items.filter(i => !onRun.has(i.id)).map(i => ({
+    lineItemId: i.id, name: i.name, groupName: i.group.name, prepItemId: i.prepItemId,
+    canBackup: i.canBackup, canPrep: i.canPrep, canUrgent: i.canUrgent,
+  }))
   return {
     runId: run.id, phase: run.phase, status: run.status, stationName: run.station.name,
     mode, lines, parCount, closedBy, others,

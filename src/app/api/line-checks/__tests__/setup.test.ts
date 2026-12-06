@@ -15,6 +15,7 @@ const m = {
   groupFindFirst: vi.fn(),
   groupFindMany: vi.fn(),
   itemFindFirst: vi.fn(),
+  itemFindMany: vi.fn(async () => [] as unknown[]),
   itemAggregate: vi.fn(async () => ({ _max: { sortOrder: 2 } })),
   itemCreate: vi.fn(async (a: { data: Record<string, unknown> }) => ({ id: 'n1', ...a.data })),
   itemUpdate: vi.fn(async (a: { data: Record<string, unknown> }) => ({ id: 'i1', ...a.data })),
@@ -27,7 +28,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     lineGroup: { findFirst: pass(m.groupFindFirst), findMany: pass(m.groupFindMany) },
     lineItem: {
-      findFirst: pass(m.itemFindFirst), aggregate: pass(m.itemAggregate),
+      findFirst: pass(m.itemFindFirst), findMany: pass(m.itemFindMany), aggregate: pass(m.itemAggregate),
       create: pass(m.itemCreate), update: pass(m.itemUpdate),
     },
     prepItem: { findUnique: pass(m.prepFindUnique) },
@@ -79,6 +80,18 @@ describe('POST /api/line-checks/items', () => {
     expect(res.status).toBe(201)
     expect(m.itemCreate.mock.calls[0][0].data).toMatchObject({ name: 'Flaky salt', prepItemId: null, inventoryItemId: null })
   })
+  it('a new recipe item starts with every flag on; a used-as-is one with Prep off', async () => {
+    m.prepFindUnique.mockResolvedValue({ id: 'p1', name: 'Hollandaise' })
+    await items.POST(req({ groupId: 'g1', prepItemId: 'p1' }))
+    expect(m.itemCreate.mock.calls[0][0].data).toMatchObject({ canBackup: true, canPrep: true, canUrgent: true, action: null })
+    await items.POST(req({ groupId: 'g1', name: 'Chives' }))
+    expect(m.itemCreate.mock.calls[1][0].data).toMatchObject({ canBackup: true, canPrep: false, canUrgent: true })
+  })
+  it('the manager can add a used-as-is item with Prep on and an action', async () => {
+    const res = await items.POST(req({ groupId: 'g1', name: 'Chives', canPrep: true, action: ' Slice ' }))
+    expect(res.status).toBe(201)
+    expect(m.itemCreate.mock.calls[0][0].data).toMatchObject({ canPrep: true, action: 'Slice' })
+  })
 })
 
 describe('PATCH /api/line-checks/items/[id]', () => {
@@ -87,6 +100,27 @@ describe('PATCH /api/line-checks/items/[id]', () => {
     const res = await item.PATCH(req({ isActive: false }), { params: { id: 'i1' } })
     expect(res.status).toBe(200)
     expect(m.itemUpdate.mock.calls[0][0].data).toEqual({ isActive: false })
+  })
+  it('switches a flag and sets the action; only what was sent is written', async () => {
+    m.itemFindFirst.mockResolvedValue({ id: 'i1', group: { station: { revenueCenterId: 'rc1' } } })
+    const res = await item.PATCH(req({ canPrep: true, action: 'Chop' }), { params: { id: 'i1' } })
+    expect(res.status).toBe(200)
+    expect(m.itemUpdate.mock.calls[0][0].data).toEqual({ canPrep: true, action: 'Chop' })
+  })
+  it('an empty action clears it', async () => {
+    m.itemFindFirst.mockResolvedValue({ id: 'i1', group: { station: { revenueCenterId: 'rc1' } } })
+    await item.PATCH(req({ action: '  ' }), { params: { id: 'i1' } })
+    expect(m.itemUpdate.mock.calls[0][0].data).toEqual({ action: null })
+  })
+  it('refuses a flag that is not on or off, and a long action (400)', async () => {
+    m.itemFindFirst.mockResolvedValue({ id: 'i1', group: { station: { revenueCenterId: 'rc1' } } })
+    expect((await item.PATCH(req({ canUrgent: 'yes' }), { params: { id: 'i1' } })).status).toBe(400)
+    expect((await item.PATCH(req({ action: 'x'.repeat(61) }), { params: { id: 'i1' } })).status).toBe(400)
+    expect(m.itemUpdate).not.toHaveBeenCalled()
+  })
+  it('a cook cannot change flags (403)', async () => {
+    requireSession.mockRejectedValueOnce(new MockAuthError(403, 'Managers only'))
+    expect((await item.PATCH(req({ canPrep: true }), { params: { id: 'i1' } })).status).toBe(403)
   })
 })
 
@@ -97,6 +131,13 @@ describe('GET /api/line-checks/setup', () => {
     const where = m.groupFindMany.mock.calls[0][0]
     expect(where.where).toMatchObject({ stationId: 's1', isActive: true })
     expect(where.select.items.where).toEqual({ isActive: true })
+  })
+  it('hands back the actions this kitchen already uses', async () => {
+    m.groupFindMany.mockResolvedValue([])
+    m.itemFindMany.mockResolvedValue([{ action: 'Blanch' }, { action: 'Chop' }])
+    const res = await setup.GET(req(null, 'http://x/api/line-checks/setup?stationId=s1'))
+    expect((await res.json()).actions).toEqual(['Blanch', 'Chop'])
+    expect(m.itemFindMany.mock.calls[0][0].where.group.station).toMatchObject({ revenueCenterId: 'rc1' })
   })
 })
 

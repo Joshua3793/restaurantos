@@ -43,7 +43,7 @@ export function LineClosing({ lines, locked, busy, onMark, onRestPar }: {
                   <div className="flex justify-between gap-2 items-baseline">
                     <span className="text-[15px] font-medium min-w-0">{l.name}</span>
                     <span className="font-mono text-[11.5px] text-ink-3 whitespace-nowrap">
-                      {[l.container, l.par ? `par ${l.par}` : null].filter(Boolean).join(' · ') || (l.prepItemId ? '' : 'used as is')}
+                      {[l.action, l.container, l.par ? `par ${l.par}` : null].filter(Boolean).join(' · ') || (l.prepItemId ? '' : 'used as is')}
                     </span>
                   </div>
                   <StateButtons line={l} disabled={locked || busy.has(l.id)} onPick={s => onMark(l, s)} />

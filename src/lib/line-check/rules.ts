@@ -7,21 +7,54 @@ export type LineState = 'PAR' | 'BACKUP' | 'PREP' | 'URGENT'
 export type AskStatus = 'PENDING' | 'ADDED' | 'DECLINED'
 export type OpeningMode = 'FROM_CLOSE' | 'FULL_CHECK'
 
-const ALL: LineState[] = ['PAR', 'BACKUP', 'PREP', 'URGENT']
-const AS_IS: LineState[] = ['PAR', 'BACKUP', 'URGENT']
-
 export const PRIORITY: Record<LineState, number> = { URGENT: 0, BACKUP: 1, PREP: 2, PAR: 3 }
 
-/** A recipe item (linked to a prep item) can go to Production; a used-as-is item cannot. */
-export function statesFor(line: { prepItemId: string | null }): LineState[] {
-  return line.prepItemId ? ALL : AS_IS
+/**
+ * Which flags the manager allows on an item. Par is always allowed. A missing
+ * switch falls back to the first rule: Backup and 911 on, Prep on recipe items only.
+ */
+export type LineFlags = {
+  prepItemId: string | null
+  canBackup?: boolean | null; canPrep?: boolean | null; canUrgent?: boolean | null
+}
+
+/** The switches a new item starts with. */
+export function defaultFlags(prepItemId: string | null): { canBackup: boolean; canPrep: boolean; canUrgent: boolean } {
+  return { canBackup: true, canPrep: !!prepItemId, canUrgent: true }
+}
+
+/** The flags a cook can tap on this item, in screen order. */
+export function statesFor(line: LineFlags): LineState[] {
+  const d = defaultFlags(line.prepItemId)
+  const out: LineState[] = ['PAR']
+  if (line.canBackup ?? d.canBackup) out.push('BACKUP')
+  if (line.canPrep ?? d.canPrep) out.push('PREP')
+  if (line.canUrgent ?? d.canUrgent) out.push('URGENT')
+  return out
+}
+
+/** Actions the setup offers before the kitchen has typed its own. */
+export const LINE_ACTIONS = ['Chop', 'Slice', 'Dice', 'Pick', 'Fry', 'Grill', 'Toast', 'Portion', 'Refill', 'Reheat', 'Mix'] as const
+
+/** "Slice chives", "Refill hollandaise", "Portion BBQ ribs"; just the name with no action. */
+export function jobTitle(action: string | null | undefined, name: string): string {
+  const a = (action ?? '').trim()
+  if (!a) return name
+  // Lower the first letter unless the word is an acronym ("BBQ") or starts with a digit.
+  const lower = /^[A-Z][a-z]/.test(name) ? name[0].toLowerCase() + name.slice(1) : name
+  return `${a} ${lower}`
+}
+
+/** Prep on a used-as-is item never goes to Production: the cook does it on the line. */
+export function isOnLinePrep(line: { prepItemId: string | null; state: LineState | null }): boolean {
+  return line.state === 'PREP' && !line.prepItemId
 }
 
 export function stateWord(s: LineState): 'Par' | 'Backup' | 'Prep' | '911' {
   return s === 'PAR' ? 'Par' : s === 'BACKUP' ? 'Backup' : s === 'PREP' ? 'Prep' : '911'
 }
 
-export function canMark(line: { prepItemId: string | null }, s: LineState): boolean {
+export function canMark(line: LineFlags, s: LineState): boolean {
   return statesFor(line).includes(s)
 }
 
@@ -54,18 +87,29 @@ export function openingMode(prevClose: { status: 'OPEN' | 'SIGNED' } | null): Op
   return prevClose?.status === 'SIGNED' ? 'FROM_CLOSE' : 'FULL_CHECK'
 }
 
-/** The opening to-do: 911 first, then backups, then what Production is making. Par only counted. */
-export function priorities<T extends { state: LineState | null; sortOrder: number }>(lines: T[]): {
-  urgent: T[]; backup: T[]; fromProduction: T[]; parCount: number
+/**
+ * The opening to-do: 911 first, then backups, then the cook's own prep on the line
+ * (used-as-is items), then what Production is making. Par only counted.
+ */
+export function priorities<T extends { state: LineState | null; sortOrder: number; prepItemId?: string | null }>(lines: T[]): {
+  urgent: T[]; backup: T[]; onLine: T[]; fromProduction: T[]; parCount: number
 } {
   const by = (s: LineState) => lines.filter(l => l.state === s).sort((a, b) => a.sortOrder - b.sortOrder)
-  return { urgent: by('URGENT'), backup: by('BACKUP'), fromProduction: by('PREP'), parCount: by('PAR').length }
+  const prep = by('PREP')
+  // A line with no prepItemId field at all is read as a recipe line (the older shape).
+  const own = (l: T) => l.prepItemId === null
+  return {
+    urgent: by('URGENT'), backup: by('BACKUP'),
+    onLine: prep.filter(own), fromProduction: prep.filter(l => !own(l)),
+    parCount: by('PAR').length,
+  }
 }
 
 // ── Snapshot ──────────────────────────────────────────────────────────────
 
 export type ItemTemplate = {
   id: string; name: string; prepItemId: string | null; container: string | null; par: string | null
+  action?: string | null; canBackup?: boolean; canPrep?: boolean; canUrgent?: boolean
   sortOrder: number; isActive: boolean
 }
 export type GroupTemplate = { name: string; sortOrder: number; isActive: boolean; items: ItemTemplate[] }
@@ -73,6 +117,7 @@ export type GroupTemplate = { name: string; sortOrder: number; isActive: boolean
 export type LineCheckRow = {
   runId: string; lineItemId: string | null; groupName: string; groupOrder: number; name: string
   prepItemId: string | null; container: string | null; par: string | null; sortOrder: number
+  action: string | null; canBackup: boolean; canPrep: boolean; canUrgent: boolean
   state: LineState | null; markedById: string | null; markedByName: string | null; markedAt: Date | null
   askStatus: AskStatus | null
 }
@@ -85,9 +130,11 @@ export function buildCloseLines(runId: string, groups: GroupTemplate[]): LineChe
   const gs = groups.filter(g => g.isActive).sort((a, b) => a.sortOrder - b.sortOrder)
   gs.forEach((g, gi) => {
     for (const it of g.items.filter(i => i.isActive).sort((a, b) => a.sortOrder - b.sortOrder)) {
+      const d = defaultFlags(it.prepItemId)
       out.push({
         runId, lineItemId: it.id, groupName: g.name, groupOrder: gi, name: it.name,
         prepItemId: it.prepItemId, container: it.container, par: it.par, sortOrder: out.length,
+        action: it.action ?? null, canBackup: it.canBackup ?? d.canBackup, canPrep: it.canPrep ?? d.canPrep, canUrgent: it.canUrgent ?? d.canUrgent,
         state: null, markedById: null, markedByName: null, markedAt: null, askStatus: null,
       })
     }

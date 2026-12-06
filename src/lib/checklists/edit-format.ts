@@ -32,6 +32,21 @@ export type EditStation = {
   isShared: boolean
   isActive: boolean
   phases: { OPEN: CategoryTree[]; CLOSE: CategoryTree[] }
+  /** Items on the station's Prep list (the builder's rail and tab count). */
+  lineItems?: number
+  /** Cooks whose usual station this is, by first name + last initial. */
+  usualCooks?: string[]
+}
+
+/** "10 items · 6 opening · 8 closing"; "Not set up yet" for a station with nothing on any list. */
+export function stationMeta(s: Pick<EditStation, 'phases' | 'lineItems' | 'isShared'>): { text: string; empty: boolean } {
+  const open = phaseCount(s, 'OPEN')
+  const close = phaseCount(s, 'CLOSE')
+  const items = s.lineItems ?? 0
+  if (open + close + items === 0) return { text: 'Not set up yet', empty: true }
+  const bits = [`${open} opening`, `${close} closing`]
+  if (!s.isShared) bits.unshift(`${items} ${items === 1 ? 'item' : 'items'}`)
+  return { text: bits.join(' · '), empty: false }
 }
 
 export type EditTempUnit = { id: string; name: string; safeMin: number | null; safeMax: number | null }

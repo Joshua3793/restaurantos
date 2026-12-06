@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   statesFor, stateWord, canMark, allMarked, openingMode, priorities, leftToCheckText,
-  buildCloseLines, buildOpeningLines, type GroupTemplate,
+  buildCloseLines, buildOpeningLines, defaultFlags, jobTitle, isOnLinePrep, type GroupTemplate,
 } from '../line-check/rules'
 
 const recipe = { prepItemId: 'p1' }
@@ -31,6 +31,40 @@ describe('states', () => {
   })
 })
 
+describe('flags the manager sets', () => {
+  it('a used-as-is item takes Prep once the manager switches it on', () => {
+    const chives = { prepItemId: null, canBackup: true, canPrep: true, canUrgent: true }
+    expect(statesFor(chives)).toEqual(['PAR', 'BACKUP', 'PREP', 'URGENT'])
+    expect(canMark(chives, 'PREP')).toBe(true)
+  })
+  it('a recipe item loses a flag the manager switches off; Par always stays', () => {
+    const demi = { prepItemId: 'p1', canBackup: false, canPrep: true, canUrgent: false }
+    expect(statesFor(demi)).toEqual(['PAR', 'PREP'])
+    expect(canMark(demi, 'BACKUP')).toBe(false)
+    expect(canMark(demi, 'URGENT')).toBe(false)
+    expect(canMark(demi, 'PAR')).toBe(true)
+  })
+  it('a new item starts with Backup and 911 on, Prep on for recipes only', () => {
+    expect(defaultFlags('p1')).toEqual({ canBackup: true, canPrep: true, canUrgent: true })
+    expect(defaultFlags(null)).toEqual({ canBackup: true, canPrep: false, canUrgent: true })
+  })
+})
+
+describe('jobTitle', () => {
+  it('leads with the action', () => {
+    expect(jobTitle('Slice', 'Chives')).toBe('Slice chives')
+    expect(jobTitle('Refill', 'Hollandaise')).toBe('Refill hollandaise')
+  })
+  it('keeps acronyms and digits as typed', () => {
+    expect(jobTitle('Portion', 'BBQ ribs')).toBe('Portion BBQ ribs')
+    expect(jobTitle('Fry', '6oz patties')).toBe('Fry 6oz patties')
+  })
+  it('no action: just the name', () => {
+    expect(jobTitle(null, 'Chives')).toBe('Chives')
+    expect(jobTitle('  ', 'Chives')).toBe('Chives')
+  })
+})
+
 describe('openingMode', () => {
   it('full check unless last night closed and signed', () => {
     expect(openingMode(null)).toBe('FULL_CHECK')
@@ -47,6 +81,18 @@ describe('priorities', () => {
     expect(out.backup.map(x => x.id)).toEqual(['e', 'b'])
     expect(out.fromProduction.map(x => x.id)).toEqual(['a'])
     expect(out.parCount).toBe(1)
+  })
+})
+
+describe('prep on the line', () => {
+  const l = (id: string, prepItemId: string | null) => ({ id, state: 'PREP' as const, sortOrder: 0, prepItemId })
+  it('Prep on a used-as-is item is the cook’s own job; on a recipe item it comes from Production', () => {
+    const out = priorities([l('chives', null), l('demi', 'p1')])
+    expect(out.onLine.map(x => x.id)).toEqual(['chives'])
+    expect(out.fromProduction.map(x => x.id)).toEqual(['demi'])
+    expect(isOnLinePrep({ prepItemId: null, state: 'PREP' })).toBe(true)
+    expect(isOnLinePrep({ prepItemId: 'p1', state: 'PREP' })).toBe(false)
+    expect(isOnLinePrep({ prepItemId: null, state: 'BACKUP' })).toBe(false)
   })
 })
 
@@ -72,6 +118,17 @@ describe('buildCloseLines', () => {
     expect(out.every(x => x.state === null && x.runId === 'r1')).toBe(true)
     expect(out.map(x => x.sortOrder)).toEqual([0, 1, 2])
   })
+  it('freezes the action and the flags on the run line', () => {
+    const g: GroupTemplate[] = [{ name: 'Herbs', sortOrder: 0, isActive: true, items: [
+      { id: 'c1', name: 'Chives', prepItemId: null, container: '1/9 pan', par: '1', action: 'Slice', canBackup: true, canPrep: true, canUrgent: false, sortOrder: 0, isActive: true },
+    ] }]
+    expect(buildCloseLines('r1', g)[0]).toMatchObject({ action: 'Slice', canBackup: true, canPrep: true, canUrgent: false })
+  })
+  it('an item with no switches set reads as the first rule (Prep on recipes only)', () => {
+    const out = buildCloseLines('r1', groups)
+    expect(out.find(x => x.lineItemId === 'i1')).toMatchObject({ canPrep: true, action: null })
+    expect(out.find(x => x.lineItemId === 'i2')).toMatchObject({ canPrep: false, canBackup: true, canUrgent: true })
+  })
   it('a run line keeps its name after the item is renamed (snapshot)', () => {
     const out = buildCloseLines('r1', groups)
     groups[1].items[0].name = 'Hollandaise v2'
@@ -82,11 +139,11 @@ describe('buildCloseLines', () => {
 
 describe('buildOpeningLines', () => {
   const closeLines = [
-    { lineItemId: 'i1', groupName: 'Sauces', groupOrder: 0, name: 'Hollandaise', prepItemId: 'p1', container: 'bottle', par: '2', sortOrder: 0,
+    { lineItemId: 'i1', groupName: 'Sauces', groupOrder: 0, name: 'Hollandaise', prepItemId: 'p1', container: 'bottle', par: '2', sortOrder: 0, action: null, canBackup: true, canPrep: true, canUrgent: true,
       state: 'BACKUP' as const, markedById: 'u1', markedByName: 'Leo T.', markedAt: new Date('2026-12-05T06:00:00Z'), askStatus: null },
-    { lineItemId: 'i2', groupName: 'Sauces', groupOrder: 0, name: 'Parsley', prepItemId: null, container: '1/9 pan', par: '1', sortOrder: 1,
+    { lineItemId: 'i2', groupName: 'Sauces', groupOrder: 0, name: 'Parsley', prepItemId: null, container: '1/9 pan', par: '1', sortOrder: 1, action: null, canBackup: true, canPrep: true, canUrgent: true,
       state: 'PAR' as const, markedById: 'u1', markedByName: 'Leo T.', markedAt: new Date('2026-12-05T06:00:00Z'), askStatus: null },
-    { lineItemId: 'i3', groupName: 'Inserts', groupOrder: 1, name: 'Kimchi', prepItemId: 'p3', container: '1/6 pan', par: '1', sortOrder: 2,
+    { lineItemId: 'i3', groupName: 'Inserts', groupOrder: 1, name: 'Kimchi', prepItemId: 'p3', container: '1/6 pan', par: '1', sortOrder: 2, action: null, canBackup: true, canPrep: true, canUrgent: true,
       state: 'PREP' as const, markedById: 'u1', markedByName: 'Leo T.', markedAt: new Date('2026-12-05T06:00:00Z'), askStatus: 'PENDING' as const },
   ]
   it('after a signed close: copies only the non-par lines, with their state', () => {

@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
 
     await seedStationsIfEmpty(rcId)
 
-    const [rows, units] = await Promise.all([
+    const [rows, units, lineCounts, cooks] = await Promise.all([
       prisma.checklistStation.findMany({
         where: { revenueCenterId: rcId, isActive: true },
         orderBy: { sortOrder: 'asc' },
@@ -44,7 +44,21 @@ export async function GET(req: NextRequest) {
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
         select: { id: true, name: true, safeMin: true, safeMax: true },
       }),
+      // Prep list size per station, for the rail and the tab count.
+      prisma.lineGroup.findMany({
+        where: { isActive: true, station: { revenueCenterId: rcId, isActive: true } },
+        select: { stationId: true, _count: { select: { items: { where: { isActive: true } } } } },
+      }),
+      prisma.cook.findMany({
+        where: { isActive: true, homeStation: { not: null } },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        select: { name: true, lastName: true, homeStation: true },
+      }),
     ])
+    const itemsByStation = new Map<string, number>()
+    for (const g of lineCounts) itemsByStation.set(g.stationId, (itemsByStation.get(g.stationId) ?? 0) + g._count.items)
+    const norm = (x: string | null) => (x ?? '').trim().toLowerCase()
+    const cookLabel = (c: { name: string; lastName: string | null }) => (c.lastName?.trim() ? `${c.name} ${c.lastName.trim()[0].toUpperCase()}.` : c.name)
 
     const stations: EditStation[] = rows.map(s => {
       const tree = (phase: 'OPEN' | 'CLOSE'): CategoryTree[] =>
@@ -52,6 +66,8 @@ export async function GET(req: NextRequest) {
       return {
         id: s.id, name: s.name, color: s.color, isShared: s.isShared, isActive: s.isActive,
         phases: { OPEN: tree('OPEN'), CLOSE: tree('CLOSE') },
+        lineItems: itemsByStation.get(s.id) ?? 0,
+        usualCooks: s.isShared ? [] : cooks.filter(c => norm(c.homeStation) === norm(s.name)).map(cookLabel),
       }
     })
     const tempUnits = units.map(u => ({

@@ -31,4 +31,11 @@ export async function itemWithStation(itemId: string) {
 
 export const SETUP_ITEM_SELECT = {
   id: true, name: true, prepItemId: true, inventoryItemId: true, container: true, par: true, sortOrder: true,
+  action: true, canBackup: true, canPrep: true, canUrgent: true,
 } as const
+
+/** Optional switch: undefined = not sent, boolean = the value; false-y garbage is refused with null. */
+export function optFlag(raw: unknown): boolean | undefined | null {
+  if (raw === undefined) return undefined
+  return typeof raw === 'boolean' ? raw : null
+}

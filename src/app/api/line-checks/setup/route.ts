@@ -7,7 +7,10 @@ import { SETUP_ITEM_SELECT } from '@/lib/line-check/setup-server'
 
 export const dynamic = 'force-dynamic'
 
-/** GET ?stationId= — the station's Prep list as the chef builds it: active groups and items, in order. */
+/**
+ * GET ?stationId= — the station's Prep list as the chef builds it: active groups and items,
+ * in order, plus every action this kitchen already uses (so a typed one is offered again).
+ */
 export async function GET(req: NextRequest) {
   try {
     const user = await requireSession('MANAGER')
@@ -24,7 +27,11 @@ export async function GET(req: NextRequest) {
         items: { where: { isActive: true }, orderBy: { sortOrder: 'asc' }, select: SETUP_ITEM_SELECT },
       },
     })
-    return NextResponse.json({ groups })
+    const used = await prisma.lineItem.findMany({
+      where: { isActive: true, action: { not: null }, group: { isActive: true, station: { revenueCenterId: station.revenueCenterId, isActive: true } } },
+      distinct: ['action'], orderBy: { action: 'asc' }, select: { action: true },
+    })
+    return NextResponse.json({ groups, actions: used.map(u => u.action).filter((a): a is string => !!a) })
   } catch (e) {
     return caught(e, 'GET /api/line-checks/setup', 'Could not load — try again.')
   }

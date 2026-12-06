@@ -38,7 +38,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (body?.state !== undefined) {
       const next = body.state === null ? null : body.state
       if (next !== null && !isLineState(next)) return NextResponse.json({ error: 'Pick Par, Backup, Prep or 911' }, { status: 400 })
-      if (next && !canMark(line, next)) return NextResponse.json({ error: 'Only recipe items can go to Production' }, { status: 400 })
+      if (next && !canMark(line, next)) return NextResponse.json({ error: 'That flag is switched off for this item' }, { status: 400 })
       data.state = next
       data.markedById = next ? who.id : null
       data.markedByName = next ? who.name : null

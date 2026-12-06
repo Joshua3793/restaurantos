@@ -12,7 +12,7 @@ async function templates(db: Db, stationId: string): Promise<GroupTemplate[]> {
     orderBy: { sortOrder: 'asc' },
     select: {
       name: true, sortOrder: true, isActive: true,
-      items: { select: { id: true, name: true, prepItemId: true, container: true, par: true, sortOrder: true, isActive: true } },
+      items: { select: { id: true, name: true, prepItemId: true, container: true, par: true, action: true, canBackup: true, canPrep: true, canUrgent: true, sortOrder: true, isActive: true } },
     },
   })
 }
@@ -26,6 +26,7 @@ export async function previousClose(db: Db, stationId: string, businessDate: str
       lineChecks: {
         select: {
           lineItemId: true, groupName: true, groupOrder: true, name: true, prepItemId: true, container: true, par: true,
+          action: true, canBackup: true, canPrep: true, canUrgent: true,
           sortOrder: true, state: true, markedById: true, markedByName: true, markedAt: true, askStatus: true, askNote: true, askByName: true,
         },
       },
@@ -38,6 +39,7 @@ function closeLine(c: CloseLine & { askNote?: string | null; askByName?: string 
   return {
     lineItemId: c.lineItemId, groupName: c.groupName, groupOrder: c.groupOrder, name: c.name, prepItemId: c.prepItemId,
     container: c.container, par: c.par, sortOrder: c.sortOrder, state: c.state,
+    action: c.action, canBackup: c.canBackup, canPrep: c.canPrep, canUrgent: c.canUrgent,
     markedById: c.markedById, markedByName: c.markedByName, markedAt: c.markedAt, askStatus: c.askStatus,
   }
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  chipName, chipOrder, copyName, daysToToggles, itemPills, moveId, numberPill, phaseCount,
+  chipName, chipOrder, copyName, daysToToggles, itemPills, moveId, numberPill, phaseCount, stationMeta,
   rangeLabel, togglesToDays, type EditItem,
 } from '@/lib/checklists/edit-format'
 
@@ -87,5 +87,13 @@ describe('stations', () => {
     }
     expect(phaseCount({ phases }, 'OPEN')).toBe(3)
     expect(phaseCount({ phases }, 'CLOSE')).toBe(0)
+  })
+  it('the rail line: items and jobs, or "Not set up yet"', () => {
+    const phases = { OPEN: [{ id: 'c1', name: 'A', items: [item(), item()] }], CLOSE: [{ id: 'c2', name: 'B', items: [item()] }] }
+    expect(stationMeta({ phases, lineItems: 10, isShared: false })).toEqual({ text: '10 items · 2 opening · 1 closing', empty: false })
+    expect(stationMeta({ phases, lineItems: 1, isShared: false }).text).toBe('1 item · 2 opening · 1 closing')
+    // The whole-kitchen list has no Prep list, so no item count.
+    expect(stationMeta({ phases, isShared: true }).text).toBe('2 opening · 1 closing')
+    expect(stationMeta({ phases: { OPEN: [], CLOSE: [] }, lineItems: 0, isShared: false })).toEqual({ text: 'Not set up yet', empty: true })
   })
 })

@@ -1,17 +1,38 @@
 'use client'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, GripVertical, X } from 'lucide-react'
+import { LINE_ACTIONS, jobTitle, stateWord, statesFor, type LineState } from '@/lib/line-check/rules'
 
-// Build lists → a station's Prep list: what the station holds, by group. A
-// recipe pick (from the prep list) can later go to Production; an inventory
-// pick or a typed name is used as is. Edits start on the next shift.
+// Build lists → a station's Prep list tab: what the station holds, by group, as
+// one table. Per item the manager sets the action (Chop, Fry…), the container,
+// the par, and which flags the cook may tap (Par is always on). A recipe item's
+// Prep flag goes to the chef in Production; a used-as-is item's Prep flag is the
+// cook's own job on the line. Edits start on the next shift.
+//
+// One renderer, two shapes: a table when the panel is wide enough, cards when it
+// is not (measured, because the page's side rail and the app menu both eat width).
 
 type SetupItem = {
   id: string; name: string; prepItemId: string | null; inventoryItemId: string | null
-  container: string | null; par: string | null; sortOrder: number
+  container: string | null; par: string | null; action: string | null
+  canBackup: boolean; canPrep: boolean; canUrgent: boolean; sortOrder: number
 }
 type SetupGroup = { id: string; name: string; sortOrder: number; items: SetupItem[] }
 type Pick = { id: string; name: string }
+type AddPayload = { prepItemId?: string; inventoryItemId?: string; name?: string }
+type FlagKey = 'canBackup' | 'canPrep' | 'canUrgent'
+
+const STATES: LineState[] = ['PAR', 'BACKUP', 'PREP', 'URGENT']
+const FLAG_KEY: Record<Exclude<LineState, 'PAR'>, FlagKey> = { BACKUP: 'canBackup', PREP: 'canPrep', URGENT: 'canUrgent' }
+const TONE: Record<LineState, string> = {
+  PAR: 'bg-green-soft text-green-text border-green',
+  BACKUP: 'bg-gold-soft text-gold-2 border-gold',
+  PREP: 'bg-blue-soft text-blue-text border-blue',
+  URGENT: 'bg-red-soft text-red-text border-red',
+}
+const TABLE_MIN = 880
+const TABLE_COLS = 'grid-cols-[minmax(150px,1.4fr)_96px_124px_minmax(104px,1fr)_56px_244px_104px]'
+const FIELD = 'w-full min-w-0 min-h-[40px] px-2 rounded-[7px] border border-line bg-paper outline-none focus:border-ink-3'
 
 async function send(url: string, method: string, body?: unknown): Promise<string | null> {
   try {
@@ -28,26 +49,130 @@ async function send(url: string, method: string, body?: unknown): Promise<string
   }
 }
 
-function TextCell({ value, label, onSave }: { value: string | null; label: string; onSave: (v: string) => void }) {
+/** True once the element is at least `min` px wide. */
+function useAtLeast(min: number): [React.RefObject<HTMLElement>, boolean] {
+  const ref = useRef<HTMLElement>(null)
+  const [wide, setWide] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const read = () => setWide(el.getBoundingClientRect().width >= min)
+    read()
+    const ro = new ResizeObserver(read)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [min])
+  return [ref, wide]
+}
+
+function TextCell({ value, label, placeholder, className, onSave }: {
+  value: string | null; label: string; placeholder: string; className?: string; onSave: (v: string) => void
+}) {
   const [v, setV] = useState(value ?? '')
   useEffect(() => setV(value ?? ''), [value])
   return (
     <input
       aria-label={label}
       value={v}
-      placeholder={label}
+      placeholder={placeholder}
+      maxLength={60}
       onChange={e => setV(e.target.value)}
       onBlur={() => { if (v.trim() !== (value ?? '')) onSave(v) }}
       onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-      className="w-full min-w-0 min-h-[40px] px-2 rounded-[7px] border border-transparent hover:border-line focus:border-line-2 bg-transparent font-mono text-[12.5px] text-ink-2 outline-none"
+      className={className ?? `${FIELD} font-mono text-[12.5px] text-ink-2`}
     />
   )
 }
 
-function AddItem({ onAdd }: { onAdd: (p: { prepItemId?: string; inventoryItemId?: string; name?: string }) => Promise<void> }) {
+/** The action list, with "New action…" turning into a box to type the kitchen's own. */
+function ActionPicker({ value, options, label, onSave }: {
+  value: string | null; options: string[]; label: string; onSave: (v: string) => void
+}) {
+  const [typing, setTyping] = useState(false)
+  const [text, setText] = useState('')
+  if (typing) {
+    const commit = () => { const t = text.trim(); setTyping(false); setText(''); if (t) onSave(t) }
+    return (
+      <input
+        autoFocus
+        aria-label={`New ${label.toLowerCase()}`}
+        value={text}
+        placeholder="e.g. Blanch"
+        maxLength={24}
+        onChange={e => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={e => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+          if (e.key === 'Escape') { setText(''); setTyping(false) }
+        }}
+        className={`${FIELD} text-[16px] sm:text-[13.5px]`}
+      />
+    )
+  }
+  return (
+    <select
+      aria-label={label}
+      value={value ?? ''}
+      onChange={e => { if (e.target.value === '__new') setTyping(true); else onSave(e.target.value) }}
+      className={`${FIELD} text-[13.5px] ${value ? 'text-ink' : 'text-ink-3'}`}
+    >
+      <option value="">No action</option>
+      {options.map(o => <option key={o} value={o}>{o}</option>)}
+      <option value="__new">New action…</option>
+    </select>
+  )
+}
+
+/** Par · Backup · Prep · 911 as on/off switches. Par cannot be switched off. */
+function FlagSwitches({ item, onToggle }: { item: SetupItem; onToggle: (key: FlagKey, on: boolean) => void }) {
+  const allowed = statesFor(item)
+  return (
+    <div className="grid grid-cols-4 gap-1" role="group" aria-label={`${item.name}: what the cook can flag`}>
+      {STATES.map(s => {
+        const on = allowed.includes(s)
+        const fixed = s === 'PAR'
+        return (
+          <button
+            key={s}
+            type="button"
+            aria-pressed={on}
+            aria-disabled={fixed}
+            title={fixed ? 'Par is always on' : on ? `Switch ${stateWord(s)} off for ${item.name}` : `Switch ${stateWord(s)} on for ${item.name}`}
+            onClick={() => { if (!fixed) onToggle(FLAG_KEY[s], !on) }}
+            className={`min-h-[40px] rounded-[7px] font-mono text-[12px] font-semibold transition-colors duration-[120ms] ${on ? `${TONE[s]} border-[1.5px]` : 'bg-paper text-ink-3 border border-dashed border-ink-4 line-through'} ${fixed ? 'cursor-default' : ''}`}
+          >
+            {stateWord(s)}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** A remove button that asks once: the first tap arms it, the second removes. */
+function ConfirmRemove({ label, question, onRemove }: { label: string; question: string; onRemove: () => void }) {
+  const [armed, setArmed] = useState(false)
+  if (armed) {
+    return (
+      <button type="button" autoFocus onBlur={() => setArmed(false)} onClick={() => { setArmed(false); onRemove() }} className="min-h-[36px] px-2.5 rounded-[7px] bg-red-soft text-red-text font-mono text-[11px] font-semibold whitespace-nowrap">
+        {question}
+      </button>
+    )
+  }
+  return (
+    <button type="button" aria-label={label} onClick={() => setArmed(true)} className="w-9 h-9 grid place-items-center text-ink-3 hover:text-ink">
+      <X size={15} />
+    </button>
+  )
+}
+
+/** One add box for the whole list: search recipes and inventory, pick the group it goes into. */
+function AddItem({ groups, onAdd }: { groups: SetupGroup[]; onAdd: (groupId: string, p: AddPayload) => Promise<void> }) {
   const [q, setQ] = useState('')
+  const [groupId, setGroupId] = useState('')
   const [hits, setHits] = useState<{ recipes: Pick[]; inventory: Pick[] }>({ recipes: [], inventory: [] })
   const seq = useRef(0)
+  const target = groups.find(g => g.id === groupId) ?? groups[groups.length - 1]
   useEffect(() => {
     const term = q.trim()
     if (term.length < 2) { setHits({ recipes: [], inventory: [] }); return }
@@ -60,32 +185,46 @@ function AddItem({ onAdd }: { onAdd: (p: { prepItemId?: string; inventoryItemId?
     }, 200)
     return () => clearTimeout(t)
   }, [q])
-  const done = async (p: { prepItemId?: string; inventoryItemId?: string; name?: string }) => { await onAdd(p); setQ('') }
+  const done = async (p: AddPayload) => { await onAdd(target.id, p); setQ('') }
   const term = q.trim()
   return (
-    <div className="flex flex-col gap-1 pt-1">
+    <div className="relative flex-1 min-w-[240px] flex flex-wrap gap-2">
       <input
         value={q}
         onChange={e => setQ(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Escape') setQ('') }}
+        aria-label="Add an item"
         placeholder="Add an item: search recipes and inventory…"
-        className="w-full min-h-[44px] px-3 rounded-[9px] border border-line-2 bg-paper text-[16px] sm:text-[14px] outline-none focus:border-ink-3"
+        className="flex-1 min-w-[200px] min-h-[44px] px-3 rounded-[9px] border border-line-2 bg-paper text-[16px] sm:text-[14px] outline-none focus:border-ink-3"
       />
+      {groups.length > 1 && (
+        <label className="flex items-center gap-1.5 font-mono text-[11px] text-ink-3">
+          INTO
+          <select
+            value={target.id}
+            onChange={e => setGroupId(e.target.value)}
+            className="min-h-[44px] max-w-[190px] px-2 rounded-[9px] border border-line-2 bg-paper text-[13px] text-ink-2"
+          >
+            {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+        </label>
+      )}
       {term.length >= 2 && (
-        <div className="flex flex-col border border-line rounded-[9px] bg-paper overflow-hidden">
+        <div className="absolute left-0 right-0 top-[48px] z-20 flex flex-col border border-line-2 rounded-[9px] bg-paper overflow-hidden shadow-[0_12px_32px_-12px_rgba(0,0,0,0.25)]">
           {hits.recipes.map(r => (
             <button key={`r${r.id}`} type="button" onClick={() => done({ prepItemId: r.id })} className="flex items-center gap-2 min-h-[44px] px-3 text-left text-[14px] hover:bg-bg-2">
               <span className="flex-1">{r.name}</span>
               <span className="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-blue-soft text-blue-text">RECIPE</span>
             </button>
           ))}
-          {hits.inventory.map(r => (
-            <button key={`v${r.id}`} type="button" onClick={() => done({ inventoryItemId: r.id })} className="flex items-center gap-2 min-h-[44px] px-3 text-left text-[14px] hover:bg-bg-2 border-t border-line">
-              <span className="flex-1">{r.name}</span>
+          {hits.inventory.map(v => (
+            <button key={`v${v.id}`} type="button" onClick={() => done({ inventoryItemId: v.id })} className="flex items-center gap-2 min-h-[44px] px-3 text-left text-[14px] hover:bg-bg-2">
+              <span className="flex-1">{v.name}</span>
               <span className="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-bg-2 text-ink-2">USED AS IS</span>
             </button>
           ))}
           <button type="button" onClick={() => done({ name: term })} className="min-h-[44px] px-3 text-left text-[14px] text-ink-2 hover:bg-bg-2 border-t border-line">
-            + Add “{term}” as used as is
+            + Add “{term}” as used as is, into {target.name}
           </button>
         </div>
       )}
@@ -93,81 +232,304 @@ function AddItem({ onAdd }: { onAdd: (p: { prepItemId?: string; inventoryItemId?
   )
 }
 
-export function LineListEditor({ stationId, stationName }: { stationId: string; stationName: string }) {
+/** What the picked item becomes for the cook: the closing card, and what each flag sets off. */
+function CookPreview({ item }: { item: SetupItem }) {
+  const allowed = statesFor(item)
+  const job = jobTitle(item.action, item.name)
+  const where = item.container ? ` · ${item.container}` : ''
+  const does: Record<LineState, string> = {
+    PAR: 'Enough on the line. Nothing to do.',
+    BACKUP: `The cook’s job before service: “${job}”${where}.`,
+    PREP: item.prepItemId
+      ? 'Comes to you in Production as a line ask. You add it to the prep list or say not needed.'
+      : `The cook’s own job on the line next morning: “${job}”${where}. Never goes to Production.`,
+    URGENT: item.prepItemId
+      ? 'You get an alarm right away and a line ask in Production. It sits on top of the cook’s opening list.'
+      : 'You get an alarm right away. It sits on top of the cook’s opening list.',
+  }
+  return (
+    <section aria-label={`What the cook gets: ${item.name}`} className="border border-line rounded-xl bg-bg p-4 flex flex-col gap-3">
+      <span className="font-mono text-[12px] font-semibold text-ink-2 uppercase">What the cook gets · {item.name}</span>
+      <div className="flex flex-wrap gap-4 items-start">
+        <div className="flex-1 basis-[260px] max-w-[360px] flex flex-col gap-1.5">
+          <span className="text-[13px] text-ink-3">At closing, on the phone</span>
+          <div className="bg-paper border border-line rounded-xl p-3 flex flex-col gap-2">
+            <div className="flex justify-between gap-2 items-baseline">
+              <span className="text-[15px] font-medium min-w-0">{item.name}</span>
+              <span className="font-mono text-[11.5px] text-ink-3 whitespace-nowrap">
+                {[item.action, item.container, item.par ? `par ${item.par}` : null].filter(Boolean).join(' · ') || (item.prepItemId ? '' : 'used as is')}
+              </span>
+            </div>
+            <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${allowed.length}, minmax(0, 1fr))` }} aria-hidden>
+              {allowed.map(s => (
+                <span key={s} className="min-h-[44px] rounded-[9px] grid place-items-center font-mono text-[12.5px] font-semibold bg-paper text-ink-3 border border-line">{stateWord(s)}</span>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="flex-[2] basis-[320px] min-w-0 flex flex-col gap-1.5">
+          <span className="text-[13px] text-ink-3">What each flag does</span>
+          <div className="bg-paper border border-line rounded-xl flex flex-col">
+            {STATES.map((s, i) => {
+              const on = allowed.includes(s)
+              return (
+                <div key={s} className={`flex items-center gap-3 px-3 py-2.5 min-h-[44px] ${i ? 'border-t border-line' : ''}`}>
+                  <span className={`flex-none w-16 text-center py-1 rounded-[7px] font-mono text-[12px] font-semibold ${on ? TONE[s].replace(/ border-\S+/, '') : 'bg-bg-2 text-ink-3 line-through'}`}>{stateWord(s)}</span>
+                  <span className={`text-[13.5px] leading-[1.4] ${on ? 'text-ink-2' : 'text-ink-3'}`}>
+                    {on ? does[s] : `Switched off. The cook won’t see this button for ${item.name}.`}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+export function LineListEditor({ stationId, stationName, onChanged }: {
+  stationId: string
+  stationName: string
+  /** The list grew or shrank: the page refreshes its counts. */
+  onChanged?: () => void
+}) {
   const [groups, setGroups] = useState<SetupGroup[] | null>(null)
+  const [kitchenActions, setKitchenActions] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [newGroup, setNewGroup] = useState('')
+  const [addingGroup, setAddingGroup] = useState(false)
+  const [selId, setSelId] = useState<string | null>(null)
+  const [drag, setDrag] = useState<{ itemId: string; groupId: string } | null>(null)
+  const [over, setOver] = useState<string | null>(null)
+  const [boxRef, table] = useAtLeast(TABLE_MIN)
+  const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/line-checks/setup?stationId=${encodeURIComponent(stationId)}`, { cache: 'no-store' }).catch(() => null)
     const d = res && res.ok ? await res.json().catch(() => null) : null
-    if (d) { setGroups(d.groups); setError(null) } else setError('Could not load the Prep list.')
+    if (d) { setGroups(d.groups); setKitchenActions(Array.isArray(d.actions) ? d.actions : []); setError(null) } else setError('Could not load the Prep list.')
   }, [stationId])
-  useEffect(() => { setGroups(null); load() }, [load])
+  useEffect(() => { setGroups(null); setSelId(null); load() }, [load])
 
+  const fail = (err: string) => { setError(err); load() }
+
+  /** A change that adds or removes rows: save, reload, tell the page. */
   const run = async (url: string, method: string, body?: unknown) => {
     const err = await send(url, method, body)
     if (err) setError(err)
     await load()
-  }
-  const move = (ids: string[], i: number, dir: -1 | 1, kind: 'group' | 'item') => {
-    const j = i + dir
-    if (j < 0 || j >= ids.length) return
-    const next = [...ids];[next[i], next[j]] = [next[j], next[i]]
-    return run('/api/line-checks/reorder', 'POST', { stationId, kind, ids: next })
+    if (!err) onChanged?.()
   }
 
-  const count = groups?.reduce((n, g) => n + g.items.length, 0) ?? 0
+  /** A change to one item's fields: paint it now, save behind. */
+  const patchItem = async (id: string, patch: Partial<SetupItem>) => {
+    setSelId(id)
+    setGroups(gs => gs && gs.map(g => ({ ...g, items: g.items.map(i => (i.id === id ? { ...i, ...patch } : i)) })))
+    if (typeof patch.action === 'string' && patch.action) setKitchenActions(a => (a.includes(patch.action as string) ? a : [...a, patch.action as string]))
+    const err = await send(`/api/line-checks/items/${id}`, 'PATCH', patch)
+    if (err) fail(err)
+  }
+
+  const reorder = async (kind: 'group' | 'item', ids: string[], apply: (gs: SetupGroup[]) => SetupGroup[]) => {
+    setGroups(gs => gs && apply(gs))
+    const err = await send('/api/line-checks/reorder', 'POST', { stationId, kind, ids })
+    if (err) fail(err)
+  }
+  const swap = (ids: string[], i: number, dir: -1 | 1): string[] | null => {
+    const j = i + dir
+    if (j < 0 || j >= ids.length) return null
+    const next = [...ids];[next[i], next[j]] = [next[j], next[i]]
+    return next
+  }
+  const moveGroup = (i: number, dir: -1 | 1) => {
+    const ids = groups && swap(groups.map(g => g.id), i, dir)
+    if (ids) reorder('group', ids, gs => ids.map(id => gs.find(g => g.id === id)).filter((g): g is SetupGroup => !!g))
+  }
+  const moveItem = (group: SetupGroup, i: number, dir: -1 | 1) => {
+    const ids = swap(group.items.map(x => x.id), i, dir)
+    if (ids) reorder('item', ids, gs => gs.map(g => (g.id === group.id ? { ...g, items: ids.map(id => g.items.find(x => x.id === id)).filter((x): x is SetupItem => !!x) } : g)))
+  }
+
+  /** Drop the dragged item into `target`, before `beforeId` (or at the end). */
+  const dropOn = async (target: SetupGroup, beforeId: string | null) => {
+    const d = drag
+    setDrag(null); setOver(null)
+    if (!d || !groups || beforeId === d.itemId) return
+    const from = groups.find(g => g.id === d.groupId)
+    const moved = from?.items.find(i => i.id === d.itemId)
+    if (!from || !moved) return
+    const rest = target.items.map(i => i.id).filter(id => id !== d.itemId)
+    const at = beforeId ? Math.max(0, rest.indexOf(beforeId)) : rest.length
+    const ids = [...rest.slice(0, at), d.itemId, ...rest.slice(at)]
+    if (from.id === target.id && ids.join() === target.items.map(i => i.id).join()) return
+    setGroups(gs => gs && gs.map(g => {
+      if (g.id === target.id) {
+        const pool = [...g.items.filter(i => i.id !== d.itemId), moved]
+        return { ...g, items: ids.map(id => pool.find(i => i.id === id)).filter((x): x is SetupItem => !!x) }
+      }
+      return g.id === from.id ? { ...g, items: g.items.filter(i => i.id !== d.itemId) } : g
+    }))
+    if (from.id !== target.id) {
+      const err = await send(`/api/line-checks/items/${d.itemId}`, 'PATCH', { groupId: target.id })
+      if (err) { fail(err); return }
+    }
+    const err = await send('/api/line-checks/reorder', 'POST', { stationId, kind: 'item', ids })
+    if (err) fail(err)
+  }
+
+  const addGroup = async () => {
+    const name = newGroup.trim()
+    if (!name) return
+    await run('/api/line-checks/groups', 'POST', { stationId, name })
+    setNewGroup(''); setAddingGroup(false)
+  }
+
+  const actionOptions = useMemo(() => {
+    const seen = new Map<string, string>()
+    for (const a of [...LINE_ACTIONS, ...kitchenActions]) if (!seen.has(a.toLowerCase())) seen.set(a.toLowerCase(), a)
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b))
+  }, [kitchenActions])
+
+  const all = groups?.flatMap(g => g.items) ?? []
+  const selected = all.find(i => i.id === selId) ?? all[0] ?? null
+
+  const groupForm = (
+    <form onSubmit={e => { e.preventDefault(); addGroup() }} className="flex gap-2 flex-1 min-w-[240px]">
+      <input
+        autoFocus={addingGroup}
+        value={newGroup}
+        onChange={e => setNewGroup(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Escape') { setNewGroup(''); setAddingGroup(false) } }}
+        aria-label="New group name"
+        placeholder="New group, e.g. Sauces & bottles"
+        maxLength={60}
+        className="flex-1 min-w-0 min-h-[44px] px-3 rounded-[9px] border border-line-2 bg-paper text-[16px] sm:text-[14px] outline-none focus:border-ink-3"
+      />
+      <button type="submit" className="min-h-[44px] px-4 rounded-[9px] bg-ink text-paper text-[13px] font-medium whitespace-nowrap">Add group</button>
+    </form>
+  )
+
   return (
-    <section className="flex flex-col gap-3 min-w-0" aria-label="Prep list">
-      <div className="flex items-baseline gap-2 pl-1">
-        <h3 className="m-0 text-[15px] font-semibold">Prep list</h3>
-        <span className="flex-1 font-mono text-[10.5px] text-ink-3">{count} {count === 1 ? 'item' : 'items'}</span>
-      </div>
-      <p className="m-0 text-[13px] leading-[1.45] text-ink-3">
-        What {stationName} holds. Cooks mark each one Par, Backup, Prep or 911 at closing. Only recipe items can go to Production.
-      </p>
+    <section ref={boxRef} className="flex flex-col gap-4 min-w-0" aria-label={`${stationName} prep list`}>
       {error && <p role="alert" className="m-0 text-[13px] text-red-text">{error}</p>}
-      {groups === null && !error && <div className="h-24 rounded-xl bg-bg-2 animate-pulse" />}
-      {groups?.map((g, gi) => (
-        <div key={g.id} className="bg-paper border border-line rounded-xl p-3 flex flex-col gap-1">
-          <div className="flex items-center gap-1">
-            <span className="flex-1 font-mono text-[12px] font-semibold text-ink-2 uppercase">{g.name}</span>
-            <button type="button" aria-label="Move group up" onClick={() => move(groups.map(x => x.id), gi, -1, 'group')} className="w-9 h-9 grid place-items-center text-ink-3"><ArrowUp size={15} /></button>
-            <button type="button" aria-label="Move group down" onClick={() => move(groups.map(x => x.id), gi, 1, 'group')} className="w-9 h-9 grid place-items-center text-ink-3"><ArrowDown size={15} /></button>
-            <button type="button" aria-label={`Remove group ${g.name}`} onClick={() => run(`/api/line-checks/groups/${g.id}`, 'PATCH', { isActive: false })} className="w-9 h-9 grid place-items-center text-ink-3"><X size={15} /></button>
-          </div>
-          {g.items.map((it, ii) => (
-            <div key={it.id} className="grid grid-cols-[minmax(0,1.6fr)_auto_minmax(0,1fr)_minmax(0,0.6fr)_auto] items-center gap-1.5 border-t border-line pt-1">
-              <span className="text-[14px] font-medium truncate">{it.name}</span>
-              <span className={`font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${it.prepItemId ? 'bg-blue-soft text-blue-text' : 'bg-bg-2 text-ink-2'}`}>
-                {it.prepItemId ? 'RECIPE' : 'USED AS IS'}
-              </span>
-              <TextCell value={it.container} label="Container" onSave={v => run(`/api/line-checks/items/${it.id}`, 'PATCH', { container: v })} />
-              <TextCell value={it.par} label="Par" onSave={v => run(`/api/line-checks/items/${it.id}`, 'PATCH', { par: v })} />
-              <div className="flex">
-                <button type="button" aria-label="Move up" onClick={() => move(g.items.map(x => x.id), ii, -1, 'item')} className="w-8 h-10 grid place-items-center text-ink-3"><ArrowUp size={14} /></button>
-                <button type="button" aria-label="Move down" onClick={() => move(g.items.map(x => x.id), ii, 1, 'item')} className="w-8 h-10 grid place-items-center text-ink-3"><ArrowDown size={14} /></button>
-                <button type="button" aria-label={`Remove ${it.name}`} onClick={() => run(`/api/line-checks/items/${it.id}`, 'PATCH', { isActive: false })} className="w-8 h-10 grid place-items-center text-ink-3"><X size={14} /></button>
-              </div>
-            </div>
-          ))}
-          <AddItem onAdd={p => run('/api/line-checks/items', 'POST', { groupId: g.id, ...p })} />
+      {groups === null && !error && <div className="h-40 rounded-xl bg-bg-2 animate-pulse" />}
+
+      {groups && groups.length === 0 && (
+        <div className="border border-dashed border-line-2 rounded-xl p-4 flex flex-col gap-3">
+          <p className="m-0 text-[14px] text-ink-2 leading-[1.45]">
+            Start with a group. Name the groups the way {stationName} is laid out: Sauces &amp; bottles, Inserts, Garnish. Then add what each one holds.
+          </p>
+          <div className="flex">{groupForm}</div>
         </div>
-      ))}
-      {groups && (
-        <form
-          onSubmit={e => { e.preventDefault(); if (newGroup.trim()) run('/api/line-checks/groups', 'POST', { stationId, name: newGroup }).then(() => setNewGroup('')) }}
-          className="flex gap-2"
-        >
-          <input
-            value={newGroup}
-            onChange={e => setNewGroup(e.target.value)}
-            placeholder="New group, e.g. Sauces & bottles"
-            className="flex-1 min-w-0 min-h-[50px] px-3 rounded-xl border border-dashed border-line-2 bg-transparent text-[16px] sm:text-[14px] outline-none focus:border-ink-3"
-          />
-          <button type="submit" className="min-h-[50px] px-4 rounded-xl border border-line-2 bg-paper text-[14px] font-medium">+ Group</button>
-        </form>
+      )}
+
+      {groups && groups.length > 0 && (
+        <>
+          <div className="flex flex-wrap gap-2 items-start">
+            <AddItem groups={groups} onAdd={(groupId, p) => run('/api/line-checks/items', 'POST', { groupId, ...p })} />
+            {addingGroup ? groupForm : (
+              <button type="button" onClick={() => setAddingGroup(true)} className="min-h-[44px] px-3.5 rounded-[9px] border border-line-2 bg-paper text-[13px] text-ink-2 whitespace-nowrap">+ Group</button>
+            )}
+          </div>
+
+          <div className="flex flex-col">
+            {table && (
+              <div className={`grid ${TABLE_COLS} gap-x-2.5 items-center bg-bg-2 rounded-[7px] px-2.5 py-2 font-mono text-[11.5px] font-semibold text-ink-2`} aria-hidden>
+                <span>ITEM</span><span>TYPE</span><span>ACTION</span><span>ON THE LINE</span><span>PAR</span><span>THE COOK CAN FLAG</span><span />
+              </div>
+            )}
+            {groups.map((g, gi) => (
+              <div key={g.id} role="group" aria-label={g.name} className={table ? '' : 'pt-1'}>
+                <div
+                  onDragOver={e => { if (!drag) return; e.preventDefault(); if (over !== `g:${g.id}`) setOver(`g:${g.id}`) }}
+                  onDrop={e => { e.preventDefault(); dropOn(g, null) }}
+                  className={`flex items-center gap-1 pt-3.5 pb-1 px-1 rounded-[7px] ${over === `g:${g.id}` ? 'bg-gold-soft' : ''}`}
+                >
+                  <TextCell
+                    value={g.name}
+                    label={`Group name: ${g.name}`}
+                    placeholder="Group name"
+                    onSave={v => { if (v.trim()) run(`/api/line-checks/groups/${g.id}`, 'PATCH', { name: v }) }}
+                    className="flex-1 min-w-0 min-h-[36px] px-1.5 rounded-[7px] border border-transparent hover:border-line focus:border-line-2 bg-transparent font-mono text-[12px] font-semibold text-ink-2 uppercase outline-none"
+                  />
+                  <span className="font-mono text-[12px] text-ink-3 pr-1">{g.items.length}</span>
+                  <button type="button" aria-label={`Move ${g.name} up`} disabled={gi === 0} onClick={() => moveGroup(gi, -1)} className="w-9 h-9 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowUp size={15} /></button>
+                  <button type="button" aria-label={`Move ${g.name} down`} disabled={gi === groups.length - 1} onClick={() => moveGroup(gi, 1)} className="w-9 h-9 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowDown size={15} /></button>
+                  <ConfirmRemove
+                    label={`Remove group ${g.name}`}
+                    question={g.items.length ? `Remove group and its ${g.items.length}?` : 'Remove group?'}
+                    onRemove={() => run(`/api/line-checks/groups/${g.id}`, 'PATCH', { isActive: false })}
+                  />
+                </div>
+                {g.items.length === 0 && (
+                  <p className="m-0 px-2.5 py-2 text-[13px] text-ink-3 border-t border-line">Nothing in this group yet. Use the add box above.</p>
+                )}
+                {g.items.map((it, ii) => {
+                  const sel = selected?.id === it.id
+                  return (
+                    <div
+                      key={it.id}
+                      ref={el => { rowRefs.current[it.id] = el }}
+                      onDragOver={e => { if (!drag) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== it.id) setOver(it.id) }}
+                      onDrop={e => { e.preventDefault(); dropOn(g, it.id) }}
+                      className={`grid items-center border-t border-line ${table ? `${TABLE_COLS} gap-x-2.5 px-2.5 py-1.5` : 'grid-cols-[minmax(0,1fr)_auto_auto] gap-2 py-3 px-1'} ${sel ? 'bg-bg' : ''} ${over === it.id && drag?.itemId !== it.id ? 'shadow-[inset_0_2px_0_#d97706]' : ''} ${drag?.itemId === it.id ? 'opacity-50' : ''}`}
+                    >
+                      <div className="flex items-center gap-1 min-w-0">
+                        {table && (
+                          <span
+                            draggable
+                            onDragStart={e => {
+                              setDrag({ itemId: it.id, groupId: g.id })
+                              e.dataTransfer.effectAllowed = 'move'
+                              e.dataTransfer.setData('text/plain', it.name)
+                              const row = rowRefs.current[it.id]
+                              if (row) e.dataTransfer.setDragImage(row, 12, 20)
+                            }}
+                            onDragEnd={() => { setDrag(null); setOver(null) }}
+                            title="Drag to move"
+                            aria-hidden
+                            className="flex-none w-5 h-9 grid place-items-center text-ink-4 cursor-grab active:cursor-grabbing"
+                          >
+                            <GripVertical size={15} />
+                          </span>
+                        )}
+                        <button type="button" aria-pressed={sel} onClick={() => setSelId(it.id)} title="Show what the cook gets" className="flex-1 min-w-0 min-h-[40px] text-left text-[14px] font-medium truncate">
+                          {it.name}
+                        </button>
+                      </div>
+                      <span>
+                        <span className={`font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${it.prepItemId ? 'bg-blue-soft text-blue-text' : 'bg-bg-2 text-ink-2'}`}>
+                          {it.prepItemId ? 'RECIPE' : 'USED AS IS'}
+                        </span>
+                      </span>
+                      <div className={`flex items-center justify-end ${table ? 'order-last' : ''}`}>
+                        <button type="button" aria-label={`Move ${it.name} up`} disabled={ii === 0} onClick={() => moveItem(g, ii, -1)} className="w-8 h-10 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowUp size={14} /></button>
+                        <button type="button" aria-label={`Move ${it.name} down`} disabled={ii === g.items.length - 1} onClick={() => moveItem(g, ii, 1)} className="w-8 h-10 grid place-items-center text-ink-3 disabled:opacity-30"><ArrowDown size={14} /></button>
+                        <button type="button" aria-label={`Remove ${it.name}`} onClick={() => run(`/api/line-checks/items/${it.id}`, 'PATCH', { isActive: false })} className="w-8 h-10 grid place-items-center text-ink-3 hover:text-ink"><X size={14} /></button>
+                      </div>
+                      <div className={table ? 'contents' : 'col-span-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_64px] gap-2'}>
+                        <ActionPicker value={it.action} options={actionOptions} label={`Action for ${it.name}`} onSave={v => patchItem(it.id, { action: v || null })} />
+                        <TextCell value={it.container} label={`On the line: ${it.name}`} placeholder={table ? '1/6 pan' : 'On the line'} onSave={v => patchItem(it.id, { container: v.trim() || null })} />
+                        <TextCell value={it.par} label={`Par for ${it.name}`} placeholder={table ? '2' : 'Par'} onSave={v => patchItem(it.id, { par: v.trim() || null })} />
+                      </div>
+                      <div className={table ? '' : 'col-span-3'}>
+                        <FlagSwitches item={it} onToggle={(key, on) => patchItem(it.id, { [key]: on })} />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ))}
+          </div>
+
+          {selected && <CookPreview item={selected} />}
+
+          <p className="m-0 font-mono text-[11.5px] text-ink-3 leading-[1.6]">
+            Tap a flag to switch it on or off for that item. Par is always on. Prep on a recipe item comes to you in Production; Prep on a used-as-is item stays the cook’s own job, with its action.
+            {table ? ' Drag the handle to match how the station is laid out.' : ''} Changes start on the next shift, so past days stay true.
+          </p>
+        </>
       )}
     </section>
   )

@@ -33,6 +33,8 @@ const m = {
   itemUpdate: vi.fn(),
   tempFindFirst: vi.fn(),
   tempFindMany: vi.fn(),
+  lineGroupFindMany: vi.fn(async () => [] as unknown[]),
+  cookFindMany: vi.fn(async () => [] as unknown[]),
   transaction: vi.fn(async (ops: unknown[]) => ops),
 }
 const pass = (fn: (...a: unknown[]) => unknown) => (...a: unknown[]) => fn(...a)
@@ -52,6 +54,8 @@ vi.mock('@/lib/prisma', () => ({
       create: pass(m.itemCreate), createMany: pass(m.itemCreateMany), update: pass(m.itemUpdate),
     },
     tempUnit: { findFirst: pass(m.tempFindFirst), findMany: pass(m.tempFindMany) },
+    lineGroup: { findMany: pass(m.lineGroupFindMany) },
+    cook: { findMany: pass(m.cookFindMany) },
     $transaction: pass(m.transaction as (...a: unknown[]) => unknown),
   },
 }))
@@ -109,6 +113,12 @@ describe('stations', () => {
       ],
     }])
     m.tempFindMany.mockResolvedValue([{ id: 't1', name: 'Walk-in', safeMin: '0', safeMax: null }])
+    // Two Prep list groups on Grill (3 + 2 items); Sam's usual station is Grill, Ana's is Fry.
+    m.lineGroupFindMany.mockResolvedValue([{ stationId: 's1', _count: { items: 3 } }, { stationId: 's1', _count: { items: 2 } }])
+    m.cookFindMany.mockResolvedValue([
+      { name: 'Sam', lastName: 'Lee', homeStation: ' grill ' },
+      { name: 'Ana', lastName: null, homeStation: 'Fry' },
+    ])
     const res = await stations.GET(req(undefined, '?rcId=rc1'))
     expect(requireSession).toHaveBeenLastCalledWith('MANAGER')
     expect(seedStationsIfEmpty).toHaveBeenCalledWith('rc1')
@@ -116,6 +126,8 @@ describe('stations', () => {
     expect(body.tempUnits).toEqual([{ id: 't1', name: 'Walk-in', safeMin: 0, safeMax: null }])
     expect(body.stations[0].phases.OPEN[0].items[0]).toMatchObject({ safeMin: 0, safeMax: 4 })
     expect(body.stations[0].phases.CLOSE).toEqual([{ id: 'c2', name: 'Shut down', items: [] }])
+    expect(body.stations[0].lineItems).toBe(5)
+    expect(body.stations[0].usualCooks).toEqual(['Sam L.'])
     expect(m.tempFindMany.mock.calls[0][0].where).toEqual({
       isActive: true, OR: [{ revenueCenterId: 'rc1' }, { revenueCenterId: null }],
     })

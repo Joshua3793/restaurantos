@@ -50,7 +50,18 @@ describe('PATCH /api/line-checks/lines/[id]', () => {
     findUnique.mockResolvedValue(lineWith({ prepItemId: null }))
     const res = await patch({ state: 'PREP' })
     expect(res.status).toBe(400)
-    expect((await res.json()).error).toBe('Only recipe items can go to Production')
+    expect((await res.json()).error).toBe('That flag is switched off for this item')
+    expect(update).not.toHaveBeenCalled()
+  })
+  it('Prep on a used-as-is item the manager switched on is saved, with no ask for the chef', async () => {
+    findUnique.mockResolvedValue(lineWith({ prepItemId: null, canBackup: true, canPrep: true, canUrgent: true }))
+    const res = await patch({ state: 'PREP' })
+    expect(res.status).toBe(200)
+    expect(update.mock.calls[0][0].data).toMatchObject({ state: 'PREP', askStatus: null })
+  })
+  it('refuses 911 on an item whose 911 flag is off (400)', async () => {
+    findUnique.mockResolvedValue(lineWith({ prepItemId: 'p1', canBackup: true, canPrep: true, canUrgent: false }))
+    expect((await patch({ state: 'URGENT' })).status).toBe(400)
     expect(update).not.toHaveBeenCalled()
   })
   it('refuses any change on a signed run (409)', async () => {

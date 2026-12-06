@@ -36,6 +36,7 @@ export function stationLine(blocks: LineBlock[]): string | null {
   const bits = [
     p.urgent.length ? `${p.urgent.length} × 911` : null,
     p.backup.length ? `${p.backup.length} backup` : null,
+    p.onLine.length ? `${p.onLine.length} to prep on the line` : null,
     p.fromProduction.length ? `${p.fromProduction.length} coming from Production` : null,
   ].filter(Boolean)
   return bits.length ? bits.join(' · ') : 'Station is on par'
