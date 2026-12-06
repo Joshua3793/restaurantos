@@ -1,18 +1,19 @@
 import 'server-only'
 import { prisma } from '@/lib/prisma'
 import { previousClose } from './snapshot'
-import { openingMode, type AskStatus, type LineState, type OpeningMode } from './rules'
+import { openingMode, sentToProduction, type AskStatus, type LineState, type OpeningMode } from './rules'
 
 /** A station line as the screens read it. Dates are ISO strings. */
 export type LineView = {
   id: string; runId: string; lineItemId: string | null; groupName: string; groupOrder: number; name: string
   prepItemId: string | null; container: string | null; par: string | null; sortOrder: number
-  /** What the cook does to it on the line ("Chop"), and the flags the manager allows. */
+  /** What the cook does to it on the line ("Chop"), and what the manager allows on it. */
   action: string | null; canBackup: boolean; canPrep: boolean; canUrgent: boolean
-  state: LineState | null; markedByName: string | null; markedAt: string | null
+  /** The priority (Par / Backup / 911), and "Send to Production" beside it. */
+  state: LineState | null; needsPrep: boolean; markedByName: string | null; markedAt: string | null
   doneByName: string | null; doneAt: string | null
   askStatus: AskStatus | null; askNote: string | null; askByName: string | null
-  /** Opening, Prep lines: today's production job for this item, if any. */
+  /** Opening, lines sent to Production: today's production job for this item, if any. */
   production?: { status: string; assignedTo: string | null; dueTime: string | null; posted: boolean } | null
 }
 
@@ -33,7 +34,7 @@ type Row = {
   id: string; runId: string; lineItemId: string | null; groupName: string; groupOrder: number; name: string
   prepItemId: string | null; container: string | null; par: string | null; sortOrder: number
   action: string | null; canBackup: boolean; canPrep: boolean; canUrgent: boolean
-  state: LineState | null; markedByName: string | null; markedAt: Date | null; doneByName: string | null; doneAt: Date | null
+  state: LineState | null; needsPrep: boolean; markedByName: string | null; markedAt: Date | null; doneByName: string | null; doneAt: Date | null
   askStatus: AskStatus | null; askNote: string | null; askByName: string | null
 }
 
@@ -42,7 +43,9 @@ export function toLineView(r: Row): LineView {
     id: r.id, runId: r.runId, lineItemId: r.lineItemId, groupName: r.groupName, groupOrder: r.groupOrder, name: r.name,
     prepItemId: r.prepItemId, container: r.container, par: r.par, sortOrder: r.sortOrder,
     action: r.action, canBackup: r.canBackup, canPrep: r.canPrep, canUrgent: r.canUrgent,
-    state: r.state, markedByName: r.markedByName, markedAt: iso(r.markedAt),
+    // An old "Prep" mark reads as a backup that was sent to Production.
+    state: r.state === 'PREP' ? 'BACKUP' : r.state, needsPrep: r.needsPrep || r.state === 'PREP',
+    markedByName: r.markedByName, markedAt: iso(r.markedAt),
     doneByName: r.doneByName, doneAt: iso(r.doneAt),
     askStatus: r.askStatus, askNote: r.askNote, askByName: r.askByName,
   }
@@ -60,13 +63,13 @@ export async function loadLineBlock(runId: string): Promise<LineBlock | null> {
   if (!run) return null
   const lines = run.lineChecks.map(toLineView)
   let mode: LineBlock['mode'] = 'CLOSE'
-  let parCount = lines.filter(l => l.state === 'PAR').length
+  let parCount = lines.filter(l => l.state === 'PAR' && !l.needsPrep).length
   let closedBy: LineBlock['closedBy'] = null
   if (run.phase === 'OPEN') {
     const prev = await previousClose(prisma, run.stationId, run.businessDate)
     mode = openingMode(prev)
     if (prev && mode === 'FROM_CLOSE') {
-      parCount = prev.lineChecks.filter(l => l.state === 'PAR').length
+      parCount = prev.lineChecks.filter(l => l.state === 'PAR' && !l.needsPrep).length
       closedBy = { name: prev.signedOffByName, at: iso(prev.signedOffAt) }
       // The chef answers the ask on last night's line; the opening shows that answer.
       const asked = new Map(prev.lineChecks.filter(c => c.lineItemId).map(c => [c.lineItemId as string, c]))
@@ -75,7 +78,7 @@ export async function loadLineBlock(runId: string): Promise<LineBlock | null> {
         if (c && !l.askStatus) { l.askStatus = c.askStatus; l.askNote = c.askNote; l.askByName = c.askByName }
       }
     }
-    const prepIds = Array.from(new Set(lines.filter(l => l.state === 'PREP' && l.prepItemId).map(l => l.prepItemId as string)))
+    const prepIds = Array.from(new Set(lines.filter(l => sentToProduction(l) && l.prepItemId).map(l => l.prepItemId as string)))
     if (prepIds.length) {
       const day = new Date(run.businessDate + 'T00:00:00Z')
       const logs = await prisma.prepLog.findMany({
@@ -86,7 +89,7 @@ export async function loadLineBlock(runId: string): Promise<LineBlock | null> {
       const latest = new Map<string, (typeof logs)[number]>()
       for (const l of logs) if (!latest.has(l.prepItemId)) latest.set(l.prepItemId, l)
       for (const l of lines) {
-        if (l.state !== 'PREP' || !l.prepItemId) continue
+        if (!sentToProduction(l) || !l.prepItemId) continue
         const log = latest.get(l.prepItemId)
         l.production = log ? { status: log.status, assignedTo: log.assignedTo, dueTime: log.dueTime, posted: !!log.postedAt } : null
       }

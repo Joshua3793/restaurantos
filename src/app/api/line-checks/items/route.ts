@@ -12,10 +12,9 @@ export const dynamic = 'force-dynamic'
 /**
  * POST { groupId, prepItemId? | inventoryItemId? | name, container?, par?, action?,
  * canBackup?, canPrep?, canUrgent? } — add an item to the end of a group. A prep item
- * makes it a recipe item (its Prep flag goes to Production); an inventory item or a
- * bare name is used as is (its Prep flag, if the manager switches it on, is the cook's
- * own job). The name defaults to the picked item's. Flags default to Backup and 911
- * on, Prep on for recipe items only.
+ * makes it a recipe item (the cook can send it to Production); an inventory item or a
+ * bare name is used as is and can never be sent there. The name defaults to the picked
+ * item's. Backup and 911 start on; Send to Production (canPrep) starts on for recipe items.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -58,7 +57,7 @@ export async function POST(req: NextRequest) {
         groupId: g.id, name: n.name, prepItemId, inventoryItemId,
         container: container ?? null, par: par ?? null, action: action ?? null,
         canBackup: flags.canBackup ?? defaultFlags(prepItemId).canBackup,
-        canPrep: flags.canPrep ?? defaultFlags(prepItemId).canPrep,
+        canPrep: prepItemId ? (flags.canPrep ?? true) : false,
         canUrgent: flags.canUrgent ?? defaultFlags(prepItemId).canUrgent,
         sortOrder: (max._max.sortOrder ?? -1) + 1,
       },

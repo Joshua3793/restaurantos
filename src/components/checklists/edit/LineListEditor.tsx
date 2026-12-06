@@ -1,13 +1,15 @@
 'use client'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, GripVertical, X } from 'lucide-react'
-import { LINE_ACTIONS, jobTitle, stateWord, statesFor, type LineState } from '@/lib/line-check/rules'
+import { ArrowDown, ArrowUp, Check, CornerUpRight, GripVertical, X } from 'lucide-react'
+import { LINE_ACTIONS, canSendToProduction, jobTitle, stateWord, statesFor, type Priority } from '@/lib/line-check/rules'
 
 // Build lists → a station's Prep list tab: what the station holds, by group, as
 // one table. Per item the manager sets the action (Chop, Fry…), the container,
-// the par, and which flags the cook may tap (Par is always on). A recipe item's
-// Prep flag goes to the chef in Production; a used-as-is item's Prep flag is the
-// cook's own job on the line. Edits start on the next shift.
+// the par, which priorities the cook may tap (Par is always on; Backup and 911
+// are switches) and, for recipe items only, whether the cook can "Send to
+// Production". That last one is an action, not a priority: it puts the item in
+// front of the chef as a line ask, so it has its own column and its own look.
+// Edits start on the next shift.
 //
 // One renderer, two shapes: a table when the panel is wide enough, cards when it
 // is not (measured, because the page's side rail and the app menu both eat width).
@@ -22,16 +24,20 @@ type Pick = { id: string; name: string }
 type AddPayload = { prepItemId?: string; inventoryItemId?: string; name?: string }
 type FlagKey = 'canBackup' | 'canPrep' | 'canUrgent'
 
-const STATES: LineState[] = ['PAR', 'BACKUP', 'PREP', 'URGENT']
-const FLAG_KEY: Record<Exclude<LineState, 'PAR'>, FlagKey> = { BACKUP: 'canBackup', PREP: 'canPrep', URGENT: 'canUrgent' }
-const TONE: Record<LineState, string> = {
+const STATES: Priority[] = ['PAR', 'BACKUP', 'URGENT']
+const FLAG_KEY: Record<Exclude<Priority, 'PAR'>, FlagKey> = { BACKUP: 'canBackup', URGENT: 'canUrgent' }
+const TONE: Record<Priority, string> = {
   PAR: 'bg-green-soft text-green-text border-green',
   BACKUP: 'bg-gold-soft text-gold-2 border-gold',
-  PREP: 'bg-blue-soft text-blue-text border-blue',
   URGENT: 'bg-red-soft text-red-text border-red',
 }
-const TABLE_MIN = 880
-const TABLE_COLS = 'grid-cols-[minmax(150px,1.4fr)_96px_124px_minmax(104px,1fr)_56px_244px_104px]'
+const FILL: Record<Priority, string> = {
+  PAR: 'bg-green-soft text-green-text',
+  BACKUP: 'bg-gold-soft text-gold-2',
+  URGENT: 'bg-red-soft text-red-text',
+}
+const TABLE_MIN = 960
+const TABLE_COLS = 'grid-cols-[minmax(140px,1.4fr)_96px_120px_minmax(100px,1fr)_52px_186px_132px_104px]'
 const FIELD = 'w-full min-w-0 min-h-[40px] px-2 rounded-[7px] border border-line bg-paper outline-none focus:border-ink-3'
 
 async function send(url: string, method: string, body?: unknown): Promise<string | null> {
@@ -123,11 +129,11 @@ function ActionPicker({ value, options, label, onSave }: {
   )
 }
 
-/** Par · Backup · Prep · 911 as on/off switches. Par cannot be switched off. */
+/** The priorities, Par · Backup · 911, as on/off switches. Par cannot be switched off. */
 function FlagSwitches({ item, onToggle }: { item: SetupItem; onToggle: (key: FlagKey, on: boolean) => void }) {
   const allowed = statesFor(item)
   return (
-    <div className="grid grid-cols-4 gap-1" role="group" aria-label={`${item.name}: what the cook can flag`}>
+    <div className="grid grid-cols-3 gap-1" role="group" aria-label={`${item.name}: priorities the cook can flag`}>
       {STATES.map(s => {
         const on = allowed.includes(s)
         const fixed = s === 'PAR'
@@ -146,6 +152,34 @@ function FlagSwitches({ item, onToggle }: { item: SetupItem; onToggle: (key: Fla
         )
       })}
     </div>
+  )
+}
+
+/**
+ * "Send to Production" on or off for an item. Recipe items only: a used-as-is
+ * item has nothing for Production to make, so it shows a plain dash.
+ */
+function ProductionSwitch({ item, wide, onToggle }: { item: SetupItem; wide: boolean; onToggle: (on: boolean) => void }) {
+  if (!item.prepItemId) {
+    return (
+      <span className={`min-h-[40px] flex items-center font-mono text-[11.5px] text-ink-3 ${wide ? 'justify-center' : ''}`} title="Only recipe items can be sent to Production">
+        {wide ? '—' : 'Not a recipe: can’t be sent to Production'}
+      </span>
+    )
+  }
+  const on = canSendToProduction(item)
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={`The cook can send ${item.name} to Production`}
+      onClick={() => onToggle(!on)}
+      className={`w-full min-h-[40px] px-2 rounded-[7px] flex items-center justify-center gap-1.5 text-[12.5px] font-semibold transition-colors duration-[120ms] ${on ? 'bg-blue text-paper border-[1.5px] border-blue' : 'bg-paper text-ink-3 border border-dashed border-ink-4'}`}
+    >
+      {on ? <Check size={14} strokeWidth={3} aria-hidden /> : <CornerUpRight size={14} aria-hidden />}
+      {wide ? (on ? 'Can send' : 'Off') : on ? 'Cook can send to Production' : 'Send to Production: off'}
+    </button>
   )
 }
 
@@ -232,19 +266,17 @@ function AddItem({ groups, onAdd }: { groups: SetupGroup[]; onAdd: (groupId: str
   )
 }
 
-/** What the picked item becomes for the cook: the closing card, and what each flag sets off. */
+/** What the picked item becomes for the cook: the closing card, and what each button sets off. */
 function CookPreview({ item }: { item: SetupItem }) {
   const allowed = statesFor(item)
+  const send = canSendToProduction(item)
   const job = jobTitle(item.action, item.name)
   const where = item.container ? ` · ${item.container}` : ''
-  const does: Record<LineState, string> = {
+  const does: Record<Priority, string> = {
     PAR: 'Enough on the line. Nothing to do.',
     BACKUP: `The cook’s job before service: “${job}”${where}.`,
-    PREP: item.prepItemId
-      ? 'Comes to you in Production as a line ask. You add it to the prep list or say not needed.'
-      : `The cook’s own job on the line next morning: “${job}”${where}. Never goes to Production.`,
-    URGENT: item.prepItemId
-      ? 'You get an alarm right away and a line ask in Production. It sits on top of the cook’s opening list.'
+    URGENT: send
+      ? 'You get an alarm right away, and it is sent to Production by itself. It sits on top of the cook’s opening list.'
       : 'You get an alarm right away. It sits on top of the cook’s opening list.',
   }
   return (
@@ -253,34 +285,51 @@ function CookPreview({ item }: { item: SetupItem }) {
       <div className="flex flex-wrap gap-4 items-start">
         <div className="flex-1 basis-[260px] max-w-[360px] flex flex-col gap-1.5">
           <span className="text-[13px] text-ink-3">At closing, on the phone</span>
-          <div className="bg-paper border border-line rounded-xl p-3 flex flex-col gap-2">
+          <div className="bg-paper border border-line rounded-xl p-3 flex flex-col gap-2" aria-hidden>
             <div className="flex justify-between gap-2 items-baseline">
               <span className="text-[15px] font-medium min-w-0">{item.name}</span>
               <span className="font-mono text-[11.5px] text-ink-3 whitespace-nowrap">
                 {[item.action, item.container, item.par ? `par ${item.par}` : null].filter(Boolean).join(' · ') || (item.prepItemId ? '' : 'used as is')}
               </span>
             </div>
-            <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${allowed.length}, minmax(0, 1fr))` }} aria-hidden>
+            <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${allowed.length}, minmax(0, 1fr))` }}>
               {allowed.map(s => (
                 <span key={s} className="min-h-[44px] rounded-[9px] grid place-items-center font-mono text-[12.5px] font-semibold bg-paper text-ink-3 border border-line">{stateWord(s)}</span>
               ))}
             </div>
+            {send && (
+              <span className="min-h-[44px] px-3 rounded-[9px] flex items-center gap-2 bg-paper text-blue-text border-[1.5px] border-dashed border-blue text-[13.5px] font-semibold">
+                <CornerUpRight size={16} /> Send to Production
+              </span>
+            )}
           </div>
         </div>
         <div className="flex-[2] basis-[320px] min-w-0 flex flex-col gap-1.5">
-          <span className="text-[13px] text-ink-3">What each flag does</span>
+          <span className="text-[13px] text-ink-3">What each button does</span>
           <div className="bg-paper border border-line rounded-xl flex flex-col">
             {STATES.map((s, i) => {
               const on = allowed.includes(s)
               return (
                 <div key={s} className={`flex items-center gap-3 px-3 py-2.5 min-h-[44px] ${i ? 'border-t border-line' : ''}`}>
-                  <span className={`flex-none w-16 text-center py-1 rounded-[7px] font-mono text-[12px] font-semibold ${on ? TONE[s].replace(/ border-\S+/, '') : 'bg-bg-2 text-ink-3 line-through'}`}>{stateWord(s)}</span>
+                  <span className={`flex-none w-[76px] text-center py-1 rounded-[7px] font-mono text-[12px] font-semibold ${on ? FILL[s] : 'bg-bg-2 text-ink-3 line-through'}`}>{stateWord(s)}</span>
                   <span className={`text-[13.5px] leading-[1.4] ${on ? 'text-ink-2' : 'text-ink-3'}`}>
                     {on ? does[s] : `Switched off. The cook won’t see this button for ${item.name}.`}
                   </span>
                 </div>
               )
             })}
+            <div className="flex items-center gap-3 px-3 py-2.5 min-h-[44px] border-t border-line">
+              <span className={`flex-none w-[76px] grid place-items-center py-1 rounded-[7px] ${send ? 'bg-blue text-paper' : 'bg-bg-2 text-ink-3'}`} title="Send to Production">
+                <CornerUpRight size={15} aria-label="Send to Production" />
+              </span>
+              <span className={`text-[13.5px] leading-[1.4] ${send ? 'text-ink-2' : 'text-ink-3'}`}>
+                {send
+                  ? 'Send to Production: on top of the priority. It lands in Production as a line ask; you add it to the prep list or say not needed.'
+                  : item.prepItemId
+                    ? `Send to Production is switched off for ${item.name}.`
+                    : `${item.name} is not a recipe, so it can’t be sent to Production.`}
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -436,7 +485,7 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
           <div className="flex flex-col">
             {table && (
               <div className={`grid ${TABLE_COLS} gap-x-2.5 items-center bg-bg-2 rounded-[7px] px-2.5 py-2 font-mono text-[11.5px] font-semibold text-ink-2`} aria-hidden>
-                <span>ITEM</span><span>TYPE</span><span>ACTION</span><span>ON THE LINE</span><span>PAR</span><span>THE COOK CAN FLAG</span><span />
+                <span>ITEM</span><span>TYPE</span><span>ACTION</span><span>ON THE LINE</span><span>PAR</span><span>PRIORITIES</span><span>TO PRODUCTION</span><span />
               </div>
             )}
             {groups.map((g, gi) => (
@@ -516,6 +565,9 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
                       <div className={table ? '' : 'col-span-3'}>
                         <FlagSwitches item={it} onToggle={(key, on) => patchItem(it.id, { [key]: on })} />
                       </div>
+                      <div className={table ? '' : 'col-span-3'}>
+                        <ProductionSwitch item={it} wide={table} onToggle={on => patchItem(it.id, { canPrep: on })} />
+                      </div>
                     </div>
                   )
                 })}
@@ -526,7 +578,7 @@ export function LineListEditor({ stationId, stationName, onChanged }: {
           {selected && <CookPreview item={selected} />}
 
           <p className="m-0 font-mono text-[11.5px] text-ink-3 leading-[1.6]">
-            Tap a flag to switch it on or off for that item. Par is always on. Prep on a recipe item comes to you in Production; Prep on a used-as-is item stays the cook’s own job, with its action.
+            Tap a priority to switch it on or off for that item. Par is always on. Send to Production is not a priority: it is an extra button on recipe items that sends the item to you in Production.
             {table ? ' Drag the handle to match how the station is laid out.' : ''} Changes start on the next shift, so past days stay true.
           </p>
         </>

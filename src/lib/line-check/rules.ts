@@ -3,15 +3,19 @@
 
 import { minusDays, shiftBusinessDate } from '@/lib/checklists/rules'
 
+/** PAR | BACKUP | URGENT are the priorities. PREP is the first version's fourth state: read, never written. */
 export type LineState = 'PAR' | 'BACKUP' | 'PREP' | 'URGENT'
+export type Priority = 'PAR' | 'BACKUP' | 'URGENT'
 export type AskStatus = 'PENDING' | 'ADDED' | 'DECLINED'
 export type OpeningMode = 'FROM_CLOSE' | 'FULL_CHECK'
 
 export const PRIORITY: Record<LineState, number> = { URGENT: 0, BACKUP: 1, PREP: 2, PAR: 3 }
 
 /**
- * Which flags the manager allows on an item. Par is always allowed. A missing
- * switch falls back to the first rule: Backup and 911 on, Prep on recipe items only.
+ * What the manager allows on an item. Par is always allowed; Backup and 911 are
+ * switches. "Send to Production" (canPrep) is its own switch beside the priority
+ * and exists only on recipe items (linked to a prep item). A missing switch
+ * reads as on.
  */
 export type LineFlags = {
   prepItemId: string | null
@@ -23,14 +27,22 @@ export function defaultFlags(prepItemId: string | null): { canBackup: boolean; c
   return { canBackup: true, canPrep: !!prepItemId, canUrgent: true }
 }
 
-/** The flags a cook can tap on this item, in screen order. */
-export function statesFor(line: LineFlags): LineState[] {
-  const d = defaultFlags(line.prepItemId)
-  const out: LineState[] = ['PAR']
-  if (line.canBackup ?? d.canBackup) out.push('BACKUP')
-  if (line.canPrep ?? d.canPrep) out.push('PREP')
-  if (line.canUrgent ?? d.canUrgent) out.push('URGENT')
+/** The priorities a cook can tap on this item, in screen order. */
+export function statesFor(line: LineFlags): Priority[] {
+  const out: Priority[] = ['PAR']
+  if (line.canBackup ?? true) out.push('BACKUP')
+  if (line.canUrgent ?? true) out.push('URGENT')
   return out
+}
+
+/** "Send to Production" is offered: a recipe item whose switch the manager left on. */
+export function canSendToProduction(line: LineFlags): boolean {
+  return !!line.prepItemId && (line.canPrep ?? true)
+}
+
+/** The line is sent to Production (an old "Prep" mark counts). */
+export function sentToProduction(line: { state: LineState | null; needsPrep?: boolean | null }): boolean {
+  return !!line.needsPrep || line.state === 'PREP'
 }
 
 /** Actions the setup offers before the kitchen has typed its own. */
@@ -45,32 +57,36 @@ export function jobTitle(action: string | null | undefined, name: string): strin
   return `${a} ${lower}`
 }
 
-/** Prep on a used-as-is item never goes to Production: the cook does it on the line. */
-export function isOnLinePrep(line: { prepItemId: string | null; state: LineState | null }): boolean {
-  return line.state === 'PREP' && !line.prepItemId
-}
-
 export function stateWord(s: LineState): 'Par' | 'Backup' | 'Prep' | '911' {
   return s === 'PAR' ? 'Par' : s === 'BACKUP' ? 'Backup' : s === 'PREP' ? 'Prep' : '911'
 }
 
-export function canMark(line: LineFlags, s: LineState): boolean {
+export function canMark(line: LineFlags, s: Priority): boolean {
   return statesFor(line).includes(s)
 }
 
-export function isLineState(x: unknown): x is LineState {
-  return x === 'PAR' || x === 'BACKUP' || x === 'PREP' || x === 'URGENT'
+/** A priority a cook may send. PREP is not one any more. */
+export function isPriority(x: unknown): x is Priority {
+  return x === 'PAR' || x === 'BACKUP' || x === 'URGENT'
 }
 
-/** A Prep or 911 mark on a recipe item is an ask for the chef. */
-export function asksChef(line: { prepItemId: string | null }, s: LineState | null): boolean {
-  return !!line.prepItemId && (s === 'PREP' || s === 'URGENT')
+/** Tapping 911 on an item that can go to Production sends it there too (the cook can switch it back off). */
+export function autoSend(line: LineFlags, next: Priority | null): boolean {
+  return next === 'URGENT' && canSendToProduction(line)
 }
 
-/** The ask after a state change: a new Prep/911 on a recipe item asks the chef; leaving it drops a pending ask. */
-export function nextAsk(line: { prepItemId: string | null; state: LineState | null; askStatus: AskStatus | null }, next: LineState | null): AskStatus | null {
-  const was = asksChef(line, line.state)
-  const now = asksChef(line, next)
+/** A recipe line sent to Production is an ask for the chef. */
+export function asksChef(line: { prepItemId: string | null }, sent: boolean): boolean {
+  return !!line.prepItemId && sent
+}
+
+/** The ask after a change: newly sent asks the chef; taking it back drops a pending ask (an answered one stays). */
+export function nextAsk(
+  line: { prepItemId: string | null; state: LineState | null; needsPrep?: boolean | null; askStatus: AskStatus | null },
+  sent: boolean,
+): AskStatus | null {
+  const was = asksChef(line, sentToProduction(line))
+  const now = asksChef(line, sent)
   if (now) return was ? (line.askStatus ?? 'PENDING') : 'PENDING'
   return line.askStatus === 'PENDING' ? null : line.askStatus
 }
@@ -88,20 +104,19 @@ export function openingMode(prevClose: { status: 'OPEN' | 'SIGNED' } | null): Op
 }
 
 /**
- * The opening to-do: 911 first, then backups, then the cook's own prep on the line
- * (used-as-is items), then what Production is making. Par only counted.
+ * The opening to-do: 911 first, then backups (both the cook's own jobs), then what
+ * is only waiting on Production (on par, or an old "Prep" mark). Par only counted.
+ * A 911 or Backup line that is also sent to Production stays in its own section.
  */
-export function priorities<T extends { state: LineState | null; sortOrder: number; prepItemId?: string | null }>(lines: T[]): {
-  urgent: T[]; backup: T[]; onLine: T[]; fromProduction: T[]; parCount: number
+export function priorities<T extends { state: LineState | null; sortOrder: number; needsPrep?: boolean | null }>(lines: T[]): {
+  urgent: T[]; backup: T[]; fromProduction: T[]; parCount: number
 } {
-  const by = (s: LineState) => lines.filter(l => l.state === s).sort((a, b) => a.sortOrder - b.sortOrder)
-  const prep = by('PREP')
-  // A line with no prepItemId field at all is read as a recipe line (the older shape).
-  const own = (l: T) => l.prepItemId === null
+  const sorted = [...lines].sort((a, b) => a.sortOrder - b.sortOrder)
   return {
-    urgent: by('URGENT'), backup: by('BACKUP'),
-    onLine: prep.filter(own), fromProduction: prep.filter(l => !own(l)),
-    parCount: by('PAR').length,
+    urgent: sorted.filter(l => l.state === 'URGENT'),
+    backup: sorted.filter(l => l.state === 'BACKUP'),
+    fromProduction: sorted.filter(l => (l.state === 'PAR' || l.state === 'PREP') && sentToProduction(l)),
+    parCount: sorted.filter(l => l.state === 'PAR' && !l.needsPrep).length,
   }
 }
 
@@ -118,7 +133,8 @@ export type LineCheckRow = {
   runId: string; lineItemId: string | null; groupName: string; groupOrder: number; name: string
   prepItemId: string | null; container: string | null; par: string | null; sortOrder: number
   action: string | null; canBackup: boolean; canPrep: boolean; canUrgent: boolean
-  state: LineState | null; markedById: string | null; markedByName: string | null; markedAt: Date | null
+  state: LineState | null; needsPrep: boolean
+  markedById: string | null; markedByName: string | null; markedAt: Date | null
   askStatus: AskStatus | null
 }
 
@@ -135,7 +151,7 @@ export function buildCloseLines(runId: string, groups: GroupTemplate[]): LineChe
         runId, lineItemId: it.id, groupName: g.name, groupOrder: gi, name: it.name,
         prepItemId: it.prepItemId, container: it.container, par: it.par, sortOrder: out.length,
         action: it.action ?? null, canBackup: it.canBackup ?? d.canBackup, canPrep: it.canPrep ?? d.canPrep, canUrgent: it.canUrgent ?? d.canUrgent,
-        state: null, markedById: null, markedByName: null, markedAt: null, askStatus: null,
+        state: null, needsPrep: false, markedById: null, markedByName: null, markedAt: null, askStatus: null,
       })
     }
   })
@@ -143,9 +159,9 @@ export function buildCloseLines(runId: string, groups: GroupTemplate[]): LineChe
 }
 
 /**
- * Opening lines. After a SIGNED close: the close's non-par lines, state carried
- * (the par ones are only counted, from the close run). Otherwise the full list,
- * unmarked: the cook checks the whole station.
+ * Opening lines. After a SIGNED close: the close's lines that are off par or sent
+ * to Production, state carried (the plain par ones are only counted, from the close
+ * run). Otherwise the full list, unmarked: the cook checks the whole station.
  */
 export function buildOpeningLines(
   runId: string,
@@ -154,7 +170,7 @@ export function buildOpeningLines(
 ): LineCheckRow[] {
   if (openingMode(prevClose) === 'FULL_CHECK' || !prevClose) return buildCloseLines(runId, groups)
   return prevClose.lines
-    .filter(l => l.state !== null && l.state !== 'PAR')
+    .filter(l => l.state !== null && (l.state !== 'PAR' || l.needsPrep))
     .sort((a, b) => a.sortOrder - b.sortOrder)
     // The ask lives on the close row: the chef answers it once, History counts it once.
     .map(l => ({ ...l, runId, askStatus: null }))
@@ -170,22 +186,24 @@ export function lastClosedNight(now: Date = new Date()): string {
 export type LineCounts = { par: number; backup: number; prep: number; urgent: number; unmarked: number; asked: number; added: number }
 
 /** One station-day's line marks, for History. null when the run had no line list. */
-export function lineCounts(lines: { state: LineState | null; askStatus: AskStatus | null }[]): LineCounts | null {
+export function lineCounts(lines: { state: LineState | null; needsPrep?: boolean | null; askStatus: AskStatus | null }[]): LineCounts | null {
   if (lines.length === 0) return null
   const n = (s: LineState | null) => lines.filter(l => l.state === s).length
   return {
-    par: n('PAR'), backup: n('BACKUP'), prep: n('PREP'), urgent: n('URGENT'), unmarked: n(null),
+    // An old "Prep" mark is a backup that was sent to Production.
+    par: n('PAR'), backup: n('BACKUP') + n('PREP'), prep: lines.filter(sentToProduction).length, urgent: n('URGENT'), unmarked: n(null),
     asked: lines.filter(l => l.askStatus !== null).length,
     added: lines.filter(l => l.askStatus === 'ADDED').length,
   }
 }
 
-/** "9 par · 2 backup · 2 prep · 1 × 911 · Chef added 1 of 3" */
+/** "9 par · 2 backup · 1 × 911 · 2 sent to Production · Chef added 1 of 3" */
 export function lineCountsText(c: LineCounts): string {
   const bits = [
     c.par ? `${c.par} par` : null, c.backup ? `${c.backup} backup` : null,
-    c.prep ? `${c.prep} prep` : null, c.urgent ? `${c.urgent} × 911` : null,
+    c.urgent ? `${c.urgent} × 911` : null,
     c.unmarked ? `${c.unmarked} not checked` : null,
+    c.prep ? `${c.prep} sent to Production` : null,
     c.asked ? `Chef added ${c.added} of ${c.asked}` : null,
   ]
   return bits.filter(Boolean).join(' · ')

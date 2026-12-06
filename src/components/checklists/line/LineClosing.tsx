@@ -1,10 +1,12 @@
 'use client'
 import { StateButtons } from './StateButtons'
-import type { LineState } from '@/lib/line-check/rules'
+import { ProductionButton } from './ProductionButton'
+import { canSendToProduction, type Priority } from '@/lib/line-check/rules'
 import type { LineView } from '@/lib/line-check/view'
 
 // Closing (and the full check at opening when no one closed): every item on the
-// station, grouped as set up. One tap each; "Rest on par" marks a group's unmarked ones.
+// station, grouped as set up. One tap each for the priority; "Rest on par" marks a
+// group's unmarked ones. A recipe item also carries "Send to Production".
 
 export function groupLines(lines: LineView[]): { name: string; lines: LineView[] }[] {
   const out: { name: string; order: number; lines: LineView[] }[] = []
@@ -16,11 +18,12 @@ export function groupLines(lines: LineView[]): { name: string; lines: LineView[]
   return out
 }
 
-export function LineClosing({ lines, locked, busy, onMark, onRestPar }: {
+export function LineClosing({ lines, locked, busy, onMark, onSend, onRestPar }: {
   lines: LineView[]
   locked: boolean
   busy: ReadonlySet<string>
-  onMark: (line: LineView, s: LineState | null) => void
+  onMark: (line: LineView, s: Priority | null) => void
+  onSend: (line: LineView, on: boolean) => void
   onRestPar: (lines: LineView[]) => void
 }) {
   return (
@@ -47,6 +50,15 @@ export function LineClosing({ lines, locked, busy, onMark, onRestPar }: {
                     </span>
                   </div>
                   <StateButtons line={l} disabled={locked || busy.has(l.id)} onPick={s => onMark(l, s)} />
+                  {(canSendToProduction(l) || l.needsPrep) && (
+                    <ProductionButton
+                      name={l.name}
+                      on={l.needsPrep}
+                      disabled={locked || busy.has(l.id)}
+                      note={l.askStatus === 'ADDED' ? 'On the prep list' : l.askStatus === 'DECLINED' ? 'Chef: not needed' : 'The chef will see it'}
+                      onToggle={on => onSend(l, on)}
+                    />
+                  )}
                   {l.askStatus === 'DECLINED' && l.askNote && (
                     <span className="font-mono text-[11.5px] text-ink-3">Chef: {l.askNote}</span>
                   )}

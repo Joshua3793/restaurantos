@@ -96,6 +96,8 @@ describe('GET /api/line-checks/asks', () => {
     const d = await res.json()
     const where = findMany.mock.calls[0][0].where
     expect(where).toMatchObject({ askStatus: 'PENDING', prepItemId: { not: null } })
+    // Sent to Production, or an old "Prep" mark; a plain 911 that was un-sent is not an ask.
+    expect(where.OR).toEqual([{ needsPrep: true }, { state: 'PREP' }])
     expect(d.urgent.map((a: { lineId: string }) => a.lineId)).toEqual(['l2'])
     expect(d.urgent[0].onDraft).toBe(true)
     expect(d.prep.map((a: { lineId: string }) => a.lineId)).toEqual(['l1'])

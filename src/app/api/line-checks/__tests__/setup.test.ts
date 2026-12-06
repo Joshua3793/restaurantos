@@ -87,10 +87,15 @@ describe('POST /api/line-checks/items', () => {
     await items.POST(req({ groupId: 'g1', name: 'Chives' }))
     expect(m.itemCreate.mock.calls[1][0].data).toMatchObject({ canBackup: true, canPrep: false, canUrgent: true })
   })
-  it('the manager can add a used-as-is item with Prep on and an action', async () => {
+  it('a used-as-is item takes an action but can never be sent to Production', async () => {
     const res = await items.POST(req({ groupId: 'g1', name: 'Chives', canPrep: true, action: ' Slice ' }))
     expect(res.status).toBe(201)
-    expect(m.itemCreate.mock.calls[0][0].data).toMatchObject({ canPrep: true, action: 'Slice' })
+    expect(m.itemCreate.mock.calls[0][0].data).toMatchObject({ canPrep: false, action: 'Slice' })
+  })
+  it('the manager can add a recipe item with Send to Production off', async () => {
+    m.prepFindUnique.mockResolvedValue({ id: 'p1', name: 'Demi-glace' })
+    await items.POST(req({ groupId: 'g1', prepItemId: 'p1', canPrep: false }))
+    expect(m.itemCreate.mock.calls[0][0].data).toMatchObject({ canPrep: false, canBackup: true, canUrgent: true })
   })
 })
 
@@ -101,11 +106,19 @@ describe('PATCH /api/line-checks/items/[id]', () => {
     expect(res.status).toBe(200)
     expect(m.itemUpdate.mock.calls[0][0].data).toEqual({ isActive: false })
   })
-  it('switches a flag and sets the action; only what was sent is written', async () => {
-    m.itemFindFirst.mockResolvedValue({ id: 'i1', group: { station: { revenueCenterId: 'rc1' } } })
-    const res = await item.PATCH(req({ canPrep: true, action: 'Chop' }), { params: { id: 'i1' } })
+  it('switches a priority and sets the action; only what was sent is written', async () => {
+    m.itemFindFirst.mockResolvedValue({ id: 'i1', prepItemId: null, group: { station: { revenueCenterId: 'rc1' } } })
+    const res = await item.PATCH(req({ canUrgent: false, action: 'Chop' }), { params: { id: 'i1' } })
     expect(res.status).toBe(200)
-    expect(m.itemUpdate.mock.calls[0][0].data).toEqual({ canPrep: true, action: 'Chop' })
+    expect(m.itemUpdate.mock.calls[0][0].data).toEqual({ canUrgent: false, action: 'Chop' })
+  })
+  it('Send to Production switches on a recipe item, never on a used-as-is one (400)', async () => {
+    m.itemFindFirst.mockResolvedValue({ id: 'i1', prepItemId: 'p1', group: { station: { revenueCenterId: 'rc1' } } })
+    expect((await item.PATCH(req({ canPrep: true }), { params: { id: 'i1' } })).status).toBe(200)
+    m.itemFindFirst.mockResolvedValue({ id: 'i2', prepItemId: null, group: { station: { revenueCenterId: 'rc1' } } })
+    const res = await item.PATCH(req({ canPrep: true }), { params: { id: 'i2' } })
+    expect(res.status).toBe(400)
+    expect(m.itemUpdate).toHaveBeenCalledTimes(1)
   })
   it('an empty action clears it', async () => {
     m.itemFindFirst.mockResolvedValue({ id: 'i1', group: { station: { revenueCenterId: 'rc1' } } })

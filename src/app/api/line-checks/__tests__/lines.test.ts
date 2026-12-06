@@ -16,7 +16,7 @@ const syncLineUrgentItem = vi.fn(async (..._a: unknown[]) => {})
 
 const baseLine = {
   id: 'l1', runId: 'r1', lineItemId: 'i1', groupName: 'Sauces', groupOrder: 0, name: 'Hollandaise', prepItemId: 'p1',
-  container: 'bottle', par: '2', sortOrder: 0, state: null as string | null, markedById: null, markedByName: null, markedAt: null,
+  container: 'bottle', par: '2', sortOrder: 0, action: null, canBackup: true, canPrep: true, canUrgent: true, needsPrep: false, state: null as string | null, markedById: null, markedByName: null, markedAt: null,
   doneById: null, doneByName: null, doneAt: null, askStatus: null as string | null, askById: null, askByName: null, askAt: null, askNote: null,
 }
 const lineWith = (over: Record<string, unknown>, runOver: Record<string, unknown> = {}) => ({
@@ -46,18 +46,42 @@ const patch = (body: unknown) => route.PATCH(req(body), { params: { id: 'l1' } }
 beforeEach(() => vi.clearAllMocks())
 
 describe('PATCH /api/line-checks/lines/[id]', () => {
-  it('refuses Prep on a used-as-is item (400)', async () => {
-    findUnique.mockResolvedValue(lineWith({ prepItemId: null }))
+  it('Prep is no longer a priority a cook can send (400)', async () => {
+    findUnique.mockResolvedValue(lineWith({}))
     const res = await patch({ state: 'PREP' })
     expect(res.status).toBe(400)
-    expect((await res.json()).error).toBe('That flag is switched off for this item')
+    expect((await res.json()).error).toBe('Pick Par, Backup or 911')
     expect(update).not.toHaveBeenCalled()
   })
-  it('Prep on a used-as-is item the manager switched on is saved, with no ask for the chef', async () => {
-    findUnique.mockResolvedValue(lineWith({ prepItemId: null, canBackup: true, canPrep: true, canUrgent: true }))
-    const res = await patch({ state: 'PREP' })
+  it('Send to Production on a backup: the priority stays, the chef is asked', async () => {
+    findUnique.mockResolvedValue(lineWith({ state: 'BACKUP' }))
+    const res = await patch({ needsPrep: true })
     expect(res.status).toBe(200)
-    expect(update.mock.calls[0][0].data).toMatchObject({ state: 'PREP', askStatus: null })
+    const d = update.mock.calls[0][0].data
+    expect(d).toMatchObject({ needsPrep: true, askStatus: 'PENDING' })
+    expect(d.state).toBeUndefined()
+  })
+  it('refuses Send to Production on a used-as-is item, and on a recipe item whose switch is off (400)', async () => {
+    findUnique.mockResolvedValue(lineWith({ prepItemId: null }))
+    const res = await patch({ needsPrep: true })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('Only recipe items can be sent to Production')
+    findUnique.mockResolvedValue(lineWith({ canPrep: false }))
+    expect((await patch({ needsPrep: true })).status).toBe(400)
+    expect(update).not.toHaveBeenCalled()
+  })
+  it('911 on a used-as-is item is saved with nothing sent to Production', async () => {
+    findUnique.mockResolvedValue(lineWith({ prepItemId: null, canPrep: false }))
+    await patch({ state: 'URGENT' })
+    expect(update.mock.calls[0][0].data).toMatchObject({ state: 'URGENT', needsPrep: false, askStatus: null })
+  })
+  it('taking Send to Production back off drops a pending ask, keeps an answered one', async () => {
+    findUnique.mockResolvedValue(lineWith({ state: 'BACKUP', needsPrep: true, askStatus: 'PENDING' }))
+    await patch({ needsPrep: false })
+    expect(update.mock.calls[0][0].data).toMatchObject({ needsPrep: false, askStatus: null })
+    findUnique.mockResolvedValue(lineWith({ state: 'BACKUP', needsPrep: true, askStatus: 'ADDED' }))
+    await patch({ needsPrep: false })
+    expect(update.mock.calls[1][0].data).toMatchObject({ needsPrep: false, askStatus: 'ADDED' })
   })
   it('refuses 911 on an item whose 911 flag is off (400)', async () => {
     findUnique.mockResolvedValue(lineWith({ prepItemId: 'p1', canBackup: true, canPrep: true, canUrgent: false }))
@@ -68,21 +92,26 @@ describe('PATCH /api/line-checks/lines/[id]', () => {
     findUnique.mockResolvedValue(lineWith({}, { status: 'SIGNED' }))
     expect((await patch({ state: 'PAR' })).status).toBe(409)
   })
-  it('911 on a recipe item opens an ask for the chef', async () => {
+  it('911 on a recipe item sends it to Production by itself and asks the chef', async () => {
     findUnique.mockResolvedValue(lineWith({}))
     await patch({ state: 'URGENT' })
-    expect(update.mock.calls[0][0].data).toMatchObject({ state: 'URGENT', askStatus: 'PENDING', markedByName: 'Sam L.' })
+    expect(update.mock.calls[0][0].data).toMatchObject({ state: 'URGENT', needsPrep: true, askStatus: 'PENDING', markedByName: 'Sam L.' })
     expect(syncLineUrgentItem).toHaveBeenCalledTimes(1)
   })
-  it('back to Par clears a pending ask', async () => {
-    findUnique.mockResolvedValue(lineWith({ state: 'PREP', askStatus: 'PENDING' }))
+  it('changing the priority never takes Send to Production back: only its own button does', async () => {
+    findUnique.mockResolvedValue(lineWith({ state: 'URGENT', needsPrep: true, askStatus: 'PENDING' }))
     await patch({ state: 'PAR' })
-    expect(update.mock.calls[0][0].data).toMatchObject({ state: 'PAR', askStatus: null })
+    expect(update.mock.calls[0][0].data).toMatchObject({ state: 'PAR', needsPrep: true, askStatus: 'PENDING' })
   })
-  it('a decided ask is kept when the state stays an ask', async () => {
+  it('an old "Prep" mark stays sent when its priority is set, and keeps the chef’s answer', async () => {
     findUnique.mockResolvedValue(lineWith({ state: 'PREP', askStatus: 'ADDED' }))
     await patch({ state: 'URGENT' })
-    expect(update.mock.calls[0][0].data).toMatchObject({ askStatus: 'ADDED' })
+    expect(update.mock.calls[0][0].data).toMatchObject({ state: 'URGENT', needsPrep: true, askStatus: 'ADDED' })
+  })
+  it('an old "Prep" mark that is un-sent becomes a plain backup', async () => {
+    findUnique.mockResolvedValue(lineWith({ state: 'PREP', askStatus: 'PENDING' }))
+    await patch({ needsPrep: false })
+    expect(update.mock.calls[0][0].data).toMatchObject({ state: 'BACKUP', needsPrep: false, askStatus: null })
   })
   it('two marks in a row: the second one is what is saved', async () => {
     findUnique.mockResolvedValueOnce(lineWith({})).mockResolvedValueOnce(lineWith({ state: 'BACKUP' }))

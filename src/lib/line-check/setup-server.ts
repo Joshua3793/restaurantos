@@ -25,7 +25,7 @@ export async function groupWithStation(groupId: string) {
 export async function itemWithStation(itemId: string) {
   return prisma.lineItem.findFirst({
     where: { id: itemId },
-    select: { id: true, group: { select: { stationId: true, station: { select: { revenueCenterId: true } } } } },
+    select: { id: true, prepItemId: true, group: { select: { stationId: true, station: { select: { revenueCenterId: true } } } } },
   })
 }
 

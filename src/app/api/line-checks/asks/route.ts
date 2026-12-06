@@ -12,9 +12,9 @@ export type LineAsk = {
 }
 
 /**
- * GET ?rcId — what the stations asked Production for: recipe lines marked Prep or
- * 911 that the chef has not answered yet, from last night's close (or this
- * morning's full check). 911 first.
+ * GET ?rcId — what the stations sent to Production: recipe lines with "Send to
+ * Production" on (an old "Prep" mark counts) that the chef has not answered yet,
+ * from last night's close (or this morning's full check). 911 first.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
     const today = pacificDate(new Date())
     const rows = await prisma.lineCheck.findMany({
       where: {
-        askStatus: 'PENDING', prepItemId: { not: null }, state: { in: ['PREP', 'URGENT'] },
+        askStatus: 'PENDING', prepItemId: { not: null }, OR: [{ needsPrep: true }, { state: 'PREP' }],
         run: { businessDate: { gte: minusDays(today, 1) }, station: { revenueCenterId: rcId } },
       },
       orderBy: [{ markedAt: 'desc' }],

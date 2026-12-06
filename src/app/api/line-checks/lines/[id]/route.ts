@@ -4,14 +4,16 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { whoOf } from '@/lib/checklists/who'
 import { syncLineUrgentItem } from '@/lib/inbox/line-urgent'
-import { canMark, isLineState, nextAsk } from '@/lib/line-check/rules'
+import { autoSend, canMark, canSendToProduction, isPriority, nextAsk, sentToProduction } from '@/lib/line-check/rules'
 import { toLineView } from '@/lib/line-check/view'
 
 export const dynamic = 'force-dynamic'
 
 /**
- * PATCH { state?: 'PAR'|'BACKUP'|'PREP'|'URGENT'|null, done?: boolean } — a cook marks a
- * station line (closing, or the full check at opening) or ticks an opening job done.
+ * PATCH { state?: 'PAR'|'BACKUP'|'URGENT'|null, needsPrep?: boolean, done?: boolean } — a
+ * cook sets a station line's priority (closing, or the full check at opening), switches
+ * "Send to Production" on or off beside it (recipe items the manager allows), or ticks an
+ * opening job done. Tapping 911 switches Send to Production on by itself where allowed.
  * Any signed-in cook who can write the kitchen. A signed run is history: 409.
  */
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
@@ -37,13 +39,26 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
     if (body?.state !== undefined) {
       const next = body.state === null ? null : body.state
-      if (next !== null && !isLineState(next)) return NextResponse.json({ error: 'Pick Par, Backup, Prep or 911' }, { status: 400 })
+      if (next !== null && !isPriority(next)) return NextResponse.json({ error: 'Pick Par, Backup or 911' }, { status: 400 })
       if (next && !canMark(line, next)) return NextResponse.json({ error: 'That flag is switched off for this item' }, { status: 400 })
       data.state = next
       data.markedById = next ? who.id : null
       data.markedByName = next ? who.name : null
       data.markedAt = next ? now : null
-      data.askStatus = nextAsk(line, next)
+    }
+    if (body?.needsPrep !== undefined && typeof body.needsPrep !== 'boolean') {
+      return NextResponse.json({ error: 'needsPrep must be true or false' }, { status: 400 })
+    }
+    if (body?.needsPrep === true && !canSendToProduction(line)) {
+      return NextResponse.json({ error: 'Only recipe items can be sent to Production' }, { status: 400 })
+    }
+    if (body?.state !== undefined || body?.needsPrep !== undefined) {
+      const was = sentToProduction(line)
+      const sent: boolean = body?.needsPrep ?? (body?.state !== undefined && autoSend(line, body.state) ? true : was)
+      data.needsPrep = sent
+      // An old "Prep" mark becomes the new shape on its first change: a backup, sent.
+      if (line.state === 'PREP' && data.state === undefined) data.state = 'BACKUP'
+      data.askStatus = nextAsk(line, sent)
     }
     if (body?.done !== undefined) {
       if (typeof body.done !== 'boolean') return NextResponse.json({ error: 'done must be true or false' }, { status: 400 })

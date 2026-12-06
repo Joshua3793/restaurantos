@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
         include: {
           lines: { orderBy: { sortOrder: 'asc' } },
           crew: { orderBy: { joinedAt: 'asc' } },
-          lineChecks: { select: { state: true, askStatus: true } },
+          lineChecks: { select: { state: true, needsPrep: true, askStatus: true } },
           station: { select: { name: true, color: true, isShared: true, sortOrder: true } },
         },
       }),

@@ -4,14 +4,15 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { whoOf } from '@/lib/checklists/who'
 import { syncLineUrgentItem } from '@/lib/inbox/line-urgent'
-import { canMark, isLineState, nextAsk } from '@/lib/line-check/rules'
+import { autoSend, canMark, canSendToProduction, isPriority, nextAsk, sentToProduction } from '@/lib/line-check/rules'
 import { toLineView } from '@/lib/line-check/view'
 
 export const dynamic = 'force-dynamic'
 
 /**
- * POST { lineItemId, state } — "+ Something else is short" at opening: puts a station
- * item that closed on par (so is not on the opening list) on it, marked.
+ * POST { lineItemId, state, needsPrep? } — "+ Something else is short" at opening: puts a
+ * station item that closed on par (so is not on the opening list) on it, with its priority
+ * and, for a recipe item, "Send to Production" (on by itself with 911).
  */
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   try {
@@ -25,7 +26,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     if (run.status === 'SIGNED') return NextResponse.json({ error: 'This list is signed off' }, { status: 409 })
     const body = await req.json().catch(() => null)
     const state = body?.state
-    if (!isLineState(state)) return NextResponse.json({ error: 'Pick Par, Backup, Prep or 911' }, { status: 400 })
+    if (!isPriority(state)) return NextResponse.json({ error: 'Pick Par, Backup or 911' }, { status: 400 })
+    if (body?.needsPrep !== undefined && typeof body.needsPrep !== 'boolean') return NextResponse.json({ error: 'needsPrep must be true or false' }, { status: 400 })
     const item = typeof body?.lineItemId === 'string'
       ? await prisma.lineItem.findFirst({
         where: { id: body.lineItemId, isActive: true, group: { stationId: run.stationId } },
@@ -37,14 +39,16 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       : null
     if (!item) return NextResponse.json({ error: 'Unknown item' }, { status: 400 })
     if (!canMark(item, state)) return NextResponse.json({ error: 'That flag is switched off for this item' }, { status: 400 })
+    if (body?.needsPrep === true && !canSendToProduction(item)) return NextResponse.json({ error: 'Only recipe items can be sent to Production' }, { status: 400 })
     const who = await whoOf(user)
     // Same group order as the snapshot: the group's place among the station's active groups.
     const groups = await prisma.lineGroup.findMany({ where: { stationId: run.stationId, isActive: true }, orderBy: { sortOrder: 'asc' }, select: { id: true } })
     const groupOrder = Math.max(0, groups.findIndex(g => g.id === item.groupId))
     const existing = await prisma.lineCheck.findUnique({
       where: { runId_lineItemId: { runId: run.id, lineItemId: item.id } },
-      select: { prepItemId: true, state: true, askStatus: true },
+      select: { prepItemId: true, state: true, needsPrep: true, askStatus: true },
     })
+    const sent: boolean = body?.needsPrep ?? (autoSend(item, state) || (existing ? sentToProduction(existing) : false))
     const saved = await prisma.$transaction(async tx => {
       const row = await tx.lineCheck.upsert({
         where: { runId_lineItemId: { runId: run.id, lineItemId: item.id } },
@@ -52,10 +56,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           runId: run.id, lineItemId: item.id, groupName: item.group.name, groupOrder, name: item.name,
           prepItemId: item.prepItemId, container: item.container, par: item.par, sortOrder: 1000 + run._count.lineChecks,
           action: item.action, canBackup: item.canBackup, canPrep: item.canPrep, canUrgent: item.canUrgent,
-          state, markedById: who.id, markedByName: who.name, markedAt: new Date(),
-          askStatus: nextAsk({ prepItemId: item.prepItemId, state: null, askStatus: null }, state),
+          state, needsPrep: sent, markedById: who.id, markedByName: who.name, markedAt: new Date(),
+          askStatus: nextAsk({ prepItemId: item.prepItemId, state: null, needsPrep: false, askStatus: null }, sent),
         },
-        update: { state, markedById: who.id, markedByName: who.name, markedAt: new Date(), askStatus: nextAsk(existing ?? { prepItemId: item.prepItemId, state: null, askStatus: null }, state) },
+        update: { state, needsPrep: sent, markedById: who.id, markedByName: who.name, markedAt: new Date(), askStatus: nextAsk(existing ?? { prepItemId: item.prepItemId, state: null, needsPrep: false, askStatus: null }, sent) },
       })
       await syncLineUrgentItem(tx, { line: { id: row.id, lineItemId: row.lineItemId, name: row.name, state: row.state, doneAt: row.doneAt }, station: run.station, who })
       return row

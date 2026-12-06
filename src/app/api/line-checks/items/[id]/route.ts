@@ -10,8 +10,9 @@ export const dynamic = 'force-dynamic'
 
 /**
  * PATCH { name?, container?, par?, action?, canBackup?, canPrep?, canUrgent?, groupId?,
- * isActive? } — edit an item, switch a flag on or off for the cook, move it to another
- * group of the same station, or remove it (soft). Open runs keep their copy.
+ * isActive? } — edit an item, switch a priority (Backup, 911) or "Send to Production"
+ * (canPrep, recipe items only) on or off for the cook, move it to another group of the
+ * same station, or remove it (soft). Open runs keep their copy.
  */
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   try {
@@ -42,6 +43,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       if (v === null) return fail(400, 'A flag is on or off')
       if (v !== undefined) data[k] = v
     }
+    if (data.canPrep && !it.prepItemId) return fail(400, 'Only recipe items can be sent to Production')
     if (b.groupId !== undefined) {
       const g = typeof b.groupId === 'string' ? await groupWithStation(b.groupId) : null
       if (!g || g.stationId !== it.group.stationId) return fail(400, 'Unknown group')
