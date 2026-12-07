@@ -10,6 +10,7 @@
 import { loadCountQueue, type CountMutation } from '@/lib/count-offline'
 import { loadTempQueue } from '@/components/temps/temp-queue'
 import { loadLineQueue } from '@/components/checklists/line-queue'
+import { loadStationPrepQueue } from '@/components/checklists/line/line-prep-queue'
 import { loadQueue as loadPrepQueue, deduplicateQueue as dedupePrep } from '@/lib/prep-offline'
 import { countPendingScans } from '@/lib/pending-scans'
 
@@ -27,6 +28,7 @@ export async function countWaitingToSend(): Promise<number> {
     safe(() => new Set(loadCountQueue().map(countKey)).size) +
     safe(() => loadTempQueue().length) +
     safe(() => loadLineQueue().length) +
+    safe(() => loadStationPrepQueue().length) +
     safe(() => dedupePrep(loadPrepQueue()).length)
   const scans = await countPendingScans().catch(() => 0)
   return sync + scans

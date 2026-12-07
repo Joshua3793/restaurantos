@@ -6,6 +6,8 @@ import { whoOf } from '@/lib/checklists/who'
 import { syncLineUrgentItem } from '@/lib/inbox/line-urgent'
 import { autoSend, canMark, canSendToProduction, isPriority, nextAsk, sentToProduction } from '@/lib/line-check/rules'
 import { toLineView } from '@/lib/line-check/view'
+import { answeredAt, replayMoment } from '@/lib/checklists/answered-at'
+import { isStaleReplay } from '@/lib/line-check/offline'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,6 +15,9 @@ export const dynamic = 'force-dynamic'
  * POST { lineItemId, state, needsPrep? } — "+ Something else is short" at opening: puts a
  * station item that closed on par (so is not on the opening list) on it, with its priority
  * and, for a recipe item, "Send to Production" (on by itself with 911).
+ * Safe to replay (one line per item per run). With `takenAt` (a phone that saved with
+ * no signal) the mark keeps its real time and never overwrites one someone else made
+ * after it: that line comes back unchanged with `stale: true`.
  */
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   try {
@@ -44,10 +49,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     // Same group order as the snapshot: the group's place among the station's active groups.
     const groups = await prisma.lineGroup.findMany({ where: { stationId: run.stationId, isActive: true }, orderBy: { sortOrder: 'asc' }, select: { id: true } })
     const groupOrder = Math.max(0, groups.findIndex(g => g.id === item.groupId))
-    const existing = await prisma.lineCheck.findUnique({
-      where: { runId_lineItemId: { runId: run.id, lineItemId: item.id } },
-      select: { prepItemId: true, state: true, needsPrep: true, askStatus: true },
-    })
+    const existing = await prisma.lineCheck.findUnique({ where: { runId_lineItemId: { runId: run.id, lineItemId: item.id } } })
+    if (existing && isStaleReplay(existing, replayMoment(body?.takenAt), who.id)) {
+      return NextResponse.json({ line: toLineView(existing), stale: true })
+    }
+    const at = answeredAt(body?.takenAt, new Date())
     const sent: boolean = body?.needsPrep ?? (autoSend(item, state) || (existing ? sentToProduction(existing) : false))
     const saved = await prisma.$transaction(async tx => {
       const row = await tx.lineCheck.upsert({
@@ -56,10 +62,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           runId: run.id, lineItemId: item.id, groupName: item.group.name, groupOrder, name: item.name,
           prepItemId: item.prepItemId, container: item.container, par: item.par, sortOrder: 1000 + run._count.lineChecks,
           action: item.action, canBackup: item.canBackup, canPrep: item.canPrep, canUrgent: item.canUrgent,
-          state, needsPrep: sent, markedById: who.id, markedByName: who.name, markedAt: new Date(),
+          state, needsPrep: sent, markedById: who.id, markedByName: who.name, markedAt: at,
           askStatus: nextAsk({ prepItemId: item.prepItemId, state: null, needsPrep: false, askStatus: null }, sent),
         },
-        update: { state, needsPrep: sent, markedById: who.id, markedByName: who.name, markedAt: new Date(), askStatus: nextAsk(existing ?? { prepItemId: item.prepItemId, state: null, needsPrep: false, askStatus: null }, sent) },
+        update: { state, needsPrep: sent, markedById: who.id, markedByName: who.name, markedAt: at, askStatus: nextAsk(existing ?? { prepItemId: item.prepItemId, state: null, needsPrep: false, askStatus: null }, sent) },
       })
       await syncLineUrgentItem(tx, { line: { id: row.id, lineItemId: row.lineItemId, name: row.name, state: row.state, doneAt: row.doneAt }, station: run.station, who })
       return row

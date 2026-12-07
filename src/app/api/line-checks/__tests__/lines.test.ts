@@ -138,4 +138,52 @@ describe('PATCH /api/line-checks/lines/[id]', () => {
     expect(update).not.toHaveBeenCalled()
     expect((await res.json()).line.state).toBe('URGENT')
   })
+  it('Rest on par with a Send to Production folded in: the priority is held back, the send still saves', async () => {
+    findUnique.mockResolvedValue(lineWith({ state: 'BACKUP' }))
+    const res = await patch({ state: 'PAR', onlyIfUnmarked: true, needsPrep: true })
+    expect(res.status).toBe(200)
+    const d = update.mock.calls[0][0].data
+    expect(d).toMatchObject({ needsPrep: true, askStatus: 'PENDING' })
+    expect(d.state).toBeUndefined()
+  })
+
+  describe('a replay from a phone that saved with no signal (takenAt)', () => {
+    const taken = () => new Date(Date.now() - 20 * 60_000)
+    it('keeps the time the cook marked it', async () => {
+      const at = taken()
+      findUnique.mockResolvedValue(lineWith({}))
+      await patch({ state: 'BACKUP', done: true, takenAt: at.toISOString() })
+      const d = update.mock.calls[0][0].data
+      expect(d).toMatchObject({ state: 'BACKUP', markedById: 'u1' })
+      expect((d.markedAt as Date).getTime()).toBe(at.getTime())
+      expect((d.doneAt as Date).getTime()).toBe(at.getTime())
+    })
+    it('never overwrites a mark someone else made after it: the line comes back unchanged, stale', async () => {
+      findUnique.mockResolvedValue(lineWith({ state: 'PAR', markedById: 'u2', markedByName: 'Leo', markedAt: new Date(Date.now() - 5 * 60_000) }))
+      const res = await patch({ state: 'URGENT', takenAt: taken().toISOString() })
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.stale).toBe(true)
+      expect(body.line.state).toBe('PAR')
+      expect(update).not.toHaveBeenCalled()
+      expect(syncLineUrgentItem).not.toHaveBeenCalled()
+    })
+    it('replaces the cook’s OWN later mark, and one someone else made BEFORE it', async () => {
+      findUnique.mockResolvedValue(lineWith({ state: 'PAR', markedById: 'u1', markedAt: new Date(Date.now() - 5 * 60_000) }))
+      await patch({ state: 'URGENT', takenAt: taken().toISOString() })
+      findUnique.mockResolvedValue(lineWith({ state: 'PAR', markedById: 'u2', markedAt: new Date(Date.now() - 60 * 60_000) }))
+      await patch({ state: 'URGENT', takenAt: taken().toISOString() })
+      expect(update).toHaveBeenCalledTimes(2)
+    })
+    it('a time from the future or from days ago is not believed: saved as now', async () => {
+      findUnique.mockResolvedValue(lineWith({}))
+      const before = Date.now()
+      await patch({ state: 'BACKUP', takenAt: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString() })
+      expect((update.mock.calls[0][0].data.markedAt as Date).getTime()).toBeGreaterThanOrEqual(before)
+    })
+    it('a signed run still refuses it (409), so the phone drops it and says so', async () => {
+      findUnique.mockResolvedValue(lineWith({}, { status: 'SIGNED' }))
+      expect((await patch({ state: 'BACKUP', takenAt: taken().toISOString() })).status).toBe(409)
+    })
+  })
 })

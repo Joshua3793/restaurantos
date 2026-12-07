@@ -6,6 +6,8 @@ import { whoOf } from '@/lib/checklists/who'
 import { syncLineUrgentItem } from '@/lib/inbox/line-urgent'
 import { autoSend, canMark, canSendToProduction, isPriority, nextAsk, sentToProduction } from '@/lib/line-check/rules'
 import { toLineView } from '@/lib/line-check/view'
+import { answeredAt, replayMoment } from '@/lib/checklists/answered-at'
+import { isStaleReplay } from '@/lib/line-check/offline'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,6 +17,12 @@ export const dynamic = 'force-dynamic'
  * "Send to Production" on or off beside it (recipe items the manager allows), or ticks an
  * opening job done. Tapping 911 switches Send to Production on by itself where allowed.
  * Any signed-in cook who can write the kitchen. A signed run is history: 409.
+ *
+ * `takenAt` marks a replay from a phone that saved with no signal: the mark keeps
+ * the time the cook made it, and it never overwrites a line someone else marked or
+ * ticked AFTER that — the line comes back unchanged with `stale: true` and the
+ * phone drops its queued mark. `onlyIfUnmarked` ("Rest on par") holds back the
+ * priority alone; a Send to Production or a tick sent with it still saves.
  */
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   try {
@@ -28,16 +36,20 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (line.run.status === 'SIGNED') return NextResponse.json({ error: 'This list is signed off' }, { status: 409 })
 
     const body = await req.json().catch(() => null)
+    const { run: _run, ...current } = line
     // Rest on par: never overwrite a line another phone has already marked.
-    if (body?.onlyIfUnmarked === true && line.state !== null) {
-      const { run: _run, ...current } = line
+    const keepState = body?.onlyIfUnmarked === true && line.state !== null
+    if (keepState && body?.needsPrep === undefined && body?.done === undefined) {
       return NextResponse.json({ line: toLineView(current) })
     }
     const who = await whoOf(user)
-    const now = new Date()
+    if (isStaleReplay(line, replayMoment(body?.takenAt), who.id)) {
+      return NextResponse.json({ line: toLineView(current), stale: true })
+    }
+    const now = answeredAt(body?.takenAt, new Date())
     const data: Record<string, unknown> = {}
 
-    if (body?.state !== undefined) {
+    if (body?.state !== undefined && !keepState) {
       const next = body.state === null ? null : body.state
       if (next !== null && !isPriority(next)) return NextResponse.json({ error: 'Pick Par, Backup or 911' }, { status: 400 })
       if (next && !canMark(line, next)) return NextResponse.json({ error: 'That flag is switched off for this item' }, { status: 400 })
@@ -52,9 +64,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (body?.needsPrep === true && !canSendToProduction(line)) {
       return NextResponse.json({ error: 'Only recipe items can be sent to Production' }, { status: 400 })
     }
-    if (body?.state !== undefined || body?.needsPrep !== undefined) {
+    const marks = body?.state !== undefined && !keepState
+    if (marks || body?.needsPrep !== undefined) {
       const was = sentToProduction(line)
-      const sent: boolean = body?.needsPrep ?? (body?.state !== undefined && autoSend(line, body.state) ? true : was)
+      const sent: boolean = body?.needsPrep ?? (marks && autoSend(line, body.state) ? true : was)
       data.needsPrep = sent
       // An old "Prep" mark becomes the new shape on its first change: a backup, sent.
       if (line.state === 'PREP' && data.state === undefined) data.state = 'BACKUP'

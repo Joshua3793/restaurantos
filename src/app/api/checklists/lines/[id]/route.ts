@@ -7,6 +7,7 @@ import { applyLine, type LineAction } from '@/lib/checklists/apply-line'
 import { pacificHHMM, runProgress } from '@/lib/checklists/rules'
 import { loadRunView } from '@/lib/checklists/runs'
 import { whoOf } from '@/lib/checklists/who'
+import { answeredAt } from '@/lib/checklists/answered-at'
 import { ensureInboxSeeded } from '@/lib/inbox/tags'
 import { syncFlagItem } from '@/lib/inbox/flags'
 
@@ -16,18 +17,6 @@ const SIGNED_MSG = 'Signed off — ask a lead to reopen'
 
 /** Thrown inside the transaction when the run was signed off after we looked: rolls everything back. */
 class RunLockedError extends Error {}
-
-/**
- * When the cook answered. A phone that saved with no signal replays its queue
- * later and sends `takenAt`; it is believed within the last 24 h and not in the
- * future (a few minutes of clock drift allowed), otherwise the answer is now.
- */
-function answeredAt(raw: unknown, now: Date): Date {
-  if (typeof raw !== 'string') return now
-  const t = new Date(raw).getTime()
-  if (Number.isNaN(t) || t > now.getTime() + 5 * 60_000 || t < now.getTime() - 24 * 60 * 60_000) return now
-  return new Date(Math.min(t, now.getTime()))
-}
 
 /**
  * The Temps-log row id for a replayed first temp answer: the same job + the same
