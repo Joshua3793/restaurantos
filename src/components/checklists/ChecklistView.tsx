@@ -1,7 +1,9 @@
 'use client'
+import { Check } from 'lucide-react'
 import type { RunView } from '@/lib/checklists/runs'
 import type { Handover, StationCard } from '@/lib/checklists/cook-view'
 import { runProgress, type Phase } from '@/lib/checklists/rules'
+import { noteWhen, type HandoverKind } from '@/lib/checklists/handover'
 import { LineRow, firstName, type RowLine } from './LineRow'
 import { cardRows, keepRow, sectionsFor, type ListFilter, type ListRow } from '@/lib/checklists/list-layout'
 
@@ -14,6 +16,44 @@ import { cardRows, keepRow, sectionsFor, type ListFilter, type ListRow } from '@
 
 type Row = ListRow<RowLine>
 
+/**
+ * A closing note on the opening list. It always says which night it is from
+ * ("Last night" only when it truly is), and "Got it" takes it off the screen.
+ */
+function ClosingNote({ title, note, today, inset = false, onGotIt }: {
+  title: string
+  note: Handover
+  /** The opening's own day, to say how old the note is. */
+  today: string
+  /** Inside a station card (smaller, inset) instead of on the page. */
+  inset?: boolean
+  onGotIt?: () => void
+}) {
+  return (
+    <section
+      aria-label={title}
+      className={`bg-gold-soft flex flex-col gap-1.5 ${inset ? 'mx-3 mt-3 rounded-[10px] px-3 py-2.5' : 'rounded-[14px] px-4 py-3'}`}
+    >
+      <span className="font-mono text-[10px] font-medium leading-[1.4] tracking-[0.08em] text-gold-2 uppercase">
+        {title} · {noteWhen(note.businessDate, today)}
+      </span>
+      <span className={`${inset ? 'text-[13.5px]' : 'text-[14px]'} leading-[1.45] text-ink-2 whitespace-pre-wrap [overflow-wrap:anywhere]`}>
+        {note.note}
+        {note.byName && <span className="text-ink-3"> — {firstName(note.byName)}</span>}
+      </span>
+      {onGotIt && (
+        <button
+          type="button"
+          onClick={onGotIt}
+          className="self-start mt-1 min-h-[44px] px-4 inline-flex items-center gap-1.5 rounded-full border border-gold bg-paper text-[13.5px] font-medium text-ink active:bg-bg-2"
+        >
+          <Check size={15} aria-hidden /> Got it
+        </button>
+      )}
+    </section>
+  )
+}
+
 export function ChecklistView({
   phase,
   mine,
@@ -21,6 +61,8 @@ export function ChecklistView({
   stations,
   handover,
   kitchenNote = null,
+  today,
+  onGotIt,
   busyIds,
   onTap,
   onMore,
@@ -36,6 +78,10 @@ export function ChecklistView({
   handover: Record<string, Handover>
   /** OPEN: last night's kitchen handover (the "Close the day" note), shown to every opener. */
   kitchenNote?: Handover | null
+  /** The opening's own day ('YYYY-MM-DD'): notes say how old they are against it. */
+  today: string
+  /** "Got it" on a closing note: it leaves the screen. */
+  onGotIt?: (kind: HandoverKind, id: string) => void
   /** Lines with a save in flight. */
   busyIds: ReadonlySet<string>
   onTap: (line: RowLine) => void
@@ -121,13 +167,12 @@ export function ChecklistView({
       </section>
 
       {phase === 'OPEN' && kitchenNote && (
-        <section aria-label="Kitchen handover" className="rounded-[14px] bg-gold-soft px-4 py-3 flex flex-col gap-1">
-          <span className="font-mono text-[10px] font-medium tracking-[0.08em] text-gold-2">KITCHEN HANDOVER · LAST NIGHT</span>
-          <span className="text-[14px] leading-[1.45] text-ink-2">
-            {kitchenNote.note}
-            {kitchenNote.byName && <span className="text-ink-3"> — {firstName(kitchenNote.byName)}</span>}
-          </span>
-        </section>
+        <ClosingNote
+          title="Kitchen handover"
+          note={kitchenNote}
+          today={today}
+          onGotIt={onGotIt ? () => onGotIt('KITCHEN', kitchenNote.id) : undefined}
+        />
       )}
 
       {mine.map((run, i) => {
@@ -145,10 +190,13 @@ export function ChecklistView({
               </div>
             )}
             {note && (
-              <div className="mx-3 mt-3 rounded-[10px] bg-gold-soft px-3 py-2.5 text-[13.5px] leading-[1.45] text-ink-2">
-                <b className="font-semibold text-ink">Last night:</b> {note.note}
-                {note.byName && <span className="text-ink-3"> — {firstName(note.byName)}</span>}
-              </div>
+              <ClosingNote
+                title="Closing note"
+                note={note}
+                today={today}
+                inset
+                onGotIt={onGotIt ? () => onGotIt('STATION', note.id) : undefined}
+              />
             )}
             {rows.length === 0 ? (
               <p className="m-0 px-4 py-4 text-[14px] text-ink-3">Nothing on the {station?.name ?? 'station'} list today.</p>

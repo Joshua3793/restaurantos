@@ -225,7 +225,7 @@ export async function loadRunView(runId: string): Promise<RunView> {
 export async function lastHandover(
   stationId: string,
   beforeDate: string,
-): Promise<{ note: string; byName: string | null; businessDate: string } | null> {
+): Promise<{ id: string; note: string; byName: string | null; businessDate: string; at: string | null } | null> {
   const run = await prisma.checklistRun.findFirst({
     where: {
       stationId,
@@ -236,9 +236,9 @@ export async function lastHandover(
       NOT: { handoverNote: '' },
     },
     orderBy: { businessDate: 'desc' },
-    select: { handoverNote: true, signedOffByName: true, businessDate: true },
+    select: { id: true, handoverNote: true, signedOffByName: true, signedOffAt: true, businessDate: true },
   })
   const note = run?.handoverNote?.trim()
   if (!run || !note) return null
-  return { note, byName: run.signedOffByName, businessDate: run.businessDate }
+  return { id: run.id, note, byName: run.signedOffByName, businessDate: run.businessDate, at: run.signedOffAt ? run.signedOffAt.toISOString() : null }
 }

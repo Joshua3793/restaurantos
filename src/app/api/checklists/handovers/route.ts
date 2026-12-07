@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { isRcInScope } from '@/lib/rc-scope'
 import { minusDays, shiftBusinessDate } from '@/lib/checklists/rules'
+import { acksFor } from '@/lib/checklists/handover-acks'
 import type { HandoverNote, HandoversView } from '@/lib/pass'
 
 export const dynamic = 'force-dynamic'
@@ -12,7 +13,8 @@ export const dynamic = 'force-dynamic'
  * for the Pass's "From last night". Only SIGNED CLOSE runs with a note count.
  * The date is the current close shift's business date once any of its notes
  * exist; until then (all morning) it is the day before. Shared station first,
- * then the stations' own order. No money here.
+ * then the stations' own order. Each note says who tapped "Got it" on it at
+ * the opening, if anyone has. No money here.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -34,6 +36,7 @@ export async function GET(req: NextRequest) {
         station: { revenueCenterId: rcId },
       },
       select: {
+        id: true,
         businessDate: true,
         signedOffByName: true,
         signedOffAt: true,
@@ -47,8 +50,13 @@ export async function GET(req: NextRequest) {
       .filter(r => r.note.length > 0)
     const businessDate = withNote.some(r => r.businessDate === current) ? current : previous
 
-    const notes: HandoverNote[] = withNote
-      .filter(r => r.businessDate === businessDate)
+    const shown = withNote.filter(r => r.businessDate === businessDate)
+    const readBy = new Map<string, string>()
+    for (const a of await acksFor('STATION', shown.map(r => r.id))) {
+      if (!readBy.has(a.sourceId)) readBy.set(a.sourceId, a.userName)
+    }
+
+    const notes: HandoverNote[] = shown
       .sort((a, b) =>
         Number(b.station.isShared) - Number(a.station.isShared)
         || a.station.sortOrder - b.station.sortOrder
@@ -60,6 +68,7 @@ export async function GET(req: NextRequest) {
         byName: r.signedOffByName,
         at: r.signedOffAt ? r.signedOffAt.toISOString() : null,
         note: r.note,
+        readBy: readBy.get(r.id) ?? null,
       }))
 
     const body: HandoversView = { businessDate, notes }
