@@ -68,6 +68,34 @@ describe('POST /api/line-checks/asks/decide', () => {
     expect(updateMany.mock.calls.map(c => c[0].where.id.in)).toEqual([['l1'], ['l2']])
     expect(updateMany.mock.calls[0][0]).toMatchObject({ data: { askStatus: 'ADDED', askByName: 'Chef Ana' } })
   })
+  it('In Production List: an ask for an item already on the list is answered with no second job and no reason', async () => {
+    findMany.mockResolvedValue([pending('l1', 'p1')])
+    prepFind.mockResolvedValue([{ id: 'p1', isOnList: true }])
+    const res = await post({ lineIds: ['l1'], decision: 'LISTED' })
+    expect(res.status).toBe(200)
+    expect(putOnDraft).not.toHaveBeenCalled()
+    expect(updateMany.mock.calls[0][0]).toMatchObject({ where: { id: { in: ['l1'] } }, data: { askStatus: 'ADDED', askByName: 'Chef Ana', askNote: null } })
+  })
+  it('In Production List on an item that has left the list is a 409: it has to be added', async () => {
+    findMany.mockResolvedValue([pending('l1', 'p1')])
+    prepFind.mockResolvedValue([{ id: 'p1', isOnList: false }])
+    const res = await post({ lineIds: ['l1'], decision: 'LISTED' })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('It is not on the Production list any more — add it instead')
+    expect(updateMany).not.toHaveBeenCalled()
+  })
+  it('In Production List for several: the ones still on the list are answered, the rest stay waiting', async () => {
+    findMany.mockResolvedValue([pending('l1', 'p1'), pending('l2', 'p2'), pending('l3', 'p1')])
+    prepFind.mockResolvedValue([{ id: 'p1', isOnList: true }, { id: 'p2', isOnList: false }])
+    const res = await post({ lineIds: ['l1', 'l2', 'l3'], decision: 'LISTED' })
+    expect(await res.json()).toMatchObject({ ok: true, count: 2, skipped: 1 })
+    expect(updateMany.mock.calls[0][0].where.id.in).toEqual(['l1', 'l3'])
+    expect(putOnDraft).not.toHaveBeenCalled()
+  })
+  it('a cook (STAFF) cannot answer In Production List either (403)', async () => {
+    role = 'STAFF'
+    expect((await post({ lineIds: ['l1'], decision: 'LISTED' })).status).toBe(403)
+  })
   it('Not needed with a reason marks DECLINED with the note', async () => {
     findMany.mockResolvedValue([pending('l1', 'p1')])
     await post({ lineIds: ['l1'], decision: 'DECLINE', note: 'Enough in the walk-in' })
