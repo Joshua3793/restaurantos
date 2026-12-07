@@ -11,6 +11,7 @@ class MockAuthError extends Error {
 const requireSession = vi.fn(async (_min?: string) => ({ id: 'u9', name: 'Lena', email: 'l@x.ca', role: 'LEAD', isActive: true }))
 const isRcInScope = vi.fn(async (..._a: unknown[]) => true)
 const runFindMany = vi.fn()
+const acksFor = vi.fn()
 
 vi.mock('@/lib/prisma', () => ({
   prisma: { checklistRun: { findMany: (...a: unknown[]) => runFindMany(...a) } },
@@ -19,6 +20,7 @@ vi.mock('@/lib/auth', () => ({
   requireSession: (...a: unknown[]) => requireSession(...(a as [string?])),
   AuthError: MockAuthError,
 }))
+vi.mock('@/lib/checklists/handover-acks', () => ({ acksFor: (...a: unknown[]) => acksFor(...a) }))
 vi.mock('@/lib/rc-scope', () => ({ isRcInScope: (...a: unknown[]) => isRcInScope(...a) }))
 vi.mock('@/lib/checklists/rules', async orig => ({
   ...(await orig<typeof import('@/lib/checklists/rules')>()),
@@ -30,6 +32,7 @@ const { GET } = await import('@/app/api/checklists/handovers/route')
 const get = (qs: string) => GET({ nextUrl: new URL('http://x/api/checklists/handovers?' + qs) } as unknown as NextRequest)
 
 const run = (date: string, name: string, note: string | null, o: { isShared?: boolean; sortOrder?: number; by?: string } = {}) => ({
+  id: `c-${name}`,
   businessDate: date,
   signedOffByName: o.by ?? 'Leo',
   signedOffAt: new Date(`${date}T05:48:00Z`),
@@ -41,6 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   isRcInScope.mockResolvedValue(true)
   runFindMany.mockResolvedValue([])
+  acksFor.mockResolvedValue([])
 })
 
 describe('GET /api/checklists/handovers', () => {
@@ -77,8 +81,8 @@ describe('GET /api/checklists/handovers', () => {
     const body = await (await get('rcId=rc1')).json()
     expect(body.businessDate).toBe('2026-10-29')
     expect(body.notes).toEqual([
-      { stationName: 'Grill', color: '#123456', isShared: false, byName: 'Leo', at: '2026-10-29T05:48:00.000Z', note: 'Drain under the flat-top is slow.' },
-      { stationName: 'Pastry', color: '#123456', isShared: false, byName: 'Ana', at: '2026-10-29T05:48:00.000Z', note: 'Croissant dough is top shelf.' },
+      { stationName: 'Grill', color: '#123456', isShared: false, byName: 'Leo', at: '2026-10-29T05:48:00.000Z', note: 'Drain under the flat-top is slow.', readBy: null },
+      { stationName: 'Pastry', color: '#123456', isShared: false, byName: 'Ana', at: '2026-10-29T05:48:00.000Z', note: 'Croissant dough is top shelf.', readBy: null },
     ])
   })
 
@@ -111,6 +115,23 @@ describe('GET /api/checklists/handovers', () => {
     ])
     const body = await (await get('rcId=rc1')).json()
     expect(body.notes.map((n: { stationName: string }) => n.stationName)).toEqual(['Whole kitchen', 'Grill', 'Pastry'])
+  })
+
+  it('says who tapped Got it first on each note shown, and only asks about those', async () => {
+    runFindMany.mockResolvedValue([
+      run('2026-10-29', 'Grill', 'Old note'),
+      run('2026-10-30', 'Sauté', 'Fresh note'),
+      run('2026-10-30', 'Pastry', 'Bake croissants first thing'),
+    ])
+    acksFor.mockResolvedValue([
+      { sourceId: 'c-Pastry', userId: 'u2', userName: 'Ana Ruiz', at: new Date('2026-10-31T14:02:00Z') },
+      { sourceId: 'c-Pastry', userId: 'u3', userName: 'Dev', at: new Date('2026-10-31T14:30:00Z') },
+    ])
+    const body = await (await get('rcId=rc1')).json()
+    expect(acksFor).toHaveBeenCalledWith('STATION', expect.arrayContaining(['c-Sauté', 'c-Pastry']))
+    expect(acksFor.mock.calls[0][1]).toHaveLength(2)
+    const by = Object.fromEntries(body.notes.map((n: { stationName: string; readBy: string | null }) => [n.stationName, n.readBy]))
+    expect(by).toEqual({ 'Sauté': null, Pastry: 'Ana Ruiz' })
   })
 
   it('no notes at all: an empty list for the day before', async () => {

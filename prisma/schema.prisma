@@ -1424,6 +1424,23 @@ model ChecklistRunLine {
   @@index([linkId])
 }
 
+// Who tapped "Got it" on a closing note. One row per person per note. `sourceId`
+// is a plain column with NO FK: a ChecklistRun.id for kind 'STATION' (the note a
+// station's close left for its next opening), an EodClose.id for kind 'KITCHEN'
+// (the "Close the day" note every opener sees). A station note is cleared for the
+// whole station by the first row; a kitchen note is cleared per person.
+model HandoverAck {
+  id       String   @id @default(uuid())
+  kind     String // 'STATION' | 'KITCHEN'
+  sourceId String
+  userId   String
+  userName String
+  at       DateTime @default(now())
+
+  @@unique([kind, sourceId, userId])
+  @@index([kind, sourceId])
+}
+
 model ChecklistRunCrew {
   id       String       @id @default(uuid())
   runId    String

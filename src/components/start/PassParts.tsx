@@ -356,7 +356,7 @@ export function StationTileWide({ s, now }: { s: PassStation; now: Date }) {
 
 // ── from last night ────────────────────────────────────────────────────────
 
-type NoteRow = { key: string; where: string; color: string; text: string }
+type NoteRow = { key: string; where: string; color: string; text: string; /** Who tapped "Got it" on it at the opening. */ readBy?: string }
 
 /** The whole-kitchen close note (MANAGER, already only loaded for them) then each station's. */
 export function lastNightRows(d: Pick<StartData, 'lastClose' | 'handovers'>, now: Date): NoteRow[] {
@@ -374,6 +374,7 @@ export function lastNightRows(d: Pick<StartData, 'lastClose' | 'handovers'>, now
       where: [n.stationName.toUpperCase(), by?.toUpperCase()].filter(Boolean).join(' · '),
       color: n.color,
       text: n.note,
+      readBy: personName(n.readBy)?.split(' ')[0],
     })
   }
   return rows
@@ -396,7 +397,7 @@ export function LastNight({ d, now, right, compact = false }: {
       </div>
       {rows.map((r, i) => (
         <div key={r.key} className={`flex flex-col gap-1 ${compact ? 'px-[18px] py-[11px]' : 'px-4 py-3'} ${i > 0 ? 'border-t border-bg-2' : ''}`}>
-          <span className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.06em] text-ink-3"><TagDot color={r.color} />{r.where}</span>
+          <span className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.06em] text-ink-3"><TagDot color={r.color} />{r.where}{r.readBy && <span className="text-green-text"> · READ BY {r.readBy.toUpperCase()}</span>}</span>
           <span className={`${compact ? 'text-[13.5px]' : 'text-[14px]'} leading-[1.45] text-ink whitespace-pre-wrap`}>“{r.text}”</span>
         </div>
       ))}

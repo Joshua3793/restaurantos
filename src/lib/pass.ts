@@ -15,6 +15,8 @@ export type HandoverNote = {
   byName: string | null
   at: string | null
   note: string
+  /** First name-able person who tapped "Got it" on it at the opening; null while unread. */
+  readBy: string | null
 }
 
 export type HandoversView = { businessDate: string; notes: HandoverNote[] }

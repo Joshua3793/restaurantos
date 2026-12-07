@@ -262,9 +262,9 @@ describe('loadRunView', () => {
 
 describe('lastHandover', () => {
   it('asks for the latest signed close with a note before the date', async () => {
-    runFindFirst.mockResolvedValue({ handoverNote: 'Walk-in door sticks', signedOffByName: 'Sam', businessDate: '2026-10-27' })
+    runFindFirst.mockResolvedValue({ id: 'c1', handoverNote: 'Walk-in door sticks', signedOffByName: 'Sam', signedOffAt: new Date('2026-10-28T06:40:00Z'), businessDate: '2026-10-27' })
     const out = await lastHandover('s1', '2026-10-28')
-    expect(out).toEqual({ note: 'Walk-in door sticks', byName: 'Sam', businessDate: '2026-10-27' })
+    expect(out).toEqual({ id: 'c1', note: 'Walk-in door sticks', byName: 'Sam', businessDate: '2026-10-27', at: '2026-10-28T06:40:00.000Z' })
     expect(runFindFirst.mock.calls[0][0]).toMatchObject({
       where: {
         stationId: 's1', phase: 'CLOSE', status: 'SIGNED',

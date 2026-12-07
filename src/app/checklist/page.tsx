@@ -12,6 +12,8 @@ import { defaultPhase, type Phase } from '@/lib/checklists/rules'
 import { applyLine, type LineAction } from '@/lib/checklists/apply-line'
 import { discardQueuedFor, enqueueLine, flushLineQueue, hasQueued, loadLineQueue, waitingFromOthers } from '@/components/checklists/line-queue'
 import { OthersWaiting } from '@/components/checklists/OthersWaiting'
+import { enqueueAck, flushAckQueue, loadAckQueue } from '@/components/checklists/handover-ack-queue'
+import type { HandoverKind } from '@/lib/checklists/handover'
 import type { CookView } from '@/lib/checklists/cook-view'
 import type { LineView, RunView } from '@/lib/checklists/runs'
 import { StationPicker } from '@/components/checklists/StationPicker'
@@ -117,6 +119,20 @@ function withQueued(view: CookView, who: { id: string; name: string }): CookView
   return out
 }
 
+/** Take one closing note off the list (it was answered with "Got it"). */
+function withoutNote(view: CookView, kind: HandoverKind, id: string): CookView {
+  if (kind === 'KITCHEN') return view.kitchenNote?.id === id ? { ...view, kitchenNote: null } : view
+  const handover = Object.fromEntries(Object.entries(view.handover).filter(([, h]) => h.id !== id))
+  return { ...view, handover }
+}
+
+/** Notes this cook tapped "Got it" on, whose tap is still waiting on the phone, stay off a fresh list. */
+function withoutReadNotes(view: CookView, userId: string): CookView {
+  let out = view
+  for (const e of loadAckQueue()) if (e.userId === userId) out = withoutNote(out, e.kind, e.id)
+  return out
+}
+
 function replaceRun(view: CookView, run: RunView): CookView {
   return { ...view, mine: view.mine.map(r => (r.id === run.id ? run : r)) }
 }
@@ -215,7 +231,7 @@ function ChecklistScreen() {
     if (!paramPhase && !pinnedPhase.current) pinnedPhase.current = r.data.phase
     if (inflight.current > 0 || seq !== mutSeq.current) return
     setLoadError(null)
-    setView(whoRef.current.id ? withQueued(r.data, whoRef.current) : r.data)
+    setView(whoRef.current.id ? withoutReadNotes(withQueued(r.data, whoRef.current), whoRef.current.id) : r.data)
     setViewFor(myKey)
   }, [activeRcId, paramPhase, paramStation])
 
@@ -282,13 +298,49 @@ function ChecklistScreen() {
     }
   }, [load, refreshQueued, showError])
 
+  // "Got it" taps on closing notes that have not landed yet (handover-ack-queue.ts):
+  // sent with the answers above — on load, on reconnect and with the poll.
+  const ackFlushing = useRef(false)
+  const flushAcks = useCallback(async () => {
+    const uid = whoRef.current.id
+    if (!uid || ackFlushing.current) return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+    if (!loadAckQueue().some(e => e.userId === uid)) return
+    ackFlushing.current = true
+    try {
+      const res = await flushAckQueue(uid, async e => {
+        const r = await call<{ ok: true }>('/api/checklists/handovers/ack', {
+          method: 'POST',
+          body: JSON.stringify({ kind: e.kind, id: e.id, takenAt: e.takenAt }),
+        })
+        return r.ok ? { ok: true } : { ok: false, status: r.status }
+      })
+      if (res.refused > 0) {
+        showError('That note could not be marked as read — try again.')
+        load()   // puts it back on the screen
+      }
+    } finally {
+      ackFlushing.current = false
+    }
+  }, [load, showError])
+
+  /** "Got it": the note leaves the screen now; the tap is kept on the phone until the server has it. */
+  const gotIt = useCallback((kind: HandoverKind, id: string) => {
+    const uid = whoRef.current.id
+    if (!uid) return
+    enqueueAck({ kind, id, userId: uid, takenAt: new Date().toISOString() })
+    setView(v => (v ? withoutNote(v, kind, id) : v))
+    void flushAcks()
+  }, [flushAcks])
+
   const userId = user?.id ?? ''
   useEffect(() => {
     if (!userId) return
     flush()
-    const onOnline = () => { flush() }
-    const onVis = () => { if (document.visibilityState === 'visible') flush() }
-    const id = setInterval(() => { if (document.visibilityState === 'visible') flush() }, POLL_MS)
+    flushAcks()
+    const onOnline = () => { flush(); flushAcks() }
+    const onVis = () => { if (document.visibilityState === 'visible') { flush(); flushAcks() } }
+    const id = setInterval(() => { if (document.visibilityState === 'visible') { flush(); flushAcks() } }, POLL_MS)
     window.addEventListener('online', onOnline)
     document.addEventListener('visibilitychange', onVis)
     return () => {
@@ -296,7 +348,7 @@ function ChecklistScreen() {
       window.removeEventListener('online', onOnline)
       document.removeEventListener('visibilitychange', onVis)
     }
-  }, [userId, flush])
+  }, [userId, flush, flushAcks])
 
   const setBusy = (id: string, on: boolean) => {
     if (on) busyRef.current.add(id)
@@ -729,7 +781,9 @@ function ChecklistScreen() {
               shared={view.shared}
               stations={stations}
               handover={view.handover}
-            kitchenNote={view.kitchenNote}
+              kitchenNote={view.kitchenNote}
+              today={view.businessDate}
+              onGotIt={gotIt}
               busyIds={busyIds}
               onTap={tapLine}
               onMore={l => setSheetLineId(l.id)}
@@ -753,7 +807,9 @@ function ChecklistScreen() {
             shared={view.shared}
             stations={stations}
             handover={view.handover}
-            kitchenNote={view.kitchenNote}
+              kitchenNote={view.kitchenNote}
+              today={view.businessDate}
+              onGotIt={gotIt}
             busyIds={busyIds}
             onTap={tapLine}
             onMore={l => setSheetLineId(l.id)}
