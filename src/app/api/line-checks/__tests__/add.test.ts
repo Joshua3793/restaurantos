@@ -47,6 +47,22 @@ describe('POST /api/line-checks/runs/[id]/add', () => {
     await post({ lineItemId: 'i1', state: 'PAR', needsPrep: true })
     expect(upsert.mock.calls[0][0].create).toMatchObject({ state: 'PAR', needsPrep: true, askStatus: 'PENDING' })
   })
+  it('a replay (takenAt) keeps the cook’s time, and never overwrites a mark someone else made after it', async () => {
+    const at = new Date(Date.now() - 20 * 60_000)
+    await post({ lineItemId: 'i1', state: 'BACKUP', takenAt: at.toISOString() })
+    expect((upsert.mock.calls[0][0].create.markedAt as Date).getTime()).toBe(at.getTime())
+    upsert.mockClear()
+    lineFind.mockResolvedValue({
+      id: 'l5', runId: 'r1', lineItemId: 'i1', groupName: 'Sauces', groupOrder: 1, name: 'Aioli', prepItemId: 'p1', container: null, par: null, sortOrder: 3,
+      action: null, canBackup: true, canPrep: true, canUrgent: true, state: 'URGENT', needsPrep: true, markedById: 'u2', markedByName: 'Leo', markedAt: new Date(Date.now() - 60_000),
+      doneById: null, doneByName: null, doneAt: null, askStatus: 'PENDING', askNote: null, askByName: null,
+    })
+    const res = await post({ lineItemId: 'i1', state: 'BACKUP', takenAt: at.toISOString() })
+    const body = await res.json()
+    expect(body.stale).toBe(true)
+    expect(body.line.state).toBe('URGENT')
+    expect(upsert).not.toHaveBeenCalled()
+  })
   it('911 sends a recipe item to Production by itself', async () => {
     await post({ lineItemId: 'i1', state: 'URGENT' })
     expect(upsert.mock.calls[0][0].create).toMatchObject({ state: 'URGENT', needsPrep: true, askStatus: 'PENDING' })

@@ -19,6 +19,7 @@ import { ChecklistView } from '@/components/checklists/ChecklistView'
 import { LineSheet } from '@/components/checklists/LineSheet'
 import { SignOffFooter } from '@/components/checklists/SignOffFooter'
 import { LinePrep, useLineBlocks } from '@/components/checklists/line/LinePrep'
+import { discardPrepQueuedFor, loadStationPrepQueue, prepWaitingFromOthers } from '@/components/checklists/line/line-prep-queue'
 import { PhaseTabs, type StationTab } from '@/components/checklists/line/PhaseTabs'
 import { closingLede } from '@/lib/checklists/lede'
 import { ReportSheet } from '@/components/inbox/ReportSheet'
@@ -179,7 +180,13 @@ function ChecklistScreen() {
   const refreshQueued = useCallback(() => {
     const uid = whoRef.current.id
     setQueuedCount(uid ? loadLineQueue().filter(e => e.userId === uid).length : 0)
-    setOthersQueued(uid ? waitingFromOthers(uid) : [])
+    // Checklist answers and Prep list marks wait in two queues; a shared phone shows one row per cook.
+    const others = new Map<string, { userId: string; name: string; count: number }>()
+    for (const o of uid ? [...waitingFromOthers(uid), ...prepWaitingFromOthers(uid)] : []) {
+      const row = others.get(o.userId)
+      others.set(o.userId, row ? { ...row, count: row.count + o.count } : o)
+    }
+    setOthersQueued(Array.from(others.values()))
   }, [])
 
   useEffect(() => {
@@ -395,6 +402,14 @@ function ChecklistScreen() {
   }
 
   const signOff = async (run: RunView, handoverNote: string | undefined): Promise<boolean> => {
+    // Anything still on this phone must reach the server first, or it would sign a list it has not seen.
+    await Promise.all([flush(), line.flush()])
+    const uid = user?.id ?? ''
+    const waiting = loadLineQueue().some(e => e.userId === uid) || loadStationPrepQueue().some(e => e.userId === uid)
+    if (waiting || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      showError('No signal. Your answers are saved on this phone — sign off once you are back online.')
+      return false
+    }
     const r = await mutate(() => call<{ run: RunView }>(`/api/checklists/runs/${run.id}/signoff`, {
       method: 'POST',
       body: JSON.stringify(handoverNote !== undefined ? { handoverNote } : {}),
@@ -427,7 +442,11 @@ function ChecklistScreen() {
 
   // ── Station Prep tab (the line check) ────────────────────────────────────
   const lineRunIds = (view?.mine ?? []).map(r => r.id)
-  const line = useLineBlocks(lineRunIds)
+  const line = useLineBlocks(lineRunIds, { id: user?.id ?? '', name: queueName }, showError)
+  const onPrepQueued = () => {
+    line.refreshQueued()
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) void line.sync()
+  }
   const showTabs = line.loaded && line.hasAny
   const tab: StationTab = !showTabs ? 'list' : paramTab === 'list' ? 'list' : 'prep'
   const setTab = (t: StationTab) => {
@@ -645,9 +664,9 @@ function ChecklistScreen() {
             : <>{phase === 'OPEN' ? 'Morning' : 'Close down'}, <em className="font-fraunces italic font-medium text-gold-2">{name}</em>.</>}
         </h1>
         {lede && <p className="m-0 text-[15px] leading-[1.45] text-ink-2">{lede}</p>}
-        {queuedCount > 0 && (
+        {queuedCount + line.queued > 0 && (
           <p role="status" className="m-0 font-mono text-[11px] text-gold-2">
-            {queuedCount} waiting to send · saved on this phone
+            {queuedCount + line.queued} waiting to send · saved on this phone
           </p>
         )}
         {othersQueued.map(o => (
@@ -656,7 +675,7 @@ function ChecklistScreen() {
             name={o.name}
             count={o.count}
             canDiscard={canReopen}
-            onDiscard={() => { discardQueuedFor(o.userId); refreshQueued() }}
+            onDiscard={() => { discardQueuedFor(o.userId); discardPrepQueuedFor(o.userId); refreshQueued() }}
           />
         ))}
         {(visiting || visitRefused) && (
@@ -726,7 +745,7 @@ function ChecklistScreen() {
           <>
           {showTabs && <PhaseTabs tab={tab} onTab={setTab} prepLeft={prepLeft} />}
           {tab === 'prep' ? (
-            <LinePrep runIds={lineRunIds} blocks={line.blocks} patchLine={line.patchLine} reload={line.load} onError={showError} />
+            <LinePrep runIds={lineRunIds} blocks={line.blocks} patchLine={line.patchLine} reload={line.load} onError={showError} who={{ id: user?.id ?? '', name: queueName }} onQueued={onPrepQueued} />
           ) : (
           <ChecklistView
             phase={phase}
