@@ -8,9 +8,12 @@ import { putOnDraft } from '@/lib/prep-draft'
 export const dynamic = 'force-dynamic'
 
 /**
- * POST { lineIds, decision: 'ADD' | 'DECLINE', note? } — the chef answers line asks.
+ * POST { lineIds, decision: 'ADD' | 'LISTED' | 'DECLINE', note? } — the chef answers line asks.
  * ADD puts each item on the Production draft; DECLINE needs a reason, which the
  * station sees. An item switched off Production is never switched back on here.
+ * LISTED answers an ask for an item that is ALREADY on the Production list: the
+ * station is told it is coming, and nothing is added (no second job, no reason to
+ * type). Asks whose item has left the list since are skipped and stay waiting.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -18,8 +21,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => null)
     const lineIds: string[] = Array.isArray(body?.lineIds) ? body.lineIds.filter((x: unknown): x is string => typeof x === 'string') : []
     const decision = body?.decision
-    if (lineIds.length === 0 || (decision !== 'ADD' && decision !== 'DECLINE')) {
-      return NextResponse.json({ error: 'Pick the asks and Add or Not needed' }, { status: 400 })
+    if (lineIds.length === 0 || (decision !== 'ADD' && decision !== 'LISTED' && decision !== 'DECLINE')) {
+      return NextResponse.json({ error: 'Pick the asks and Add, In Production List or Not needed' }, { status: 400 })
     }
     const note = typeof body?.note === 'string' ? body.note.trim() : ''
     if (decision === 'DECLINE' && !note) return NextResponse.json({ error: 'Say why it is not needed' }, { status: 400 })
@@ -48,6 +51,19 @@ export async function POST(req: NextRequest) {
           data: { askStatus: 'ADDED', askById: who.id, askByName: who.name, askAt: new Date(), askNote: null },
         })
       }
+    } else if (decision === 'LISTED') {
+      const ids = Array.from(new Set(lines.map(l => l.prepItemId as string)))
+      const items = await prisma.prepItem.findMany({ where: { id: { in: ids } }, select: { id: true, isOnList: true } })
+      const listed = new Set(items.filter(i => i.isOnList).map(i => i.id))
+      const mine = lines.filter(l => listed.has(l.prepItemId as string))
+      if (mine.length === 0) {
+        return NextResponse.json({ error: 'It is not on the Production list any more — add it instead' }, { status: 409 })
+      }
+      await prisma.lineCheck.updateMany({
+        where: { id: { in: mine.map(l => l.id) } },
+        data: { askStatus: 'ADDED', askById: who.id, askByName: who.name, askAt: new Date(), askNote: null },
+      })
+      return NextResponse.json({ ok: true, count: mine.length, skipped: lines.length - mine.length })
     } else {
       await prisma.lineCheck.updateMany({
         where: { id: { in: lines.map(l => l.id) } },
