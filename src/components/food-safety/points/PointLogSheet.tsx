@@ -9,7 +9,7 @@ import {
   CHEMICALS, POINT_ACTIONS, fmtValue, limitLabel, verdict,
 } from '@/lib/food-safety/points'
 import { limitOf, rinseWord, stripOf, type FsPointView, type PointReading } from '@/lib/food-safety/points-view'
-import { clock12, initials } from '@/lib/food-safety/temps-view'
+import { clock12, dayLabel, initials } from '@/lib/food-safety/temps-view'
 import { FS_META } from '@/components/food-safety/CategoryCard'
 import { StatePill } from '@/components/food-safety/StatePill'
 import { ActionPicker } from '@/components/temps/ActionPicker'
@@ -98,7 +98,7 @@ export function PointLogSheet({ point, readings, newMix = false, userName, onSav
   return (
     <div className="pb-1">
       <div className={`${FS_META} -mt-1 mb-3`}>
-        {KIND_WORD[point.kind]} · {point.name}{newMix ? ' · new mix' : ''}
+        {point.name === KIND_WORD[point.kind] ? point.name : `${KIND_WORD[point.kind]} · ${point.name}`}{newMix ? ' · new mix' : ''}
         {dish ? ` · ${point.machine === 'CHEMICAL' ? 'chemical' : 'high-temp'} machine` : ''}
       </div>
 
@@ -155,7 +155,7 @@ export function PointLogSheet({ point, readings, newMix = false, userName, onSav
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-3">
             <span className={FS_META}>
               {value != null && v ? `${fmtValue(limit.unit, value)} · ${v.text}` : `Limit ${limitLabel(limit)}`}
-              {value == null && last ? ` · last ${fmtValue(limit.unit, last.value)}${'logDate' in last && last.logDate ? '' : ` at ${clock12(last.time)}`}` : ''}
+              {value == null && last ? ` · last ${fmtValue(limit.unit, last.value)} ${readings.length ? `at ${clock12(last.time)}` : `on ${dayLabel(last.logDate ?? '')}`}` : ''}
             </span>
             {v && <StatePill tone={v.ok ? 'done' : 'out'}>{v.ok ? 'In range' : 'Out of range'}</StatePill>}
           </div>
