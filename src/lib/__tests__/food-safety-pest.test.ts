@@ -117,6 +117,7 @@ describe('checkState', () => {
   it('sums up the last days, today left out', () => {
     const days = ['2026-12-07', '2026-12-08', '2026-12-09']
     expect(weekLine([check({ logDate: '2026-12-08' })], '2026-12-09', days)).toBe('last 2 days: 1 done · not recorded Mon 7 Dec')
+    expect(weekLine([], '2026-12-09', ['2026-12-05', ...days])).toBe('last 3 days: 0 done · not recorded on 3 days')
   })
 })
 

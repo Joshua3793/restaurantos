@@ -209,14 +209,15 @@ export function checkHint(date: string, check: PestCheckView | null, state: Chec
   return day
 }
 
-/** One line of the last 7 days: "6 done · not recorded Thu 3 Dec". Today is left out. */
+/** One line of the last 7 days: "6 done · not recorded Thu 3 Dec" (a count past two days). Today is left out. */
 export function weekLine(checks: PestCheckView[], today: string, days: string[]): string {
   const past = days.filter(d => d < today)
   if (past.length === 0) return ''
   const missing = past.filter(d => !liveCheck(checks, d))
   const done = past.length - missing.length
   const parts = [`last ${past.length} days: ${done} done`]
-  if (missing.length) parts.push(`not recorded ${missing.map(dayLabel).join(', ')}`)
+  if (missing.length > 2) parts.push(`not recorded on ${missing.length} days`)
+  else if (missing.length) parts.push(`not recorded ${missing.map(dayLabel).join(', ')}`)
   return parts.join(' · ')
 }
 

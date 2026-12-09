@@ -12,7 +12,7 @@ import {
   checkHint, checkState, checkSummary, liveCheck, nextVisitTag, pestStatus, pesticideTag, sightingMeta, sightingTag,
   sightingsSummary, weekLine, type PestCheckView, type SightingView,
 } from '@/lib/food-safety/pest'
-import { dayLabel, initials } from '@/lib/food-safety/temps-view'
+import { clock12, dayLabel, initials } from '@/lib/food-safety/temps-view'
 import { HubShell } from '@/components/food-safety/HubShell'
 import { CategoryCard, FS_META } from '@/components/food-safety/CategoryCard'
 import { CheckRow, RowButton, RowTitle } from '@/components/food-safety/CheckRow'
@@ -26,7 +26,7 @@ import { usePest, type PestStore } from './use-pest'
 
 const LINK_BTN = 'no-underline inline-flex items-center justify-center gap-1.5 font-mono font-medium text-[11px] rounded-full px-3.5 min-w-[78px] min-h-[44px] lg:min-h-[34px] border border-line-2 bg-paper text-ink-2 hover:border-ink-3 whitespace-nowrap'
 const DARK_BTN = 'no-underline inline-flex items-center justify-center gap-1.5 font-mono font-medium text-[11px] rounded-full px-3.5 min-w-[78px] min-h-[44px] lg:min-h-[34px] bg-ink text-paper border border-ink whitespace-nowrap'
-const HEAD_BTN = 'inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-[9px] border text-[13px] font-medium'
+const HEAD_BTN = 'inline-flex items-center gap-1.5 min-h-[44px] lg:min-h-[36px] px-3.5 rounded-[9px] border text-[13px] font-medium'
 const SMALL = 'text-[12.5px] font-semibold underline underline-offset-2 min-h-[44px] lg:min-h-0 inline-flex items-center'
 const STATUS_TONE = { out: 'text-red-text font-semibold', due: 'text-gold-2 font-semibold', soon: 'text-gold-2 font-semibold', good: 'text-green-text', plain: '' } as const
 
@@ -232,7 +232,7 @@ function VoidCheck({ check, onVoid, onDone }: { check: PestCheckView; onVoid: (r
   const [err, setErr] = useState<string | null>(null)
   return (
     <div>
-      <p className="text-[14px] m-0">Void the daily check done at <b>{check.time}</b> by {check.doneByName ?? 'someone'}?</p>
+      <p className="text-[14px] m-0">Void the daily check done at <b>{clock12(check.time)}</b> by {check.doneByName ?? 'someone'}?</p>
       <p className="text-[13px] text-ink-3 mt-2 mb-0">It is crossed out, not deleted, and stays on the record with your name and your reason. Its sightings stay. Today’s check can then be done again.</p>
       <ReasonBox value={reason} onChange={setReason} />
       <Err msg={err} />

@@ -120,9 +120,9 @@ export function SightingForm({ onSave, onDone, who }: {
   }
   return (
     <div>
-      <Text id="s-what" label="What did you see? (needed)" value={what} onChange={setWhat} placeholder="2 fruit flies" />
-      <Text id="s-where" label="Where? (needed)" value={where} onChange={setWhere} placeholder="Bar floor drain" />
-      <Text id="s-action" label="What did you do?" value={action} onChange={setAction} max={TEXT_MAX} rows={2} placeholder="Drain cleaned, trap set" />
+      <Text id="s-what" label="What did you see? (needed)" value={what} onChange={setWhat} />
+      <Text id="s-where" label="Where? (needed)" value={where} onChange={setWhere} />
+      <Text id="s-action" label="What did you do?" value={action} onChange={setAction} max={TEXT_MAX} rows={2} />
       <div className="mt-3"><PhotoField value={photo} onChange={setPhoto} onBusyChange={setPhotoBusy} label="Add photo (optional)" /></div>
       <p className={`${FS_META} mt-3 mb-0`}>Logging as {who ?? 'you'} · time set by the app</p>
       <Err msg={err} />
@@ -258,8 +258,8 @@ export function VisitForm({ visit, today, onSave, onVoid, onDone }: {
       <input id="v-date" type="date" max={today} value={f.visitDate} onChange={e => set('visitDate')(e.target.value)} className={INPUT} />
       <Text id="v-co" label="Company (needed)" value={f.company} onChange={set('company')} />
       <Text id="v-tech" label="Technician" value={f.technician} onChange={set('technician')} />
-      <Text id="v-find" label="Findings" value={f.findings} onChange={set('findings')} max={TEXT_MAX * 2} rows={3} placeholder="No activity in 11 of 12 stations; station 4 bait taken." />
-      <Text id="v-prod" label="Products used" value={f.productsUsed} onChange={set('productsUsed')} max={TEXT_MAX * 2} rows={2} placeholder="As written on the service report" />
+      <Text id="v-find" label="Findings" value={f.findings} onChange={set('findings')} max={TEXT_MAX * 2} rows={3} />
+      <Text id="v-prod" label="Products used" value={f.productsUsed} onChange={set('productsUsed')} max={TEXT_MAX * 2} rows={2} placeholder="As written on the report" />
       <span className={LABEL}>Service report (PDF or photo)</span>
       <FileField url={file?.url ?? null} name={file?.name ?? null} onChange={setFile} label="Add the report" />
       {editing && <ReasonBox value={reason} onChange={setReason} label="Why are you changing it? (needed)" />}
@@ -371,7 +371,7 @@ export function LineNamesForm({ names, onSave, onDone }: {
 export function PestToast({ text }: { text: string | null }) {
   if (!text) return null
   return (
-    <div role="status" className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-[70] bg-ink text-white text-sm font-medium px-5 py-3 rounded-xl shadow-xl flex items-center gap-2 max-w-sm w-[calc(100%-2rem)] mx-4">
+    <div role="status" className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-[70] bg-ink text-white text-sm font-medium px-5 py-3 rounded-xl shadow-xl flex items-center gap-2 max-w-sm w-[calc(100%-2rem)]">
       <Check size={15} className="shrink-0 text-gold" />
       <span>{text}</span>
     </div>

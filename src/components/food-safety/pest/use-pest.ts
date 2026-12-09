@@ -135,7 +135,7 @@ export function usePest(toast: (m: string) => void) {
     return { ok: true }
   }, [activeKind, activeRcId, who, load, refreshQueued])
 
-  const after = useCallback(async (p: Promise<SaveResult>) => { const r = await p; if (r.ok) void load(); return r }, [load])
+  const after = useCallback(async (p: Promise<SaveResult>) => { const r = await p; if (r.ok) await load(); return r }, [load])
   const rcOf = () => (activeKind === 'rc' ? activeRcId : null)
 
   return {

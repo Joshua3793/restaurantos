@@ -56,9 +56,9 @@ function Line({ label, line, onChange, onPhotoBusy }: {
       {issue && (
         <div className="mt-1">
           <label className={LABEL + ' !mt-3'} htmlFor={`n-${k}`}>What and where (needed)</label>
-          <textarea id={`n-${k}`} rows={2} maxLength={TEXT_MAX} value={line.note ?? ''} onChange={e => onChange({ ...line, note: e.target.value })} className={`${INPUT} resize-none`} placeholder="2 fruit flies at the bar floor drain" />
+          <textarea id={`n-${k}`} rows={2} maxLength={TEXT_MAX} value={line.note ?? ''} onChange={e => onChange({ ...line, note: e.target.value })} className={`${INPUT} resize-none`} />
           <label className={LABEL + ' !mt-2.5'} htmlFor={`a-${k}`}>What I did (needed)</label>
-          <textarea id={`a-${k}`} rows={1} maxLength={TEXT_MAX} value={line.action ?? ''} onChange={e => onChange({ ...line, action: e.target.value })} className={`${INPUT} resize-none`} placeholder="Drain cleaned, trap set" />
+          <textarea id={`a-${k}`} rows={1} maxLength={TEXT_MAX} value={line.action ?? ''} onChange={e => onChange({ ...line, action: e.target.value })} className={`${INPUT} resize-none`} />
           <div className="mt-2.5">
             <PhotoField value={line.photoUrl ?? null} onChange={url => onChange({ ...line, photoUrl: url })} onBusyChange={onPhotoBusy} label="+ Add photo (optional)" />
           </div>
@@ -98,9 +98,12 @@ export function DailyCheck() {
   }, [rcId, today, names, loadedFor])
 
   const change = (l: DraftLine) => {
-    const next = lines.map(x => (x.key === l.key ? l : x))
-    setLines(next)
-    if (rcId && today) saveDraft({ rcId, date: today, lines: next })
+    // From the latest answers, so two quick taps never lose one.
+    setLines(prev => {
+      const next = prev.map(x => (x.key === l.key ? l : x))
+      if (rcId && today) saveDraft({ rcId, date: today, lines: next })
+      return next
+    })
   }
 
   const done = today ? liveCheck(store.checks, today) : null
