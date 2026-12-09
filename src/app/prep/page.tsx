@@ -1812,11 +1812,13 @@ export default function PrepPage() {
   // closure (items === []) and every completion would silently no-op.
   const onYieldLogged = (item: PrepItemRich, qty: number, status: YieldStatus) => {
     handleStatusChange(item.id, status, qty)
-    toast(`${status === 'DONE' ? 'Done' : 'Partial'} · ${qty} ${item.unit} made`)
     setYieldTarget(null)
     if (drawerItem?.id === item.id) closeDrawer()
     // A recipe that cools after cooking asks for a cooling log once the batch is Done.
+    // That sheet already says "Done · 2 kg made" in its header, so no toast: the
+    // toast sat on top of its Start cooling button for its first few seconds.
     if (status === 'DONE' && item.linkedRecipe?.coolsAfterCooking) setCoolingAsk({ item, qty })
+    else toast(`${status === 'DONE' ? 'Done' : 'Partial'} · ${qty} ${item.unit} made`)
   }
   // The batch's saved log id, read when the cook answers the cooling prompt.
   const savedLogId = (itemId: string) => {
