@@ -1,6 +1,6 @@
 'use client'
 import { markAlarmDone } from '@/lib/alarms/events'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CloudOff } from 'lucide-react'
 import type { Role } from '@prisma/client'
 import { atLeast } from '@/lib/roles'
@@ -13,8 +13,9 @@ import { useAppRefresh } from '@/lib/app-refresh'
 import { dueBoard } from '@/lib/temps/due'
 import {
   exportTempCSV, exportTempByEquipmentCSV, ymd, todayKey,
-  type TempUnit, type TempHandlers, type HistoryReading,
+  type TempUnit, type TempHandlers, type HistoryReading, type ReasonTarget,
 } from '@/components/temps/temp-utils'
+import { ReasonSheet } from '@/components/temps/ReasonSheet'
 import {
   loadTempQueue, enqueueReading, dropQueuedReading, flushTempQueue, postReading, newClientId,
   type QueuedReading,
@@ -68,6 +69,9 @@ export default function TempChartsPage() {
   const TODAY = todayKey()
 
   const [units, setUnits] = useState<TempUnit[]>([])
+  // The "Why?" sheet (edit or void a reading), and whether History shows voided readings.
+  const [reasonFor, setReasonFor] = useState<ReasonTarget | null>(null)
+  const [showVoided, setShowVoided] = useState(false)
   // The clock the Due now list sorts by; ticks so a check turns "due" on time.
   const [nowMs, setNowMs] = useState(() => Date.now())
   useEffect(() => {
@@ -176,6 +180,8 @@ export default function TempChartsPage() {
   const buildHistoryQS = useCallback((o?: HistWindow) => {
     const range = o?.range ?? histRange
     const qs = new URLSearchParams()
+    // Voided readings stay on the record; a manager can ask to see them.
+    if (showVoided && canManage) qs.set('includeVoided', 'true')
     setScopeParams(qs, { activeKind, activeRcId, activeRc, activeLocationId })
     if (range === 'custom') {
       const from = o?.from ?? histFrom
@@ -190,7 +196,7 @@ export default function TempChartsPage() {
       }
     }
     return qs
-  }, [activeKind, activeRcId, activeRc, activeLocationId, histRange, histFrom, histTo, TODAY])
+  }, [activeKind, activeRcId, activeRc, activeLocationId, histRange, histFrom, histTo, TODAY, showVoided, canManage])
 
   const loadHistory = useCallback(async (o?: HistWindow) => {
     if (!scopeReady) return   // wait for the scope, or this fires an unscoped load first
@@ -214,9 +220,16 @@ export default function TempChartsPage() {
 
   // mobile: load on demand when the history sheet opens (optionally with an
   // explicit window so a select/date change queries its new value immediately).
+  const historyAsked = useRef(false)
   const ensureHistory = useCallback((o?: HistWindow) => {
+    historyAsked.current = true
     loadHistory(o)
   }, [loadHistory])
+  // The phone's History sheet: reload when "Show voided" flips (desktop reloads through the effect above).
+  useEffect(() => {
+    if (view !== 'history' && historyAsked.current) loadHistory()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showVoided])
 
   const showToast = (m: string) => setToast(m)
   useEffect(() => {
@@ -274,17 +287,18 @@ export default function TempChartsPage() {
       }
       return { status: 'saved' }
     },
-    removeReading: async (id) => {
+    removeReading: async (id, uid) => {
       if (id.startsWith(QUEUED_PREFIX)) {
         dropQueuedReading(id.slice(QUEUED_PREFIX.length))
         refreshQueued()
         return
       }
-      if (await send(`/api/temps/readings/${id}`, { method: 'DELETE' })) {
-        markAlarmDone({ kind: 'CLEAR' })
-        await load()
-      }
+      // A saved reading is never deleted: it is voided, and that needs a reason.
+      const u = units.find(x => x.id === uid)
+      const r = u?.readings?.find(x => x.id === id)
+      if (u && r) setReasonFor({ mode: 'void', id, unitName: u.name, time: r.time, temp: r.temp })
     },
+    askReason: t => setReasonFor(t),
     addUnit: async (u) => {
       const ok = await send('/api/temps/units', {
         method: 'POST',
@@ -314,6 +328,26 @@ export default function TempChartsPage() {
   const board = useMemo(() => dueBoard(shownUnits, TODAY, nowMs), [shownUnits, TODAY, nowMs])
   const waitingCount = queued.filter(q => !q.tooOld).length
   const histDays = new Set(history.map(r => r.logDate)).size
+
+  /** Save an edit or a void from the "Why?" sheet. Error text, or null when it saved. */
+  const submitReason = async (t: ReasonTarget, reason: string, temp?: number): Promise<string | null> => {
+    try {
+      const res = await fetch(`/api/temps/readings/${t.id}`, {
+        method: t.mode === 'edit' ? 'PATCH' : 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(t.mode === 'edit' ? { temp, reason } : { reason }),
+      })
+      const err = await refusal(res)
+      if (err) return err
+    } catch {
+      return 'No connection. Not saved, try again.'
+    }
+    markAlarmDone({ kind: 'CLEAR' })
+    await load()
+    if (view === 'history' || historyAsked.current) void loadHistory()
+    showToast(t.mode === 'edit' ? `Changed · ${t.unitName}` : `Voided · ${t.unitName}`)
+    return null
+  }
 
   // Export matches the currently-displayed History window (same query builder)
   // and sub-view: daily readings vs equipment-focused.
@@ -389,6 +423,8 @@ export default function TempChartsPage() {
         setHistView={setHistView}
         onExport={onExport}
         histDays={histDays}
+        showVoided={showVoided}
+        setShowVoided={setShowVoided}
       />
 
       <TempMobile
@@ -412,7 +448,11 @@ export default function TempChartsPage() {
         setHistFrom={setHistFrom}
         histTo={histTo}
         setHistTo={setHistTo}
+        showVoided={showVoided}
+        setShowVoided={setShowVoided}
       />
+
+      <ReasonSheet target={reasonFor} onClose={() => setReasonFor(null)} onSubmit={submitReason} />
 
       {toast && (
         <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-[70] bg-ink text-white text-sm font-medium px-5 py-3 rounded-xl shadow-xl flex items-center gap-2 max-w-sm w-[calc(100%-2rem)] mx-4">

@@ -19,7 +19,7 @@ const update = vi.fn(async (a: { data: Record<string, unknown> }) => ({ id: 'r1'
 const editCreate = vi.fn(async (a: unknown) => a)
 const editFind = vi.fn(async (_a: unknown): Promise<unknown[]> => [])
 const tx = {
-  tempReading: { update: (a: { data: Record<string, unknown> }) => update(a) },
+  tempReading: { update: (a: unknown) => update(a as { data: Record<string, unknown> }) },
   tempReadingEdit: { create: (a: unknown) => editCreate(a), findMany: (a: unknown) => editFind(a) },
 }
 

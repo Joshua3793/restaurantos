@@ -14,13 +14,14 @@ import { GroupSection, DueHeadline, DuePill, SlotChips, clock, dueTone } from '.
 import { TempEquipmentView } from './TempEquipmentView'
 import { ActionPicker } from './ActionPicker'
 import { UnitSetup } from './UnitSetup'
+import { HonestyPills, HonestyNotes, ReadingActions } from './HistoryBits'
 import { useHydrated } from '@/lib/use-hydrated'
 
 export interface TempDesktopProps {
   units: TempUnit[]
   /** MANAGER+: add / rename / re-range / delete units. */
   canManage: boolean
-  /** LEAD+: remove a reading. */
+  /** LEAD+: void a reading (it stays on the record). */
   canRemove: boolean
   /** Today's units sorted Fix now → Due now → Coming up → Done (src/lib/temps/due.ts). */
   board: DueBoard<TempUnit>
@@ -47,6 +48,9 @@ export interface TempDesktopProps {
   setHistView: (v: 'day' | 'equipment') => void
   onExport: () => void
   histDays: number
+  /** MANAGER+: History also lists voided readings. */
+  showVoided: boolean
+  setShowVoided: (v: boolean) => void
 }
 
 export function TempDesktop(p: TempDesktopProps) {
@@ -173,8 +177,6 @@ function DesktopUnitRow({ u, due, handlers, canRemove }: { u: TempUnit; due: Uni
   const typedOut = temp.trim() !== '' && !Number.isNaN(Number(temp)) && isSafe(u, Number(temp)) === false
 
   const [saving, setSaving] = useState(false)
-  // In-page confirms (no window.confirm — the app shell has none).
-  const [confirmId, setConfirmId] = useState<string | null>(null)
   const doLog = async () => {
     const raw = temp.trim()
     if (saving || raw === '' || Number.isNaN(Number(raw))) return
@@ -227,21 +229,17 @@ function DesktopUnitRow({ u, due, handlers, canRemove }: { u: TempUnit; due: Uni
                 <span className="font-semibold">{fmtTemp(r.temp)}°</span>
                 {r.note && <span className="font-sans text-[11px] opacity-80 max-w-[160px] truncate" title={r.note}>{r.note}</span>}
                 {r.pending && <span className="text-[9.5px] uppercase opacity-70" title="Saved on this device — sends when signal is back">waiting</span>}
-                {canRemove && (confirmId === r.id ? (
-                  <>
-                    <span className="font-semibold">Delete?</span>
-                    <button onClick={() => { setConfirmId(null); handlers.removeReading(r.id, u.id) }} className="px-1.5 rounded bg-red text-white font-semibold">Yes</button>
-                    <button onClick={() => setConfirmId(null)} className="px-1.5 rounded border border-line text-ink-2 bg-paper">No</button>
-                  </>
-                ) : (
+                {/* A saved reading is voided with a reason (the "Why?" sheet), never deleted. */}
+                {canRemove && (
                   <button
-                    onClick={() => setConfirmId(r.id)}
-                    className="opacity-0 group-hover:opacity-100 grid place-items-center hover:text-red-text"
-                    aria-label="Remove reading"
+                    onClick={() => handlers.removeReading(r.id, u.id)}
+                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 grid place-items-center hover:text-red-text"
+                    aria-label={r.pending ? 'Discard this unsent reading' : 'Void reading'}
+                    title={r.pending ? 'Discard this unsent reading' : 'Void reading'}
                   >
                     <X size={11} />
                   </button>
-                ))}
+                )}
               </span>
             )
           })
@@ -340,7 +338,7 @@ function HistoryView(p: TempDesktopProps) {
 
   return (
     <div>
-      <div className="flex items-center gap-2.5 mb-4">
+      <div className="flex flex-wrap items-center gap-2.5 mb-4">
         <div className="inline-flex rounded-[9px] border border-line bg-paper p-0.5">
           <SubToggle active={p.histView === 'day'} onClick={() => p.setHistView('day')}>By day</SubToggle>
           <SubToggle active={p.histView === 'equipment'} onClick={() => p.setHistView('equipment')}>By equipment</SubToggle>
@@ -376,6 +374,12 @@ function HistoryView(p: TempDesktopProps) {
           </div>
         )}
         <span className="flex-1" />
+        {p.canManage && (
+          <label className="inline-flex items-center gap-2 text-[13px] text-ink-2 cursor-pointer select-none whitespace-nowrap">
+            <input type="checkbox" checked={p.showVoided} onChange={e => p.setShowVoided(e.target.checked)} className="w-4 h-4 accent-[#09090b]" />
+            Show voided
+          </label>
+        )}
         <button onClick={p.onExport} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[9px] text-[13px] font-medium border border-line bg-paper text-ink-2 hover:border-ink-3">
           <Download size={13} className="text-ink-3" /> Export Excel
         </button>
@@ -398,7 +402,7 @@ function HistoryView(p: TempDesktopProps) {
       ) : (
         dates.map(date => {
           const rows = [...byDay[date]].sort((a, b) => a.time.localeCompare(b.time))
-          const flags = rows.filter(r => isSafe(r.unit, r.temp) === false).length
+          const flags = rows.filter(r => !r.voidedAt && isSafe(r.unit, r.temp) === false).length
           return (
             <div key={date} className="mb-5">
               <div className="flex items-baseline gap-3 mb-2.5 px-0.5">
@@ -413,21 +417,32 @@ function HistoryView(p: TempDesktopProps) {
                 </div>
                 {rows.map(r => {
                   const safe = isSafe(r.unit, r.temp)
+                  const gone = !!r.voidedAt
+                  const strike = gone ? 'line-through text-ink-4' : ''
                   return (
-                    <div key={r.id} className="grid grid-cols-[1.4fr_0.9fr_0.8fr_0.7fr_0.7fr_0.9fr] gap-3 items-center px-[18px] py-[11px] border-b border-line last:border-0 text-[13px] hover:bg-bg">
-                      <span className="font-medium tracking-[-0.005em]">{r.unit.name}</span>
-                      <span className="font-mono text-[12.5px] text-ink-2">{TEMP_TYPES[r.unit.type].label}</span>
-                      <span className="font-mono text-[12.5px] text-ink-2">{rangeText(r.unit)}</span>
-                      <span className="font-mono text-[12.5px] text-ink-2">{r.time}</span>
-                      <span className={`font-mono text-[13px] font-semibold ${safe === false ? 'text-red-text' : 'text-green-text'}`}>{fmtTemp(r.temp)}°C</span>
+                    <div key={r.id} className="grid grid-cols-[1.4fr_0.9fr_0.8fr_0.7fr_0.7fr_0.9fr] gap-x-3 gap-y-1.5 items-center px-[18px] py-[11px] border-b border-line last:border-0 text-[13px] hover:bg-bg">
+                      <span className={`font-medium tracking-[-0.005em] min-w-0 break-words ${strike}`}>{r.unit.name}</span>
+                      <span className={`font-mono text-[12.5px] text-ink-2 ${strike}`}>{TEMP_TYPES[r.unit.type].label}</span>
+                      <span className={`font-mono text-[12.5px] text-ink-2 ${strike}`}>{rangeText(r.unit)}</span>
+                      <span className={`font-mono text-[12.5px] text-ink-2 ${strike}`}>{r.time}</span>
+                      <span className={`font-mono text-[13px] font-semibold ${gone ? strike : safe === false ? 'text-red-text' : 'text-green-text'}`}>{fmtTemp(r.temp)}°C</span>
                       <span>
-                        <span className={`font-mono text-[10px] px-2 py-[3px] rounded-full font-medium uppercase inline-flex items-center gap-1 ${safe === false ? 'bg-red-soft text-red-text' : 'bg-green-soft text-green-text'}`}>
-                          {safe === false ? 'OUT' : 'OK'}
-                        </span>
+                        {!gone && (
+                          <span className={`font-mono text-[10px] px-2 py-[3px] rounded-full font-medium uppercase inline-flex items-center gap-1 ${safe === false ? 'bg-red-soft text-red-text' : 'bg-green-soft text-green-text'}`}>
+                            {safe === false ? 'OUT' : 'OK'}
+                          </span>
+                        )}
                       </span>
                       {r.note && (
-                        <span className="col-span-full -mt-1 text-[12px] text-ink-3">Action: {r.note}</span>
+                        <span className="col-span-full text-[12px] text-ink-3 break-words">Action: {r.note}</span>
                       )}
+                      {(r.late || r.sentLate || r.voidedAt || !!r.edits?.length) && (
+                        <div className="col-span-full flex flex-wrap items-start gap-x-2.5 gap-y-1">
+                          <HonestyPills r={r} />
+                          <HonestyNotes r={r} className="flex-1 min-w-[220px] pt-[3px]" />
+                        </div>
+                      )}
+                      <ReadingActions r={r} canEdit={p.canManage} canVoid={p.canRemove} ask={p.handlers.askReason} className="col-span-full" />
                     </div>
                   )
                 })}
