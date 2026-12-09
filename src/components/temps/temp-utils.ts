@@ -13,6 +13,8 @@ export interface TempReading {
   temp: number
   /** What the cook did about an out-of-range reading, or null. */
   note?: string | null
+  /** Who logged it (name or email), or null. */
+  recordedBy?: string | null
   /** Logged on this phone with no signal; still waiting to send (temp-queue.ts). */
   pending?: boolean
 }
@@ -29,6 +31,8 @@ export interface TempUnit {
   checkTimes?: string[]
   /** Minutes after an out-of-range reading that phones ring for a re-check; null = off. */
   recheckMin?: number | null
+  /** ISO time the unit was added. */
+  createdAt?: string | null
   readings?: TempReading[] // today's readings, when loaded with ?date=
 }
 

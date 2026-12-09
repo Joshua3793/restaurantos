@@ -81,6 +81,27 @@ body {
   .ui-meta  { @apply font-mono text-[10.5px] text-ink-3; }
 }
 
+/* ── Food Safety hub rows (src/components/food-safety) ─────────────────────────
+   A check row is text | tag | button. When its CARD is 460 px or narrower (a
+   phone, or one of two columns on a tablet) the tag drops under the text and
+   the button spans both lines. A container query, so it follows the card, not
+   the window. */
+@layer components {
+  .fs-card { container: fs-card / inline-size; }
+  .fs-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 6px 12px;
+  }
+  @container fs-card (max-width: 460px) {
+    .fs-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .fs-row > .fs-row-text   { grid-area: 1 / 1; }
+    .fs-row > .fs-row-tag    { grid-area: 2 / 1; justify-self: start; }
+    .fs-row > .fs-row-action { grid-area: 1 / 2 / 3 / 3; }
+  }
+}
+
 /* ── Text balance ──────────────────────────────────────────────────────────── */
 @layer utilities {
   .text-balance { text-wrap: balance; }
