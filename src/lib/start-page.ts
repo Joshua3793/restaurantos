@@ -148,7 +148,7 @@ export function tempNeeds(units: StartTempUnit[]): NeedItem[] {
         kind: 'temp',
         title: `${u.name} at ${fmtTemp(latest.temp)}°C`,
         detail: `Safe is ${rangeText(u)} · read at ${latest.time}`,
-        href: '/temps',
+        href: '/food-safety/temps',
         cta: 'Check it',
       })
     }
@@ -161,7 +161,7 @@ export function tempNeeds(units: StartTempUnit[]): NeedItem[] {
       kind: 'temp',
       title: "Today's temps not logged",
       detail: listNames(missing.map(u => u.name)),
-      href: '/temps',
+      href: '/food-safety/temps',
       cta: 'Log temps',
     })
   }

@@ -89,6 +89,8 @@ export interface DueBoard<U> {
   due: { unit: U; due: UnitDue }[]
   next: { unit: U; due: UnitDue }[]
   done: { unit: U; due: UnitDue }[]
+  /** Every unit in the caller's own order (sortOrder / name), for a list that keeps its categories. */
+  all: { unit: U; due: UnitDue }[]
   /** Checks ringing now (due) or within 15 min (soon), plus units with no check times never read today. */
   dueCount: number
   /** Checks whose window passed with no reading. */
@@ -108,10 +110,11 @@ const firstOpen = (d: UnitDue) =>
  * caller's order (sortOrder / name from the API).
  */
 export function dueBoard<U extends DueUnit & { readings?: DueReading[] }>(units: U[], date: string, nowMs: number): DueBoard<U> {
-  const board: DueBoard<U> = { fix: [], due: [], next: [], done: [], dueCount: 0, missedCount: 0, outCount: 0, total: units.length }
+  const board: DueBoard<U> = { fix: [], due: [], next: [], done: [], all: [], dueCount: 0, missedCount: 0, outCount: 0, total: units.length }
   for (const unit of units) {
     const due = unitDue(unit, unit.readings ?? [], date, nowMs)
     board[due.bucket].push({ unit, due })
+    board.all.push({ unit, due })
     board.dueCount += due.slots.filter(s => s.state === 'due' || s.state === 'soon').length + (due.notRead ? 1 : 0)
     board.missedCount += due.slots.filter(s => s.state === 'missed').length
     if (due.out) board.outCount++

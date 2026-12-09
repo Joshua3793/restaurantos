@@ -55,7 +55,7 @@ function TooOldRow({ reading, unitName, onDiscard }: { reading: QueuedReading; u
 export default function TempChartsPage() {
   const { activeRc, activeRcId, activeKind, activeLocationId, ready: scopeReady } = useRc()
   const { user, role } = useUser()
-  // Safe ranges, units and the "Read" auto-fill are MANAGER+; removing a
+  // Safe ranges and units are MANAGER+; removing a
   // reading is LEAD+. The server enforces the same rules (api/temps/*).
   const canManage = !!role && atLeast(role as Role, 'MANAGER')
   const canRemove = !!role && atLeast(role as Role, 'LEAD')
@@ -80,7 +80,6 @@ export default function TempChartsPage() {
   const [view, setView] = useState<'today' | 'history' | 'setup'>('today')
   const [addOpen, setAddOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
-  const [backfilling, setBackfilling] = useState(false)
   // Readings logged with no signal, waiting on this phone (temp-queue.ts).
   const [queued, setQueued] = useState<QueuedReading[]>([])
   const refreshQueued = useCallback(() => setQueued(loadTempQueue()), [])
@@ -330,41 +329,6 @@ export default function TempChartsPage() {
     }
   }
 
-  // "Read" — auto-fill random readings for every visible unit, from its last
-  // logged day through today (idempotent; days already holding 2 readings are
-  // left alone). Backed by src/lib/temps/backfill.ts, the same code as the CLI.
-  const onBackfill = async () => {
-    if (backfilling) return
-    setBackfilling(true)
-    try {
-      const body: Record<string, string> = {}
-      const p = new URLSearchParams()
-      setScopeParams(p, { activeKind, activeRcId, activeRc, activeLocationId })
-      p.forEach((v, k) => { body[k] = v })
-      if (recordedBy) body.recordedBy = recordedBy
-      const res = await fetch('/api/temps/readings/backfill', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const data = await res.json().catch(() => null)
-      if (!res.ok) {
-        showToast(data?.error ? `Read failed — ${data.error}` : 'Read failed — try again')
-        return
-      }
-      await load()
-      if (view === 'history') await loadHistory()
-      const n = Number(data?.inserted ?? 0)
-      showToast(n === 0
-        ? 'Every unit is already read through today'
-        : `Read ${n} reading${n === 1 ? '' : 's'} · ${data.from} → ${data.to}`)
-    } catch {
-      showToast('Read failed — try again')
-    } finally {
-      setBackfilling(false)
-    }
-  }
-
   return (
     <div className="space-y-3 md:space-y-5">
       {loadError && (
@@ -424,8 +388,6 @@ export default function TempChartsPage() {
         histView={histView}
         setHistView={setHistView}
         onExport={onExport}
-        onBackfill={onBackfill}
-        backfilling={backfilling}
         histDays={histDays}
       />
 
@@ -442,8 +404,6 @@ export default function TempChartsPage() {
         histLoading={histLoading}
         ensureHistory={ensureHistory}
         onExport={onExport}
-        onBackfill={onBackfill}
-        backfilling={backfilling}
         histView={histView}
         setHistView={setHistView}
         histRange={histRange}

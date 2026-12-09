@@ -5,7 +5,7 @@
 import {
   Sun, Package, FileText, Trash2, BarChart3, BookOpen, UtensilsCrossed,
   ShoppingBag, Settings, ChefHat, Truck, ClipboardList, Activity, Building2,
-  Zap, Thermometer, Banknote, ListChecks,
+  Zap, ShieldCheck, Banknote, ListChecks,
 } from 'lucide-react'
 
 export type NavItem = {
@@ -39,7 +39,8 @@ export const navGroups: NavGroup[] = [
       { href: '/pass',       label: 'Pass',       icon: Sun, badgeKey: 'inbox', staffHref: '/today' },
       { href: '/prep',       label: 'Production', icon: ChefHat },
       { href: '/count',      label: 'Count',      icon: ClipboardList },
-      { href: '/temps',      label: 'Temps',      icon: Thermometer },
+      // Food Safety is the hub for every food-safety record; Temps is its first section.
+      { href: '/food-safety', label: 'Food Safety', icon: ShieldCheck },
       { href: '/checklist',  label: 'Station',   icon: ListChecks },
       // LEAD+ (route-access gates it; the menu dims it for STAFF).
     ],

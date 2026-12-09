@@ -7,7 +7,7 @@ describe('requiredClearance', () => {
     expect(requiredClearance('/prep')).toBeNull()
     expect(requiredClearance('/count')).toBeNull()
     expect(requiredClearance('/today')).toBeNull()
-    expect(requiredClearance('/temps')).toBeNull()
+    expect(requiredClearance('/food-safety/temps')).toBeNull()
     expect(requiredClearance('/wastage')).toBeNull()
   })
 

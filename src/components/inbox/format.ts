@@ -219,6 +219,7 @@ const GO_TO: Array<[string, string]> = [
   ['/checklist/today', 'today’s checklists'],
   ['/setup/sign-ins', 'phone sign-ins'],
   ['/checklist/crew', 'phone sign-ins'],
+  ['/food-safety/temps', 'temps'],
   ['/temps', 'temps'],
   ['/prep', 'prep'],
   ['/invoices', 'invoices'],

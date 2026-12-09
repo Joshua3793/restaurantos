@@ -108,7 +108,7 @@ export function tempSlots(
       dueMs,
       endMs: Math.max(endMs, dueMs + MIN),
       done: false,
-      href: '/temps',
+      href: '/food-safety/temps',
     }
   })
   const isOut = (t: number | undefined) =>
@@ -150,7 +150,7 @@ export function recheckAlarm(
     dueMs,
     endMs: dueMs + CHECK_END_MIN * MIN,
     done: false,
-    href: '/temps',
+    href: '/food-safety/temps',
   }
 }
 

@@ -300,7 +300,7 @@ export function CookStart() {
 /** Today's temps prompt (unlogged or out of range) — temps live in the Temps log, so this links there. */
 function TempPrompt({ temp }: { temp: NeedItem }) {
   return (
-    <Link href="/temps" className="flex items-center gap-3 bg-paper border border-line rounded-[14px] px-4 py-3 min-h-[56px]">
+    <Link href="/food-safety/temps" className="flex items-center gap-3 bg-paper border border-line rounded-[14px] px-4 py-3 min-h-[56px]">
       <span className="w-7 h-7 rounded-lg grid place-items-center bg-red-soft text-red-text shrink-0"><Thermometer size={15} /></span>
       <span className="flex-1 min-w-0">
         <span className="block text-[14.5px] font-semibold">{temp.id === 'temp-missing' ? 'Log temps' : temp.title}</span>

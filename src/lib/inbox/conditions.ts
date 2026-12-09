@@ -126,7 +126,7 @@ function tempConditions(input: ConditionsInput, units: TempUnitIn[]): Condition[
         title: need.title,
         body: need.detail,
         place: unit.name,
-        href: '/temps',
+        href: '/food-safety/temps',
         managerOnly: false,
         revenueCenterId: unit.revenueCenterId,
       })
@@ -141,7 +141,7 @@ function tempConditions(input: ConditionsInput, units: TempUnitIn[]): Condition[
         severity: 'NOW',
         title: need.title,
         body: need.detail,
-        href: '/temps',
+        href: '/food-safety/temps',
         managerOnly: false,
         revenueCenterId: input.rcId,
       })

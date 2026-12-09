@@ -25,7 +25,7 @@ export const QUICKADD_ITEM = 'quickadd:item'
 const ACTIONS = [
   { id: 'waste',   label: 'Log waste',        sub: 'Trim, spoilage, comps',  icon: Flame,         href: '/wastage?new=1',     event: QUICKADD_WASTE },
   { id: 'capture', label: 'Capture invoice',  sub: 'Photo → line items',     icon: Camera,        href: '/invoices?capture=1', event: QUICKADD_INVOICE },
-  { id: 'temps',   label: 'Log temps',        sub: 'Fridges, freezers, hot', icon: Thermometer,   href: '/temps',             event: null },
+  { id: 'temps',   label: 'Log temps',        sub: 'Fridges, freezers, hot', icon: Thermometer,   href: '/food-safety/temps',             event: null },
   { id: 'report',  label: 'Report something', sub: 'Broken, low, unsafe',    icon: Flag,          href: null,                 event: null },
   // Opens the camera here; the item it finds opens on /inventory (its drawer).
   { id: 'scan',    label: 'Scan an item',     sub: 'Barcode → the item',     icon: ScanBarcode,   href: '/inventory',         event: null },

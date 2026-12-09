@@ -143,7 +143,7 @@ export function CloseTheDay({ rcId, tick, canManage, flagsOpen }: {
   const gates = [
     { ok: p.stationsSigned === p.stationsTotal, label: 'Stations signed off', value: p.stationsTotal === 0 ? 'none tonight' : `${p.stationsSigned}/${p.stationsTotal}` },
     { ok: p.sharedBlockersLeft === 0, label: 'Whole-kitchen must-dos', value: p.sharedBlockersLeft === 0 ? 'done' : `${p.sharedBlockersLeft} left`, href: '/checklist?phase=CLOSE' },
-    ...(p.hasTempUnits ? [{ ok: p.tempsReady, label: 'Fridge temps logged, in range', value: p.tempsReady ? 'done' : 'check', href: '/temps' }] : []),
+    ...(p.hasTempUnits ? [{ ok: p.tempsReady, label: 'Fridge temps logged, in range', value: p.tempsReady ? 'done' : 'check', href: '/food-safety/temps' }] : []),
   ]
   const readyCount = gates.filter(g => g.ok).length
 

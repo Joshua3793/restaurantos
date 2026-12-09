@@ -35,6 +35,8 @@ const REDIRECTS: Array<[string, string]> = [
   // The old kitchen-wide lists were replaced by station checklists.
   ['/setup/open-checklist',    '/checklist/edit'],
   ['/setup/eod-checklist',     '/checklist/edit'],
+  // Temps became the Temperatures section of the Food Safety hub.
+  ['/temps',                   '/food-safety/temps'],
 ]
 
 export async function middleware(request: NextRequest) {

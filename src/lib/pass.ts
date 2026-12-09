@@ -67,7 +67,7 @@ const GROUPS: Record<string, GroupSpec> = {
   },
   'temp-bad': {
     title: n => `${n} fridges out of range`,
-    href: '/temps',
+    href: '/food-safety/temps',
     short: t => t,
   },
   flag: {
@@ -207,6 +207,8 @@ const SHORT_CTA: Array<[string, string]> = [
   ['/setup/sign-ins', 'Review'],
   // Alerts raised before the move keep the old address; the middleware redirects it.
   ['/checklist/crew', 'Review'],
+  ['/food-safety/temps', 'Check it'],
+  // Alerts raised before Temps moved into Food Safety keep the old address; the middleware redirects it.
   ['/temps', 'Check it'],
   ['/prep', 'Prep'],
   ['/invoices', 'Invoices'],
