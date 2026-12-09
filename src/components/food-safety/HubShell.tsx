@@ -20,8 +20,8 @@ export const HUB_TABS: { key: HubSection; label: string; href: string }[] = [
 ]
 
 const TAB =
-  'no-underline text-[13.5px] px-0.5 py-2.5 -mb-px border-b-2 border-transparent text-ink-3 ' +
-  'max-[600px]:m-0 max-[600px]:inline-flex max-[600px]:items-center max-[600px]:min-h-[44px] max-[600px]:px-3.5 max-[600px]:py-0 ' +
+  'no-underline inline-flex items-center min-h-[44px] text-[13.5px] px-0.5 -mb-px border-b-2 border-transparent text-ink-3 ' +
+  'max-[600px]:m-0 max-[600px]:px-3.5 ' +
   'max-[600px]:rounded-full max-[600px]:border max-[600px]:border-line max-[600px]:bg-paper max-[600px]:text-ink-2'
 const TAB_ON =
   '!text-ink font-semibold !border-b-gold max-[600px]:!bg-ink max-[600px]:!text-paper max-[600px]:!border-ink'

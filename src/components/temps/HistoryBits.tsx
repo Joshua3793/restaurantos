@@ -31,7 +31,7 @@ export function HonestyNotes({ r }: { r: HistoryReading }) {
       : `Action was “${e.oldValue ?? ''}”.`
     lines.push(<div key={`e${i}`}><StatePill tone="info">Edited</StatePill> {was} Changed by {e.editedByName}, {when(e.editedAt)}: “{e.reason}”</div>)
   }
-  if (r.voidedAt) lines.push(<div key="v"><StatePill tone="good">Voided</StatePill> By {r.voidedByName ?? 'unknown'}, {when(r.voidedAt)}: “{r.voidReason ?? ''}”</div>)
+  if (r.voidedAt) lines.push(<div key="v">Voided by {r.voidedByName ?? 'unknown'}, {when(r.voidedAt)}: “{r.voidReason ?? ''}”</div>)
   if (lines.length === 0) return null
   return <div className="flex flex-col gap-1.5 [overflow-wrap:anywhere]">{lines}</div>
 }
@@ -46,11 +46,11 @@ export function ReadingActions({ r, canEdit, canVoid, ask, className = '' }: {
 }) {
   if (r.voidedAt || (!canEdit && !canVoid)) return null
   const t = { id: r.id, unitName: r.unit.name, time: r.time, temp: r.temp }
-  const B = 'text-[12.5px] font-semibold underline underline-offset-2 min-h-[44px] lg:min-h-[30px]'
+  const B = 'text-[12.5px] font-semibold underline underline-offset-2 min-h-[44px] min-w-[44px] lg:min-w-0 lg:min-h-0 lg:leading-[1.5]'
   return (
-    <div className={`flex flex-wrap items-center gap-x-4 ${className}`}>
-      {canEdit && <button type="button" onClick={() => ask({ ...t, mode: 'edit' })} className={`${B} text-ink-2`}>Edit reading</button>}
-      {canVoid && <button type="button" onClick={() => ask({ ...t, mode: 'void' })} className={`${B} text-red-text`}>Void reading</button>}
+    <div className={`flex items-center gap-x-4 ${className}`}>
+      {canEdit && <button type="button" aria-label="Edit reading" onClick={() => ask({ ...t, mode: 'edit' })} className={`${B} text-ink-2`}>Edit</button>}
+      {canVoid && <button type="button" aria-label="Void reading" onClick={() => ask({ ...t, mode: 'void' })} className={`${B} text-red-text`}>Void</button>}
     </div>
   )
 }

@@ -50,8 +50,8 @@ const CONTROL = 'min-h-[44px] lg:min-h-[36px] rounded-full border border-line bg
 
 function PillSelect({ value, onChange, label, children }: { value: string; onChange: (v: string) => void; label: string; children: React.ReactNode }) {
   return (
-    <span className="relative inline-flex max-w-full">
-      <select value={value} aria-label={label} onChange={e => onChange(e.target.value)} className={`${CONTROL} appearance-none pl-3.5 pr-8 max-w-full cursor-pointer`}>
+    <span className="relative inline-flex max-w-[min(100%,240px)]">
+      <select value={value} aria-label={label} onChange={e => onChange(e.target.value)} className={`${CONTROL} appearance-none pl-3.5 pr-8 w-full min-w-0 truncate cursor-pointer`}>
         {children}
       </select>
       <ChevronDown size={13} className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none" aria-hidden />
@@ -83,11 +83,16 @@ function Notes({ row, p }: { row: Row; p: TempsHistoryProps }) {
   const out = isSafe(r.unit, r.temp) === false
   const actions = !r.voidedAt && (p.canManage || p.canRemove)
   if (!r.note && !out && !hasHonesty(r) && !actions) return null
+  const said = !!r.note || out || hasHonesty(r)
   return (
-    <div className="flex flex-col gap-1.5 [overflow-wrap:anywhere]">
-      {r.note ? <span>{r.note}</span> : out && !r.voidedAt ? <b className="font-semibold text-red-text">No action recorded</b> : null}
-      {hasHonesty(r) && <HonestyNotes r={r} />}
-      <ReadingActions r={r} canEdit={p.canManage} canVoid={p.canRemove} ask={p.ask} />
+    <div className="flex flex-wrap items-start gap-x-4 gap-y-1">
+      {said && (
+        <div className="flex-1 min-w-[160px] flex flex-col gap-1.5 [overflow-wrap:anywhere]">
+          {r.note ? <span>{r.note}</span> : out && !r.voidedAt ? <b className="font-semibold text-red-text">No action recorded</b> : null}
+          {hasHonesty(r) && <HonestyNotes r={r} />}
+        </div>
+      )}
+      <ReadingActions r={r} canEdit={p.canManage} canVoid={p.canRemove} ask={p.ask} className="ml-auto" />
     </div>
   )
 }
@@ -149,18 +154,18 @@ export function TempsHistory(p: TempsHistoryProps) {
           <section className="hidden min-[601px]:block mt-4 bg-paper border border-line rounded-lg overflow-hidden">
             <table className="w-full table-fixed border-separate border-spacing-0 text-[13px]">
               <thead>
-                <tr className="[&>th]:font-mono [&>th]:font-medium [&>th]:text-[10.5px] [&>th]:tracking-[0.08em] [&>th]:uppercase [&>th]:text-ink-2 [&>th]:bg-bg-2 [&>th]:text-left [&>th]:px-3.5 [&>th]:py-2.5">
-                  <th scope="col" style={{ width: '12%' }}>Date</th>
+                <tr className="[&>th]:font-mono [&>th]:font-medium [&>th]:text-[10.5px] [&>th]:tracking-[0.08em] [&>th]:uppercase [&>th]:text-ink-2 [&>th]:bg-bg-2 [&>th]:text-left [&>th]:px-2.5 lg:[&>th]:px-3.5 [&>th]:py-2.5">
+                  <th scope="col" style={{ width: allUnits ? '12%' : '14%' }}>Date</th>
                   {allUnits && <th scope="col" style={{ width: '16%' }}>Unit</th>}
-                  <th scope="col" style={{ width: '10%' }}>Time</th>
-                  <th scope="col" style={{ width: '12%' }}>Reading</th>
-                  <th scope="col" style={{ width: '10%' }}>Limit</th>
-                  <th scope="col" style={{ width: '10%' }}>Result</th>
-                  <th scope="col" style={{ width: '6%' }}>By</th>
+                  <th scope="col" style={{ width: allUnits ? '11%' : '12%' }}>Time</th>
+                  <th scope="col" style={{ width: allUnits ? '11%' : '13%' }}>Reading</th>
+                  <th scope="col" style={{ width: allUnits ? '10%' : '11%' }}>Limit</th>
+                  <th scope="col" style={{ width: allUnits ? '10%' : '12%' }}>Result</th>
+                  <th scope="col" style={{ width: allUnits ? '7%' : '8%' }}>By</th>
                   <th scope="col">Corrective action · notes</th>
                 </tr>
               </thead>
-              <tbody className="[&_td]:px-3.5 [&_td]:py-[11px] [&_td]:border-t [&_td]:border-line [&_td]:align-top [&_td]:[overflow-wrap:anywhere] [&_th]:px-3.5 [&_th]:py-[11px] [&_th]:border-t [&_th]:border-line [&_th]:align-top [&_th]:text-left">
+              <tbody className="[&_td]:px-2.5 lg:[&_td]:px-3.5 [&_td]:py-[11px] [&_td]:border-t [&_td]:border-line [&_td]:align-top [&_td]:[overflow-wrap:anywhere] [&_th]:px-2.5 lg:[&_th]:px-3.5 [&_th]:py-[11px] [&_th]:border-t [&_th]:border-line [&_th]:align-top [&_th]:text-left">
                 {rows.map(row => {
                   const f = facts(row)
                   const strike = f.gone ? 'line-through text-ink-4' : ''
@@ -168,11 +173,11 @@ export function TempsHistory(p: TempsHistoryProps) {
                     <tr key={row.key}>
                       <th scope="row" className={`${FS_META} bg-bg font-normal`}>{dayLabel(row.logDate)}</th>
                       {allUnits && <td className={`font-medium ${strike}`}>{f.unit.name}</td>}
-                      <td className={strike}>{clock12(row.time)}</td>
+                      <td className={`whitespace-nowrap ${strike}`}>{clock12(row.time)}</td>
                       <td className={`font-semibold ${f.bad ? 'text-red-text' : ''} ${strike}`}>{f.reading}</td>
                       <td className={strike}>{limitText(f.unit)}</td>
                       <td>{f.result}</td>
-                      <td title={f.byFull}>{f.by}</td>
+                      <td className="whitespace-nowrap" title={f.byFull}>{f.by}</td>
                       <td><Notes row={row} p={p} /></td>
                     </tr>
                   )
