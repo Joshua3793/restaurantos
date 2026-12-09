@@ -955,6 +955,7 @@ model RevenueCenter {
   tempUnits         TempUnit[]        @relation("TempUnitRC")
   fsPoints          FsPoint[]         @relation("FsPointRC")
   coolingBatches    CoolingBatch[]    @relation("CoolingBatchRC")
+  fsDaySignoffs     FsDaySignoff[]    @relation("FsDaySignoffRC")
   prepItems         PrepItem[]        @relation("PrepItemRC")
   prepLogs          PrepLog[]         @relation("PrepLogRC")
   prepPosts         PrepPost[]        @relation("PrepPostRC")
@@ -2068,4 +2069,29 @@ model CoolingSkip {
   recordedById String?
   recordedBy   String?
   createdAt    DateTime @default(now())
+}
+
+/// A manager's sign-off of one restaurant day's food-safety records, per
+/// kitchen (BC rule 8). Signed once; a signed day can take notes
+/// (`laterNotes`), never a silent change. Never deleted.
+model FsDaySignoff {
+  id              String        @id @default(cuid())
+  /// 'YYYY-MM-DD' restaurant day.
+  date            String
+  revenueCenterId String
+  signedById      String
+  signedByName    String
+  /// Server time. The record's clock: nobody types it.
+  signedAt        DateTime      @default(now())
+  note            String?
+  /// Signed while a missed limit had no corrective action ("Sign anyway, with a note").
+  overridden      Boolean       @default(false)
+  /// The day's totals at the moment of signing (src/lib/food-safety/day.ts DayTotals + blockers).
+  snapshot        Json
+  /// Notes added after signing: [{ text, byId, byName, at }]. Appended, never edited.
+  laterNotes      Json          @default("[]")
+  createdAt       DateTime      @default(now())
+  revenueCenter   RevenueCenter @relation("FsDaySignoffRC", fields: [revenueCenterId], references: [id], onDelete: Restrict)
+
+  @@unique([date, revenueCenterId])
 }
