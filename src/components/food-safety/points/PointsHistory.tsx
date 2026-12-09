@@ -85,7 +85,7 @@ function Notes({ row, p }: { row: PointHistoryRow; p: PointsHistoryProps }) {
   return (
     <div className="flex flex-wrap items-start gap-x-4 gap-y-1">
       {said && (
-        <div className="flex-1 min-w-[160px] flex flex-col gap-1.5 [overflow-wrap:anywhere]">
+        <div className="flex-1 min-w-[140px] flex flex-col gap-1.5 [overflow-wrap:anywhere]">
           {r.note ? <span>{r.note}</span> : out && !r.voidedAt ? <b className="font-semibold text-red-text">No action recorded</b> : null}
           {hasHonesty(r) && <HonestyNotes r={r} was={wasOf(r)} />}
         </div>
@@ -147,15 +147,15 @@ export function PointsHistory(p: PointsHistoryProps) {
             <table className="w-full table-fixed border-separate border-spacing-0 text-[13px]">
               <thead>
                 <tr className="[&>th]:font-mono [&>th]:font-medium [&>th]:text-[10.5px] [&>th]:tracking-[0.08em] [&>th]:uppercase [&>th]:text-ink-2 [&>th]:bg-bg-2 [&>th]:text-left [&>th]:px-2.5 lg:[&>th]:px-3.5 [&>th]:py-2.5">
-                  <th scope="col" style={{ width: '11%' }}>Date</th>
-                  {many && <th scope="col" style={{ width: '15%' }}>Point</th>}
-                  <th scope="col" style={{ width: '11%' }}>Check</th>
-                  <th scope="col" style={{ width: '10%' }}>Time</th>
-                  {dish && <th scope="col" style={{ width: '9%' }}>Wash</th>}
-                  <th scope="col" style={{ width: '10%' }}>Reading</th>
-                  <th scope="col" style={{ width: '10%' }}>Limit</th>
-                  <th scope="col" style={{ width: '9%' }}>Result</th>
-                  <th scope="col" style={{ width: '6%' }}>By</th>
+                  <th scope="col" style={{ width: '10%' }}>Date</th>
+                  {many && <th scope="col" style={{ width: '13%' }}>Point</th>}
+                  <th scope="col" style={{ width: '9%' }}>Check</th>
+                  <th scope="col" style={{ width: '9%' }}>Time</th>
+                  {dish && <th scope="col" style={{ width: '8%' }}>Wash</th>}
+                  <th scope="col" style={{ width: '9%' }}>Reading</th>
+                  <th scope="col" style={{ width: '9%' }}>Limit</th>
+                  <th scope="col" style={{ width: '11%' }}>Result</th>
+                  <th scope="col" style={{ width: '5%' }}>By</th>
                   <th scope="col">Corrective action · notes</th>
                 </tr>
               </thead>

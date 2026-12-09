@@ -1,6 +1,6 @@
 # Food Safety Stage 3 — Dishwasher, Sanitizer and Calibration
 
-> **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
+> **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkbox (`- [x]`) syntax.
 
 **Goal:** Three more logs inside Temperatures: the dishwasher (wash + rinse, AM and PM), sanitizer points
 (test strip, AM, PM and each new mix) and the weekly probe-thermometer calibration. Same honest-record rules
@@ -63,45 +63,57 @@ by two different rules. Routes stay thin.
 ## Tasks
 
 ### Task 1 — pure rules (TDD)
-- [ ] `food-safety-points.test.ts`: `pointLimit` per kind / machine / chemical; `judge` (ok / low / high);
+- [x] `food-safety-points.test.ts`: `pointLimit` per kind / machine / chemical; `judge` (ok / low / high);
   `verdict` words ("On target", "Too weak", "Too strong", "In range", "Below 71 °C"); `stripValues`;
   `checkLabel`; `cleanPointInput` (create + patch: bad kind, bad chemical, bad machine, bad times, min > max);
   `cleanReadingInput` (dishwasher needs wash + rinse, strip value must be on the strip, new mix only on a
   sanitizer point); `calibrationWeek` (due on the weekday, stays due after, done once read, "next Fri");
   `slotFlags` (same answers as before for temps; new mix → no slot).
-- [ ] Run → fails. Write `points.ts`, extract `slotFlags`. Run → passes; the Stage 1 stamp tests still pass.
-- [ ] `food-safety-points-view.test.ts`: `pointDue` (new-mix readings never answer a slot), `dishRows`
+- [x] Run → fails. Write `points.ts`, extract `slotFlags`. Run → passes; the Stage 1 stamp tests still pass.
+- [x] `food-safety-points-view.test.ts`: `pointDue` (new-mix readings never answer a slot), `dishRows`
   (one row per check + extra readings), `pointTag`, `pointHint`, `pointsStatus`, `pointHistoryRows` (gap
   rows for passed slots, weekly calibration gaps, none before the point existed, voided never answers).
-- [ ] Write `points-view.ts`. Commit.
+- [x] Write `points-view.ts`. Commit.
 
 ### Task 2 — schema + SQL (not applied)
-- [ ] Models `FsPoint`, `FsPointReading`, `FsPointReadingEdit`, enum `FsPointKind`; `npx prisma generate`.
-- [ ] Hand-write `migration.sql` (CREATE only). **Stop and ask Joshua before `prisma db execute`.**
+- [x] Models `FsPoint`, `FsPointReading`, `FsPointReadingEdit`, enum `FsPointKind`; `npx prisma generate`.
+- [x] Hand-write `migration.sql` (CREATE only). **Stop and ask Joshua before `prisma db execute`.**
 
 ### Task 3 — API (TDD with the mocked-prisma style of `api/temps/__tests__`)
-- [ ] Points: GET (scope + `date` readings + each calibration point's last reading), POST and PATCH MANAGER+,
+- [x] Points: GET (scope + `date` readings + each calibration point's last reading), POST and PATCH MANAGER+,
   one dishwasher per kitchen, no DELETE (switch off).
-- [ ] Readings: POST stamps `slotAt` / `late` / `sentLate` and the limit snapshot, replay-safe on `clientId`,
+- [x] Readings: POST stamps `slotAt` / `late` / `sentLate` and the limit snapshot, replay-safe on `clientId`,
   `TOO_OLD` at 24 h; GET for History; PATCH (value / wash MANAGER+ with reason, first note free); DELETE = void
   (LEAD+, reason). Every route `force-dynamic` + `requireSession`.
-- [ ] Commit.
+- [x] Commit.
 
 ### Task 4 — Today
-- [ ] Queue factory; `use-points` (load, queue, log, edit, void); `PointCards` (Dishwasher, Sanitizer with
+- [x] Queue factory; `use-points` (load, queue, log, edit, void); `PointCards` (Dishwasher, Sanitizer with
   "+ New mix", Calibration) on `CategoryCard` / `CheckRow` / `StatePill`; `PointLogSheet` (strip tap, two-step
   wash + rinse with the on-screen keypad, ice-water reading; "Logging as", "Time set by the app").
-- [ ] `TempsToday` takes the cards as its right column; the status line counts these checks too. Commit.
+- [x] `TempsToday` takes the cards as its right column; the status line counts these checks too. Commit.
 
 ### Task 5 — Set up units + History
-- [ ] `PointsSetup`: machine type card, sanitizer points (add / edit / switch off / on), calibration card.
-- [ ] `PointsHistory`: table above 600 px, cards below; Late entry / Sent late / Edited / Voided / Not recorded;
+- [x] `PointsSetup`: machine type card, sanitizer points (add / edit / switch off / on), calibration card.
+- [x] `PointsHistory`: table above 600 px, cards below; Late entry / Sent late / Edited / Voided / Not recorded;
   Edit and Void by role; Excel export. A "Log" picker on History switches Temperatures / Dishwasher /
   Sanitizer / Calibration. Commit.
 
 ### Task 6 — verify
-- [ ] `npm test`, `npm run build` (new routes `ƒ`).
-- [ ] After Joshua's yes: apply SQL, `prisma migrate resolve --applied`.
-- [ ] Preview at 390, 820, 1440 px: Today, History, Set up units; no clipped text; 44 px targets below 1024.
+- [x] `npm test`, `npm run build` (new routes `ƒ`).
+- [x] After Joshua's yes: apply SQL, `prisma migrate resolve --applied`.
+- [x] Preview at 390, 820, 1440 px: Today, History, Set up units; no clipped text; 44 px targets below 1024.
   Save one real reading of each kind. Screenshots.
-- [ ] Push; PR against `main` (Stage 2 is merged). Not merged without Joshua's yes.
+- [x] Push; PR against `main` (Stage 2 is merged). Not merged without Joshua's yes.
+
+## Outcome (2026-12-09)
+
+Built as planned. Migration applied to the live database with Joshua's yes (three new tables, nothing else
+touched). One real reading of each kind, an edit and a void were saved through the screens at 1440 px, then the
+test rows were cleared from the three new tables. Checked at 390, 820 and 1440 px on Today, History and Set up
+units: no clipped text, 44 px targets below 1024. `npm test`: only the known `line-prep-queue` failure.
+`npm run build` passes.
+
+Left for later stages: alarms and the closing gate (5), the checklist tag (10), the PDF (9). Known limits: a
+dishwasher's wash temperature is recorded but not judged (the spec sets no wash limit); History's Edit changes
+the judged value only (the route also accepts `washTemp`); a point's check times are not versioned, as with units.
