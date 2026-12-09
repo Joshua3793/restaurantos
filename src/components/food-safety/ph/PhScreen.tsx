@@ -313,6 +313,11 @@ function noteText(r: PhReadingView): string {
   return parts.join(' ') || '—'
 }
 
+/** An off-target reading with no action on it (an edit can make one): said plainly. */
+function missingAction(r: PhReadingView, v: ReturnType<typeof verdictsOf>): boolean {
+  return !r.voidedAt && v.get(r.id) === 'OFF_TARGET' && !r.action
+}
+
 function ReadingActs({ r, b, canEdit, canVoid, store }: { r: PhReadingView; b: PhBatchView; canEdit: boolean; canVoid: boolean; store: PhStore }) {
   if (r.voidedAt) return null
   if (r.pending || isQueuedId(r.id)) {
@@ -328,8 +333,9 @@ function ReadingActs({ r, b, canEdit, canVoid, store }: { r: PhReadingView; b: P
   )
 }
 
-const TH = 'font-mono font-medium text-[10.5px] tracking-[0.08em] uppercase text-ink-2 bg-bg-2 text-left px-3.5 py-2.5'
-const TD = 'px-3.5 py-[11px] border-t border-line text-left align-top [overflow-wrap:anywhere]'
+const TH = 'font-mono font-medium text-[10.5px] tracking-[0.06em] uppercase text-ink-2 bg-bg-2 text-left px-2.5 first:pl-[18px] py-2.5 whitespace-nowrap overflow-hidden'
+const TD = 'px-2.5 first:pl-[18px] py-[11px] border-t border-line text-left align-top [overflow-wrap:anywhere]'
+const NOWRAP = 'whitespace-nowrap [overflow-wrap:normal]'
 
 function ReadingsCard({ b, store, canEdit, canVoid }: { b: PhBatchView; store: PhStore; canEdit: boolean; canVoid: boolean }) {
   const v = verdictsOf(b)
@@ -338,8 +344,7 @@ function ReadingsCard({ b, store, canEdit, canVoid }: { b: PhBatchView; store: P
   const pill = (r: PhReadingView) => {
     const verdict = verdictOfRow(b, r, v)
     if (!verdict) return <StatePill tone="good">Voided</StatePill>
-    const off = verdict === 'OFF_TARGET'
-    return <StatePill tone={VERDICT_TONE[verdict]}>{off ? (r.action ? `Off · ${ACTIONS[r.action].toLowerCase()}` : 'Off · no action') : VERDICT_LABEL[verdict]}</StatePill>
+    return <StatePill tone={VERDICT_TONE[verdict]}>{VERDICT_LABEL[verdict]}</StatePill>
   }
   const dayOf = (r: PhReadingView) => `${dayLabel(r.logDate)} · day ${dayIndex(b.madeOn, r.logDate)}`
   const struck = (r: PhReadingView) => (r.voidedAt ? 'line-through text-ink-3' : '')
@@ -354,13 +359,13 @@ function ReadingsCard({ b, store, canEdit, canVoid }: { b: PhBatchView; store: P
         <table className="w-full border-separate border-spacing-0 text-[13px] table-fixed max-[600px]:hidden">
           <thead>
             <tr>
-              <th scope="col" className={`${TH} w-[21%]`}>Date</th>
+              <th scope="col" className={`${TH} w-[20%]`}>Date</th>
               <th scope="col" className={`${TH} w-[12%]`}>Time</th>
               <th scope="col" className={`${TH} w-[9%]`}>pH</th>
-              <th scope="col" className={`${TH} w-[17%]`}>Result</th>
-              <th scope="col" className={`${TH} w-[10%]`}>Tool</th>
+              <th scope="col" className={`${TH} w-[19%]`}>Result</th>
+              <th scope="col" className={`${TH} w-[11%]`}>Tool</th>
               <th scope="col" className={`${TH} w-[8%]`}>By</th>
-              <th scope="col" className={`${TH} w-[23%]`}>Note · action</th>
+              <th scope="col" className={`${TH} w-[21%]`}>Note · action</th>
             </tr>
           </thead>
           <tbody>
@@ -368,12 +373,13 @@ function ReadingsCard({ b, store, canEdit, canVoid }: { b: PhBatchView; store: P
               <tr key={r.id} className={verdictOfRow(b, r, v) === 'OFF_TARGET' ? 'bg-red-soft' : ''}>
                 <th scope="row" className={`${TD} font-normal ${struck(r)}`}>{dayOf(r)}</th>
                 <td className={`${TD} ${struck(r)}`}>{clock12(r.time)}{r.pending ? ' · waiting' : ''}</td>
-                <td className={`${TD} font-semibold font-mono ${struck(r)}`}>{fmtPh(r.ph)}</td>
+                <td className={`${TD} ${NOWRAP} font-semibold font-mono ${struck(r)}`}>{fmtPh(r.ph)}</td>
                 <td className={TD}>{pill(r)}<div className="font-mono text-[10.5px] text-ink-3 mt-1">≤ {fmtPh(r.targetPh)}</div></td>
-                <td className={TD}>{TOOLS[r.tool]}</td>
-                <td className={TD}>{initials(r.recordedBy)}</td>
+                <td className={`${TD} ${NOWRAP}`}>{TOOLS[r.tool]}</td>
+                <td className={`${TD} ${NOWRAP}`}>{initials(r.recordedBy)}</td>
                 <td className={TD}>
                   <div className={struck(r)}>{noteText(r)}</div>
+                  {missingAction(r, v) && <div className="text-red-text font-semibold">No action recorded</div>}
                   <div className="mt-1 text-[12px] text-ink-2"><PhHonesty r={r} /></div>
                   <ReadingActs r={r} b={b} canEdit={canEdit} canVoid={canVoid} store={store} />
                 </td>
@@ -389,6 +395,7 @@ function ReadingsCard({ b, store, canEdit, canVoid }: { b: PhBatchView; store: P
             <div className={FS_META}>{clock12(r.time)} · {TOOLS[r.tool]} · by {initials(r.recordedBy)} · target ≤ {fmtPh(r.targetPh)}{r.pending ? ' · waiting to send' : ''}</div>
             <div className="mt-1.5">{pill(r)}</div>
             <div className={`mt-1.5 text-[13px] [overflow-wrap:anywhere] ${struck(r)}`}>{noteText(r)}</div>
+            {missingAction(r, v) && <div className="text-[13px] text-red-text font-semibold">No action recorded</div>}
             <div className="mt-1 text-[12px] text-ink-2"><PhHonesty r={r} /></div>
             <ReadingActs r={r} b={b} canEdit={canEdit} canVoid={canVoid} store={store} />
           </div>
@@ -448,7 +455,7 @@ export function PhBatchScreen({ batchId }: { batchId: string }) {
           {tag && <StatePill tone={tag.tone}>{tag.label}</StatePill>}
         </div>
         {b && today && (
-          <div className="grid grid-cols-1 min-[700px]:grid-cols-2 gap-4 items-start mt-4">
+          <div className="grid grid-cols-1 min-[1000px]:grid-cols-2 gap-4 items-start mt-4">
             <div className="flex flex-col gap-4 min-w-0">
               <section className={`${CARD} px-[18px] py-4 max-[600px]:p-3.5`}>
                 <div className="flex flex-wrap justify-between items-end gap-3">
