@@ -52,7 +52,9 @@ function UnitRow({ u, due, onLog }: { u: TempUnit; due: UnitDue; onLog: () => vo
   )
 }
 
-export function TempsToday({ board, handlers, canManage, canRemove, loadFailed, after }: {
+export function TempsToday({ board, handlers, canManage, canRemove, loadFailed, after, openLogId }: {
+  /** A unit id from the address (?log=): its log sheet opens once the unit is loaded. */
+  openLogId?: string | null
   /** The cards after Hot holding (Dishwasher, Sanitizer, Calibration): the right column, or below on a phone. */
   after?: React.ReactNode
   /** Today's units with what each needs (src/lib/temps/due.ts), in the kitchen's own order. */
@@ -63,7 +65,7 @@ export function TempsToday({ board, handlers, canManage, canRemove, loadFailed, 
   canRemove: boolean
   loadFailed?: boolean
 }) {
-  const [logId, setLogId] = useState<string | null>(null)
+  const [logId, setLogId] = useState<string | null>(openLogId ?? null)
   const logUnit = logId ? board.all.find(x => x.unit.id === logId)?.unit : undefined
 
   const cards = TEMP_GROUPS

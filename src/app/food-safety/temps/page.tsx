@@ -116,7 +116,10 @@ function Temps() {
   // The last load failed: keep showing the last good list, and say so.
   const [loadError, setLoadError] = useState(false)
   // Today / History / Set up units, each with its own address (?view=history, ?view=setup).
-  const view = parseView(useSearchParams().get('view'))
+  const params = useSearchParams()
+  const view = parseView(params.get('view'))
+  // ?log=<unit or point id>: the hub's Today page sends a cook straight to that log's sheet.
+  const openLogId = params.get('log')
   const [toast, setToast] = useState<string | null>(null)
   // Readings logged with no signal, waiting on this phone (temp-queue.ts).
   const [queued, setQueued] = useState<QueuedReading[]>([])
@@ -577,11 +580,11 @@ function Temps() {
           </div>
         ) : (
           <TempsToday
-            board={board} handlers={handlers} canManage={canManage} canRemove={canRemove} loadFailed={loadError}
+            board={board} handlers={handlers} canManage={canManage} canRemove={canRemove} loadFailed={loadError} openLogId={openLogId}
             after={<>
               <CoolingCard store={cool} nowMs={nowMs} />
               {(pts.rows.length > 0 || pts.loadError || (canManage && pts.loaded)) && (
-                <PointCards store={pts} today={TODAY} nowMs={nowMs} canManage={canManage} canRemove={canRemove} />
+                <PointCards store={pts} today={TODAY} nowMs={nowMs} canManage={canManage} canRemove={canRemove} openLogId={openLogId} />
               )}
             </>}
           />

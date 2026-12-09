@@ -740,6 +740,18 @@ export function cleanSignoff(body: Record<string, unknown> | null, today: string
 
 export interface LaterNote { text: string; byId: string; byName: string; at: string }
 
+/** A day's signature as the screens see it. */
+export interface SignoffView {
+  id: string
+  date: string
+  revenueCenterId: string
+  signedByName: string
+  signedAt: string
+  note: string | null
+  overridden: boolean
+  laterNotes: LaterNote[]
+}
+
 /** A note added to a signed day: 3 to 200 characters. */
 export function cleanLaterNote(raw: unknown): Clean<string> {
   const r = cleanReason(raw)

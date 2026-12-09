@@ -7,7 +7,9 @@ import { prisma } from '@/lib/prisma'
 import { parseCheckTimes, RECHECK_MIN } from '@/lib/alarms/rules'
 import { chemicalOf, machineOf, weekdayOf, addDays, type PointKind, type ValueUnit, type Machine } from './points'
 import { BATCH_INCLUDE, serializeBatch } from './cooling-server'
-import { laterNotesOf, type DayInput, type DayPoint, type DayUnit, type LaterNote } from './day'
+import { laterNotesOf, type DayInput, type DayPoint, type DayUnit, type SignoffView } from './day'
+
+export type { SignoffView }
 
 const num = (v: unknown) => (v == null ? null : Number(v))
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -124,17 +126,6 @@ export async function loadDay(rcIds: string[] | null, date: string, today: strin
   })
 
   return { date, today, nowMs, units, points, batches: batchRows.map(b => serializeBatch(b, true)) }
-}
-
-export interface SignoffView {
-  id: string
-  date: string
-  revenueCenterId: string
-  signedByName: string
-  signedAt: string
-  note: string | null
-  overridden: boolean
-  laterNotes: LaterNote[]
 }
 
 export async function loadSignoff(date: string, revenueCenterId: string): Promise<SignoffView | null> {

@@ -1,3 +1,4 @@
+import Link from 'next/link'
 // One row on a Food Safety list: text | tag | button. The grid and its collapse
 // (tag under the text when the card is 460 px or narrower) are the .fs-row
 // rules in globals.css. `tint` colours the whole row for the two states that
@@ -40,5 +41,18 @@ export function RowButton({ children, className = '', ...rest }: React.ButtonHTM
     >
       {children}
     </button>
+  )
+}
+
+/** RowButton as a link: the row's one button when it goes to another page (the hub's Today rows). */
+export function RowLink({ href, children, className = '', ...rest }: { href: string; children: React.ReactNode; className?: string; 'aria-label'?: string }) {
+  return (
+    <Link
+      href={href}
+      {...rest}
+      className={`no-underline inline-flex items-center justify-center gap-1.5 font-mono font-medium text-[11px] rounded-full px-3.5 min-w-[78px] min-h-[44px] lg:min-h-[34px] border border-line-2 bg-paper text-ink-2 hover:border-ink-3 ${className}`}
+    >
+      {children}
+    </Link>
   )
 }
