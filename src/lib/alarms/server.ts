@@ -85,7 +85,7 @@ export async function loadMyAlarms(user: User, rcId: string, now: Date = new Dat
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     select: {
       id: true, name: true, checkTimes: true, safeMin: true, safeMax: true, recheckMin: true,
-      readings: { where: { logDate: date }, select: { time: true, temp: true } },
+      readings: { where: { logDate: date, voidedAt: null }, select: { time: true, temp: true } },
     },
   })
   for (const u of units) {

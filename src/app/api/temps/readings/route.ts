@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
+import { atLeast } from '@/lib/roles'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { pacificDate, pacificHHMM } from '@/lib/checklists/rules'
 import { parseCheckTimes, slotForReading, tempSlots } from '@/lib/alarms/rules'
@@ -8,10 +9,12 @@ import { classifyEntry } from '@/lib/food-safety/honest'
 
 export const dynamic = 'force-dynamic'
 
-// ── GET /api/temps/readings?rcId=&from=&to=&unitId= ───────────────────────────
+// ── GET /api/temps/readings?rcId=&from=&to=&unitId=&includeVoided= ───────────────────────────
 // Flat reading list (newest day first) for the History view + Excel export.
 // Each reading carries its unit's name/type/range so the client can judge
-// safe/out-of-range and group by day without extra lookups.
+// safe/out-of-range and group by day without extra lookups, plus its honesty
+// flags and edit trail. Voided readings are left out unless a MANAGER+ asks
+// with ?includeVoided=true.
 export async function GET(req: NextRequest) {
   try {
     const user = await requireSession()
@@ -21,10 +24,12 @@ export async function GET(req: NextRequest) {
     const to = searchParams.get('to') // 'YYYY-MM-DD' inclusive
     const unitId = searchParams.get('unitId')
     const locationId = searchParams.get('locationId')
+    const includeVoided = searchParams.get('includeVoided') === 'true' && atLeast(user.role, 'MANAGER')
     const locRcIds = locationId ? await resolveLocationRcIds(user, locationId) : null
 
     const readings = await prisma.tempReading.findMany({
       where: {
+        ...(includeVoided ? {} : { voidedAt: null }),
         ...(unitId ? { unitId } : {}),
         ...(from || to
           ? { logDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } }
@@ -38,6 +43,7 @@ export async function GET(req: NextRequest) {
       orderBy: [{ logDate: 'desc' }, { time: 'asc' }],
       include: {
         unit: { select: { id: true, name: true, type: true, safeMin: true, safeMax: true } },
+        edits: { orderBy: { editedAt: 'asc' } },
       },
     })
 
@@ -50,6 +56,15 @@ export async function GET(req: NextRequest) {
         temp: Number(r.temp),
         recordedBy: r.recordedBy,
         note: r.note,
+        slotAt: r.slotAt,
+        late: r.late,
+        sentLate: r.sentLate,
+        voidedAt: r.voidedAt,
+        voidedByName: r.voidedByName,
+        voidReason: r.voidReason,
+        edits: r.edits.map(e => ({
+          field: e.field, oldValue: e.oldValue, newValue: e.newValue, reason: e.reason, editedByName: e.editedByName, editedAt: e.editedAt,
+        })),
         unit: {
           id: r.unit.id,
           name: r.unit.name,
