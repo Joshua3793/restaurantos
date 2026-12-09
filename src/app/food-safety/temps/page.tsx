@@ -1,14 +1,18 @@
 'use client'
 import { markAlarmDone } from '@/lib/alarms/events'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { Check, CloudOff } from 'lucide-react'
 import type { Role } from '@prisma/client'
 import { atLeast } from '@/lib/roles'
 import { useRc } from '@/contexts/RevenueCenterContext'
 import { setScopeParams } from '@/lib/scope-params'
 import { useUser } from '@/contexts/UserContext'
-import { TempDesktop } from '@/components/temps/TempDesktop'
-import { TempMobile } from '@/components/temps/TempMobile'
+import { HubShell, ViewSwitch } from '@/components/food-safety/HubShell'
+import { TempsToday } from '@/components/temps/TempsToday'
+import { TempsHistory } from '@/components/temps/TempsHistory'
+import { TempsSetup } from '@/components/temps/TempsSetup'
+import { parseView, statusLine, type TempsView } from '@/lib/food-safety/temps-view'
 import { useAppRefresh } from '@/lib/app-refresh'
 import { dueBoard } from '@/lib/temps/due'
 import {
@@ -53,7 +57,22 @@ function TooOldRow({ reading, unitName, onDiscard }: { reading: QueuedReading; u
   )
 }
 
-export default function TempChartsPage() {
+const VIEWS: { key: TempsView; label: string; href: string }[] = [
+  { key: 'today', label: 'Today', href: '/food-safety/temps' },
+  { key: 'history', label: 'History', href: '/food-safety/temps?view=history' },
+  { key: 'setup', label: 'Set up units', href: '/food-safety/temps?view=setup' },
+]
+
+// useSearchParams needs a Suspense boundary on a prerendered page.
+export default function TempsPage() {
+  return (
+    <Suspense fallback={null}>
+      <Temps />
+    </Suspense>
+  )
+}
+
+function Temps() {
   const { activeRc, activeRcId, activeKind, activeLocationId, ready: scopeReady } = useRc()
   const { user, role } = useUser()
   // Safe ranges and units are MANAGER+; removing a
@@ -81,8 +100,8 @@ export default function TempChartsPage() {
   const [, setLoading] = useState(true)
   // The last load failed: keep showing the last good list, and say so.
   const [loadError, setLoadError] = useState(false)
-  const [view, setView] = useState<'today' | 'history' | 'setup'>('today')
-  const [addOpen, setAddOpen] = useState(false)
+  // Today / History / Set up units, each with its own address (?view=history, ?view=setup).
+  const view = parseView(useSearchParams().get('view'))
   const [toast, setToast] = useState<string | null>(null)
   // Readings logged with no signal, waiting on this phone (temp-queue.ts).
   const [queued, setQueued] = useState<QueuedReading[]>([])
@@ -176,60 +195,43 @@ export default function TempChartsPage() {
   // compute a `from` N days back; '0' = all time (no bounds); 'custom' uses the
   // from/to dates. Callers may pass an override so a control's onChange can
   // query with its new value without waiting for a state flush (mobile).
-  type HistWindow = { range?: string; from?: string; to?: string }
-  const buildHistoryQS = useCallback((o?: HistWindow) => {
-    const range = o?.range ?? histRange
+  const histWindow = useMemo((): { from: string | null; to: string | null } => {
+    if (histRange === 'custom') return { from: histFrom || null, to: histTo || null }
+    const days = Number(histRange)
+    if (!(days > 0)) return { from: null, to: null }
+    const [y, m, d] = TODAY.split('-').map(Number)
+    return { from: ymd(new Date(y, m - 1, d - days + 1)), to: null }
+  }, [histRange, histFrom, histTo, TODAY])
+
+  const buildHistoryQS = useCallback(() => {
     const qs = new URLSearchParams()
     // Voided readings stay on the record; a manager can ask to see them.
     if (showVoided && canManage) qs.set('includeVoided', 'true')
     setScopeParams(qs, { activeKind, activeRcId, activeRc, activeLocationId })
-    if (range === 'custom') {
-      const from = o?.from ?? histFrom
-      const to = o?.to ?? histTo
-      if (from) qs.set('from', from)
-      if (to) qs.set('to', to)
-    } else {
-      const days = Number(range)
-      if (days > 0) {
-        const [y, m, d] = TODAY.split('-').map(Number)
-        qs.set('from', ymd(new Date(y, m - 1, d - days + 1)))
-      }
-    }
+    if (histWindow.from) qs.set('from', histWindow.from)
+    if (histWindow.to) qs.set('to', histWindow.to)
     return qs
-  }, [activeKind, activeRcId, activeRc, activeLocationId, histRange, histFrom, histTo, TODAY, showVoided, canManage])
+  }, [activeKind, activeRcId, activeRc, activeLocationId, histWindow, showVoided, canManage])
 
-  const loadHistory = useCallback(async (o?: HistWindow) => {
+  const loadHistory = useCallback(async () => {
     if (!scopeReady) return   // wait for the scope, or this fires an unscoped load first
     setHistLoading(true)
     try {
-      const res = await fetch(`/api/temps/readings?${buildHistoryQS(o).toString()}`)
+      const res = await fetch(`/api/temps/readings?${buildHistoryQS().toString()}`, { cache: 'no-store' })
       const data = await res.json()
       setHistory(Array.isArray(data) ? data : [])
     } catch {
-      /* noop */
+      /* keep the last list */
     } finally {
       setHistLoading(false)
     }
   }, [buildHistoryQS, scopeReady])
 
-  // desktop: reload history whenever the tab/filters change (loadHistory's
-  // identity changes when range/from/to change, so this re-fires).
+  // Reload history whenever the view opens or a filter changes (loadHistory's
+  // identity changes with the window and "Show voided").
   useEffect(() => {
     if (view === 'history') loadHistory()
   }, [view, loadHistory])
-
-  // mobile: load on demand when the history sheet opens (optionally with an
-  // explicit window so a select/date change queries its new value immediately).
-  const historyAsked = useRef(false)
-  const ensureHistory = useCallback((o?: HistWindow) => {
-    historyAsked.current = true
-    loadHistory(o)
-  }, [loadHistory])
-  // The phone's History sheet: reload when "Show voided" flips (desktop reloads through the effect above).
-  useEffect(() => {
-    if (view !== 'history' && historyAsked.current) loadHistory()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showVoided])
 
   const showToast = (m: string) => setToast(m)
   useEffect(() => {
@@ -324,10 +326,10 @@ export default function TempChartsPage() {
     },
   }
 
-  // Fix now → Due now → Coming up → Done, check by check — same rules the phones ring by.
+  // What each unit needs right now, check by check — same rules the phones ring by.
   const board = useMemo(() => dueBoard(shownUnits, TODAY, nowMs), [shownUnits, TODAY, nowMs])
   const waitingCount = queued.filter(q => !q.tooOld).length
-  const histDays = new Set(history.map(r => r.logDate)).size
+  const status = statusLine(board.all)
 
   /** Save an edit or a void from the "Why?" sheet. Error text, or null when it saved. */
   const submitReason = async (t: ReasonTarget, reason: string, temp?: number): Promise<string | null> => {
@@ -344,7 +346,7 @@ export default function TempChartsPage() {
     }
     markAlarmDone({ kind: 'CLEAR' })
     await load()
-    if (view === 'history' || historyAsked.current) void loadHistory()
+    if (view === 'history') void loadHistory()
     showToast(t.mode === 'edit' ? `Changed · ${t.unitName}` : `Voided · ${t.unitName}`)
     return null
   }
@@ -396,61 +398,54 @@ export default function TempChartsPage() {
           onDiscard={() => { dropQueuedReading(q.clientId); refreshQueued() }}
         />
       ))}
-      <TempDesktop
-        units={shownUnits}
-        canManage={canManage}
-        canRemove={canRemove}
-        board={board}
-        handlers={handlers}
-        today={TODAY}
-        loadFailed={loadError}
-        view={view}
-        setView={setView}
-        addOpen={addOpen}
-        setAddOpen={setAddOpen}
-        rcLabel={rcLabel}
-        history={history}
-        histLoading={histLoading}
-        histUnit={histUnit}
-        setHistUnit={setHistUnit}
-        histRange={histRange}
-        setHistRange={setHistRange}
-        histFrom={histFrom}
-        setHistFrom={setHistFrom}
-        histTo={histTo}
-        setHistTo={setHistTo}
-        histView={histView}
-        setHistView={setHistView}
-        onExport={onExport}
-        histDays={histDays}
-        showVoided={showVoided}
-        setShowVoided={setShowVoided}
-      />
-
-      <TempMobile
-        units={shownUnits}
-        canManage={canManage}
-        canRemove={canRemove}
-        board={board}
-        handlers={handlers}
-        today={TODAY}
-        loadFailed={loadError}
-        rcLabel={rcLabel}
-        history={history}
-        histLoading={histLoading}
-        ensureHistory={ensureHistory}
-        onExport={onExport}
-        histView={histView}
-        setHistView={setHistView}
-        histRange={histRange}
-        setHistRange={setHistRange}
-        histFrom={histFrom}
-        setHistFrom={setHistFrom}
-        histTo={histTo}
-        setHistTo={setHistTo}
-        showVoided={showVoided}
-        setShowVoided={setShowVoided}
-      />
+      <HubShell
+        section="temps"
+        title="Temperatures"
+        kitchen={activeRc?.name ?? null}
+        status={
+          view === 'history' ? 'History for one unit or every unit. Late entries, edits and gaps always show.'
+          : view === 'setup' ? 'Set the limits and check times once. Cooks and leads see this page locked.'
+          : status.map((part, i) => (
+              <span key={i}>
+                {i > 0 && ' · '}
+                <span className={part.tone === 'out' ? 'font-semibold text-red-text' : part.tone === 'strong' ? 'font-semibold' : ''}>{part.text}</span>
+              </span>
+            ))
+        }
+      >
+        <ViewSwitch items={VIEWS} active={view} />
+        {view === 'history' ? (
+          <TempsHistory
+            units={units}
+            history={history}
+            loading={histLoading}
+            today={TODAY}
+            nowMs={nowMs}
+            from={histWindow.from}
+            to={histWindow.to}
+            unitId={histUnit}
+            setUnitId={setHistUnit}
+            range={histRange}
+            setRange={setHistRange}
+            customFrom={histFrom}
+            setCustomFrom={setHistFrom}
+            customTo={histTo}
+            setCustomTo={setHistTo}
+            mode={histView}
+            setMode={setHistView}
+            canManage={canManage}
+            canRemove={canRemove}
+            showVoided={showVoided}
+            setShowVoided={setShowVoided}
+            ask={handlers.askReason}
+            onExport={onExport}
+          />
+        ) : view === 'setup' ? (
+          <TempsSetup units={units} handlers={handlers} canManage={canManage} rcLabel={rcLabel} loadFailed={loadError} />
+        ) : (
+          <TempsToday board={board} handlers={handlers} canManage={canManage} canRemove={canRemove} loadFailed={loadError} />
+        )}
+      </HubShell>
 
       <ReasonSheet target={reasonFor} onClose={() => setReasonFor(null)} onSubmit={submitReason} />
 

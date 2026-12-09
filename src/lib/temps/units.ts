@@ -13,7 +13,8 @@ export function serializeUnit(u: {
   revenueCenterId: string | null; sortOrder: number
   checkTimes?: unknown
   recheckMin?: number | null
-  readings?: { id: string; time: string; temp: unknown; note?: string | null }[]
+  createdAt?: Date
+  readings?: { id: string; time: string; temp: unknown; note?: string | null; recordedBy?: string | null }[]
 }) {
   return {
     id: u.id,
@@ -25,8 +26,10 @@ export function serializeUnit(u: {
     sortOrder: u.sortOrder,
     checkTimes: parseCheckTimes(u.checkTimes) ?? [],
     recheckMin: u.recheckMin === undefined ? RECHECK_MIN : u.recheckMin,
+    // The day the unit was added: History shows no "Not recorded" gap before it.
+    createdAt: u.createdAt ? u.createdAt.toISOString() : null,
     ...(u.readings
-      ? { readings: u.readings.map(r => ({ id: r.id, time: r.time, temp: Number(r.temp), note: r.note ?? null })) }
+      ? { readings: u.readings.map(r => ({ id: r.id, time: r.time, temp: Number(r.temp), note: r.note ?? null, recordedBy: r.recordedBy ?? null })) }
       : {}),
   }
 }
