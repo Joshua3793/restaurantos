@@ -75,33 +75,47 @@ same builder to decide "blocked" and to freeze the totals in the signature.
 ## Tasks
 
 ### Task 1 — pure builder (TDD)
-- [ ] `food-safety-day.test.ts`: categories in fixed order and only built ones; unit rows tagged by `tempTag`;
+- [x] `food-safety-day.test.ts`: categories in fixed order and only built ones; unit rows tagged by `tempTag`;
   dishwasher one row per check; cooling rows for open batches; totals on a normal day (done of due, logged
   by); out of range with and without an action; voided readings count for nothing but "voided"; late / sent
   late / edited counts; Not recorded for a passed check; cooling missed target = blocker until reheated or
   discarded; calibration due on its weekday; day sheet folds OK readings and lists exceptions; blockers in
   words; `cleanSignoff` (override needs a 3–200 note, date not in the future, bad date); `cleanLaterNote`.
-- [ ] Run → fails. Write `day.ts`. Run → passes. Commit.
+- [x] Run → fails. Write `day.ts`. Run → passes. Commit.
 
 ### Task 2 — schema + SQL (not applied)
-- [ ] `FsDaySignoff` model + `prisma generate`. Hand-write `migration.sql` (one CREATE TABLE, one unique
+- [x] `FsDaySignoff` model + `prisma generate`. Hand-write `migration.sql` (one CREATE TABLE, one unique
   index, one FK).
-- [ ] **Stop and ask Joshua before `prisma db execute`.** Then `prisma migrate resolve --applied`.
+- [x] **Stop and ask Joshua before `prisma db execute`.** Then `prisma migrate resolve --applied`.
 
 ### Task 3 — API
-- [ ] `day-server.ts` (units in scope plus any unit read that day; points likewise; batches started the day
+- [x] `day-server.ts` (units in scope plus any unit read that day; points likewise; batches started the day
   before through the day after, or still cooling; that day's readings with voided ones, flags and edits).
-- [ ] `GET /api/food-safety/day`, `POST …/signoff`, `POST …/signoff/[id]/notes`; each `force-dynamic` +
+- [x] `GET /api/food-safety/day`, `POST …/signoff`, `POST …/signoff/[id]/notes`; each `force-dynamic` +
   `requireSession`; sign-off re-builds the day inside the request and freezes `dayTotals` in `snapshot`.
   Commit.
 
 ### Task 4 — screens
-- [ ] `use-day` (load, cache last good, queue counts, flush, sign, note). Today page: header, legend, day
+- [x] `use-day` (load, cache last good, queue counts, flush, sign, note). Today page: header, legend, day
   strip, categories, empty and offline states. Day sheet page. Sign-off sheet (statement, optional / required
   note, PIN pad). `?log=` on Temperatures. Commit.
 
 ### Task 5 — verify
-- [ ] `npm test`, `npm run build` (new routes `ƒ`).
-- [ ] Preview at 390, 820, 1440 against the dev database: a normal day; a day with an out-of-range reading
+- [x] `npm test`, `npm run build` (new routes `ƒ`).
+- [x] Preview at 390, 820, 1440 against the dev database: a normal day; a day with an out-of-range reading
   and no action (sign-off blocked, then "Sign anyway, with a note"); the empty state. No clipped text.
-- [ ] Push; PR against `main`. Not merged without Joshua's yes.
+- [x] Push; PR against `main`. Not merged without Joshua's yes.
+
+## Outcome (2026-12-09)
+
+- Migration `20261212000000_fs_day_signoff` applied to the live database with Joshua's yes (`db execute` + `migrate resolve --applied`). One new table; nothing existing changed. The table is empty.
+- On screen against the dev database at 390, 820 and 1440 px:
+  - Today, with real data: Fridge BENNY 4.1 °C with no action. The sign button is locked and the blocker is named.
+  - Sign anyway: Joshua typed his own PIN; the day showed "Signed anyway" with the note; a later note was added.
+  - The test row was then deleted, and the day showed unsigned with its buttons again.
+  - Day sheet for Tue 8 Dec (5 out with no action, 1 edit, 1 void).
+  - Empty state (the day API answer emptied in the browser only, because every kitchen sees the 11 shared fridges).
+- Found and fixed while checking:
+  - A log with no set check times (catering fridges, new points) showed "Due now" but was left out of done-of-due. It now counts once today while unread, and once as done when read. A past day never lists it as a gap.
+  - The signer's name fell back to the login email; it now uses the linked cook's name before the email.
+- `npm test`: only the known `line-prep-queue` failure (same on main). `npm run build` passes; the three new routes are `ƒ`.

@@ -195,7 +195,15 @@ const newTally = (): Tally => ({
   blockers: [],
 })
 
-function countSlots(tally: Tally, due: UnitDue) {
+function countSlots(tally: Tally, due: UnitDue, isToday: boolean) {
+  // A log with no set check times that nobody has read yet shows "Due now" all
+  // day on Today (temps statusLine / dueBoard count it), so today it counts as
+  // one due check, and once read it is one done check (any day). It has no
+  // time, so a past day never lists it as missed.
+  if (due.slots.length === 0) {
+    if (!due.notRead) { tally.t.due++; tally.t.done++ }
+    else if (isToday) tally.t.due++
+  }
   for (const s of due.slots) {
     if (s.state === 'done') { tally.t.due++; tally.t.done++ }
     else if (s.state === 'due') tally.t.due++
@@ -224,7 +232,7 @@ function calibrationMissedOn(p: DayPoint, date: string, today: string): boolean 
 function tallyDay(i: DayInput): Tally {
   const tally = newTally()
   for (const u of i.units) {
-    countSlots(tally, unitDueOn(u, i.date, i.nowMs))
+    countSlots(tally, unitDueOn(u, i.date, i.nowMs), i.date === i.today)
     for (const r of u.readings) {
       countHonest(tally, r)
       if (r.voidedAt || !outOfUnit(u, r.temp)) continue
@@ -242,7 +250,7 @@ function tallyDay(i: DayInput): Tally {
       else if (i.date === i.today && pointDueOn(p, i.date, i.nowMs).notRead) tally.t.due++
       else if (calibrationMissedOn(p, i.date, i.today)) { tally.t.due++; tally.t.notRecorded++ }
     } else {
-      countSlots(tally, pointDueOn(p, i.date, i.nowMs))
+      countSlots(tally, pointDueOn(p, i.date, i.nowMs), i.date === i.today)
     }
     for (const r of p.readings) {
       countHonest(tally, r)

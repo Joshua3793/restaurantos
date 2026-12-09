@@ -99,6 +99,13 @@ describe('dayTotals', () => {
     const t = dayTotals(day({ today: '2026-12-09', nowMs: at('10:00', '2026-12-09'), units: [unit({ readings: [rd('08:05', 3)] })] }))
     expect(t).toMatchObject({ due: 2, done: 1, notRecorded: 1 })
   })
+  it('a log with no set times counts once: due today while unread, done once read, never a past gap', () => {
+    const u = unit({ id: 'u9', name: 'Catering fridge', checkTimes: [] })
+    const p = point({ id: 'p9', checkTimes: [] })
+    expect(dayTotals(day({ units: [u], points: [p] }))).toMatchObject({ due: 2, done: 0, notRecorded: 0 })
+    expect(dayTotals(day({ units: [{ ...u, readings: [rd('09:00', 3)] }] }))).toMatchObject({ due: 1, done: 1 })
+    expect(dayTotals(day({ today: '2026-12-09', nowMs: at('10:00', '2026-12-09'), units: [u] }))).toMatchObject({ due: 0, notRecorded: 0 })
+  })
   it('no gaps before a unit existed', () => {
     const t = dayTotals(day({ today: '2026-12-09', nowMs: at('10:00', '2026-12-09'), units: [unit({ createdAt: iso('12:00', '2026-12-09') })] }))
     expect(t).toMatchObject({ due: 0, notRecorded: 0 })

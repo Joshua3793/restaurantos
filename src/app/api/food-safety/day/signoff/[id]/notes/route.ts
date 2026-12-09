@@ -19,7 +19,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const s = await prisma.fsDaySignoff.findUnique({ where: { id: params.id }, select: { id: true, revenueCenterId: true } })
     if (!s) return NextResponse.json({ error: 'That sign-off no longer exists' }, { status: 404 })
     await assertRcWritable(user, s.revenueCenterId)
-    const note: LaterNote = { text: c.value, byId: user.id, byName: user.name || user.email || 'Unknown', at: new Date().toISOString() }
+    const cook = user.name ? null : await prisma.cook.findFirst({ where: { userId: user.id, isActive: true }, select: { name: true } })
+    const note: LaterNote = { text: c.value, byId: user.id, byName: user.name || cook?.name || user.email || 'Unknown', at: new Date().toISOString() }
     // One statement, so two notes at once both land.
     await prisma.$executeRawUnsafe(
       'UPDATE "FsDaySignoff" SET "laterNotes" = "laterNotes" || $1::jsonb WHERE "id" = $2',

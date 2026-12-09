@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     if (!PIN_FORMAT.test(pin)) return NextResponse.json({ error: 'Enter your PIN' }, { status: 400 })
     const ipKey = `ip:${clientIp(req)}`
     await checkLock([ipKey])
-    const cook = await prisma.cook.findFirst({ where: { userId: user.id, isActive: true }, select: { id: true, clockId: true } })
+    const cook = await prisma.cook.findFirst({ where: { userId: user.id, isActive: true }, select: { id: true, clockId: true, name: true } })
     if (!cook?.clockId) return NextResponse.json({ error: NO_PIN, code: 'NO_PIN' }, { status: 403 })
     const cookKey = `cook:${cook.id}`
     await checkLock([cookKey])
@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
           date,
           revenueCenterId,
           signedById: user.id,
-          signedByName: user.name || user.email || 'Unknown',
+          signedByName: user.name || cook.name || user.email || 'Unknown',
           note,
           overridden: override && blockers.length > 0,
           snapshot: { totals, blockers: blockers.map(b => b.text) } as unknown as Prisma.InputJsonValue,
