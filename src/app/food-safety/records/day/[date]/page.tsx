@@ -45,10 +45,15 @@ export default function DaySheetPage() {
         section="records"
         title={`Day sheet · ${label}`}
         kitchen={store.kitchenName}
+        actions={who === 'manager' && valid && !future ? (
+          <a href={`/api/food-safety/records/pdf?${new URLSearchParams({ kind: 'DAY', date: raw, ...(store.kitchenId ? { rcId: store.kitchenId } : {}) }).toString()}`} className={BTN}>
+            ↓ Export this day
+          </a>
+        ) : undefined}
         status={!valid ? 'That is not a day.' : future ? 'That day has not started yet.' : sheet ? <b className="font-semibold">{sheetLine(sheet.totals)}</b> : null}
       >
         <div className="flex flex-wrap items-center gap-2 mt-4">
-          <Link href="/food-safety" className={CHIP}>← Today</Link>
+          <Link href="/food-safety/records" className={CHIP}>← All days</Link>
           {valid && <Link href={`/food-safety/records/day/${addDays(raw, -1)}`} className={CHIP}>‹ {dayLabel(addDays(raw, -1)).replace(/ \w+$/, '')}</Link>}
           {valid && addDays(raw, 1) <= store.today && (
             <Link href={`/food-safety/records/day/${addDays(raw, 1)}`} className={CHIP}>{dayLabel(addDays(raw, 1)).replace(/ \w+$/, '')} ›</Link>

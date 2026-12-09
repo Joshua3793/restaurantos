@@ -22,6 +22,7 @@ export const HUB_TABS: { key: HubSection; label: string; href: string }[] = [
   { key: 'ph', label: 'pH', href: '/food-safety/ph' },
   { key: 'pest', label: 'Pest control', href: '/food-safety/pest' },
   { key: 'docs', label: 'Documents', href: '/food-safety/documents' },
+  { key: 'records', label: 'Records & export', href: '/food-safety/records' },
 ]
 
 const TAB =

@@ -2549,7 +2549,7 @@ model FsWeekVerification {
 /// (download, print, email, inspection pack, one day). Never deleted.
 model FsExportLog {
   id              String         @id @default(cuid())
-  /// DOWNLOAD · PRINT · EMAIL · PACK · DAY
+  /// DOWNLOAD · PRINT · EMAIL · PACK · DAY · REVIEW
   kind            String
   logs            String[]
   fromDate        String

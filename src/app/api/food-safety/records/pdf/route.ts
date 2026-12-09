@@ -12,6 +12,7 @@ export const maxDuration = 120
 // listed (FsExportLog: who, when, which logs, which dates).
 //   ?kind=DOWNLOAD|PRINT&parts=FRIDGES,HOT,…&from=&to=&rcId=  — the logs asked for
 //   ?kind=DAY&date=&rcId=                                     — one day, every log
+//   ?kind=REVIEW&parts=PH&from=<Monday>&to=<Sunday>&rcId=  — one log's week, opened to review it
 //   ?kind=PACK&rcId=                                          — the inspection pack (last 90 days)
 // PRINT answers inline (the browser opens it to print); the rest download.
 export async function GET(req: NextRequest) {
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
       pdf = await buildRecordsPdf({ parts, from: date, to: date, rcId, today, by: user })
       name = pdfName('day', date, date)
       logged = { kind: 'DAY', parts, from: date, to: date, rcId, by: user, pages: pdf.pages }
-    } else if (kind === 'DOWNLOAD' || kind === 'PRINT') {
+    } else if (kind === 'DOWNLOAD' || kind === 'PRINT' || kind === 'REVIEW') {
       const c = cleanExport({ parts: sp.get('parts') ?? '', from: sp.get('from'), to: sp.get('to'), rcId }, today)
       if (!c.ok) return NextResponse.json({ error: c.error }, { status: 400 })
       pdf = await buildRecordsPdf({ ...c.data, rcId, today, by: user })
@@ -51,7 +52,7 @@ export async function GET(req: NextRequest) {
     return new NextResponse(Buffer.from(pdf.bytes), {
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `${kind === 'PRINT' ? 'inline' : 'attachment'}; filename="${name}"`,
+        'Content-Disposition': `${kind === 'PRINT' || kind === 'REVIEW' ? 'inline' : 'attachment'}; filename="${name}"`,
         'Cache-Control': 'no-store',
       },
     })

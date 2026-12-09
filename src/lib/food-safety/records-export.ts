@@ -12,8 +12,8 @@ import { pdfFonts } from './pdf-fonts'
 import { dayLines, loadRange } from './records-server'
 import { EXPORT_PARTS, PACK_DAYS, periodLabel, stampLong, type ExportPart } from './records'
 
-export type ExportKind = 'DOWNLOAD' | 'PRINT' | 'EMAIL' | 'PACK' | 'DAY'
-export const EXPORT_KINDS: ExportKind[] = ['DOWNLOAD', 'PRINT', 'EMAIL', 'PACK', 'DAY']
+/** REVIEW = a manager opened one log's week to sign it as reviewed. */
+export type ExportKind = 'DOWNLOAD' | 'PRINT' | 'EMAIL' | 'PACK' | 'DAY' | 'REVIEW'
 
 /** The page header: the place, the kitchen, and the health permit on file in Documents. */
 export async function establishment(rcId: string | null): Promise<Establishment> {

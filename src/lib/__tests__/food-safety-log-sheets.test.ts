@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildSheets, coolingSheet, dishSanSheet, pestSheet, phGaps, phSheet, tempSheet, weeksIn, NOT_RECORDED, OUT, ISSUE,
+  buildSheets, coolingSheet, weekCounts, dishSanSheet, pestSheet, phGaps, phSheet, tempSheet, weeksIn, NOT_RECORDED, OUT, ISSUE,
   type Cell, type LogSheet, type RangeData, type RangeTempReading, type Table,
 } from '@/lib/food-safety/log-sheets'
 import type { PhBatchView } from '@/lib/food-safety/ph-view'
@@ -189,5 +189,35 @@ describe('the export', () => {
   it('builds the asked sheets in order, skipping logs with nothing set up', () => {
     const d = range({ units: [fridge([rd('2026-11-01', '08:04', 3)])] })
     expect(buildSheets(d, ['PEST', 'FRIDGES', 'HOT', 'DAYS'], [], 'HOLD').map(s => s.part)).toEqual(['FRIDGES', 'PEST', 'DAYS'])
+  })
+})
+
+describe('weekCounts', () => {
+  // Week of Mon 2 Nov – Sun 8 Nov 2026.
+  const d = range({
+    from: '2026-11-02', to: '2026-11-08',
+    units: [fridge([
+      rd('2026-11-02', '08:04', 3), rd('2026-11-02', '16:01', 7),
+      rd('2026-11-03', '08:04', 9, { voidedAt: '2026-11-03T16:00:00Z', voidedByName: 'J F', voidReason: 'wrong unit' }),
+      rd('2026-11-09', '08:04', 9),
+    ])],
+    pest: {
+      checks: [
+        { id: 'p1', revenueCenterId: 'rc', logDate: '2026-11-02', time: '09:00', doneByName: 'A', sentLate: false, voidedAt: null, voidedByName: null, voidReason: null, lines: [{ key: 'DROPPINGS', label: 'Droppings', result: 'ISSUE', note: null, action: null, photoUrl: null }] },
+        { id: 'p2', revenueCenterId: 'rc', logDate: '2026-11-03', time: '09:00', doneByName: 'A', sentLate: false, voidedAt: null, voidedByName: null, voidReason: null, lines: [] },
+      ],
+      sightings: [], visits: [], nextVisit: null,
+    },
+  })
+  it('counts live readings in the week and the ones out of range', () => {
+    const c = weekCounts(d, '2026-11-02')
+    expect(c.FRIDGES).toEqual({ n: 2, out: 1 })
+    expect(c.PEST).toEqual({ n: 2, out: 1 })
+  })
+  it('leaves out logs with nothing set up', () => {
+    const c = weekCounts(d, '2026-11-02')
+    expect(c.HOT).toBeUndefined()
+    expect(c.PH).toBeUndefined()
+    expect(c.DISHWASHER).toBeUndefined()
   })
 })
