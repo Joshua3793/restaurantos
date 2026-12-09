@@ -926,6 +926,8 @@ model Location {
 }
 
 model RevenueCenter {
+  fsWeekVerifications FsWeekVerification[]    @relation("FsWeekVerificationRC")
+  fsExportLogs        FsExportLog[]           @relation("FsExportLogRC")
   id                  String                  @id @default(cuid())
   name                String
   color               String
@@ -2521,4 +2523,44 @@ model PhMeterCheck {
   revenueCenter   RevenueCenter? @relation("PhMeterCheckRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
 
   @@index([revenueCenterId, logDate])
+}
+
+
+/// A manager's "reviewed" signature on one log for one week (Mon–Sun), per
+/// kitchen (BC rule 8, weekly verification). Signed once; never changed or
+/// deleted. `log`: FRIDGES · HOT · COOLING · DISHWASHER · SANITIZER · PH · PEST.
+model FsWeekVerification {
+  id              String        @id @default(cuid())
+  /// 'YYYY-MM-DD', the Monday the week starts.
+  weekStart       String
+  log             String
+  revenueCenterId String
+  verifiedById    String
+  verifiedByName  String
+  /// Server time. Nobody types it.
+  verifiedAt      DateTime      @default(now())
+  note            String?
+  revenueCenter   RevenueCenter @relation("FsWeekVerificationRC", fields: [revenueCenterId], references: [id], onDelete: Restrict)
+
+  @@unique([weekStart, log, revenueCenterId])
+}
+
+/// Every records export: who took which logs for which dates, and how
+/// (download, print, email, inspection pack, one day). Never deleted.
+model FsExportLog {
+  id              String         @id @default(cuid())
+  /// DOWNLOAD · PRINT · EMAIL · PACK · DAY
+  kind            String
+  logs            String[]
+  fromDate        String
+  toDate          String
+  revenueCenterId String?
+  byId            String
+  byName          String
+  at              DateTime       @default(now())
+  emailTo         String?
+  pages           Int
+  revenueCenter   RevenueCenter? @relation("FsExportLogRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+
+  @@index([at])
 }

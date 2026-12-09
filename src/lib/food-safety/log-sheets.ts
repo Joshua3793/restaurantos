@@ -18,7 +18,7 @@ import { likeOf as coolLike, type CoolingBatchView } from './cooling-view'
 import { BATCH_TYPES, PLANS, TOOLS, ACTIONS, fmtPh, judgeReadings, meterOk, type PhRuleReading } from './ph'
 import type { PhBatchView, PhMeterCheckView } from './ph-view'
 import { checkState, liveCheck, PEST_LINES, type PestCheckView, type SightingView, type VisitView } from './pest'
-import { daysBetween, logTitle, periodLabel, rangeLabel, stampShort, verifyLine, weekStartOf, wdDm, type ExportPart, type LogKey, type WeekVerification } from './records'
+import { daysBetween, logTitle, periodLabel, rangeLabel, stampShort, verifyLine, weekStartOf, wdDm, type ExportPart, type LogKey, type WeekCount, type WeekVerification } from './records'
 import { GENERATED_LABEL, HOLD_WARNING, isGeneratedReading, treatReading, RECORDS_POLICY, type GeneratedPolicy } from './genuine'
 
 // ── the sheet model ──────────────────────────────────────────────────────────
@@ -727,6 +727,47 @@ export function daysSheet(d: RangeData, days: DayLine[]): LogSheet {
     legend: 'Counts cover temperatures, dishwasher, sanitizer, calibration and cooling. Not rec. = checks due with no reading.',
     verify: [],
   }
+}
+
+// ── the week's counts (Records page, weekly verification rows) ───────────────
+
+/**
+ * How many readings (checks, batches) each log has in the week starting
+ * `weekStart`, and how many of them were out. Live rows only, generated
+ * readings treated by `policy`. Logs with nothing set up are left out.
+ */
+export function weekCounts(d: RangeData, weekStart: string, policy: GeneratedPolicy = RECORDS_POLICY.generated): Partial<Record<LogKey, WeekCount>> {
+  const end = addDays(weekStart, 6)
+  const inWeek = (date: string) => date >= weekStart && date <= end
+  const out: Partial<Record<LogKey, WeekCount>> = {}
+  const add = (k: LogKey, bad: boolean) => { const w = (out[k] ??= { n: 0, out: 0 }); w.n++; if (bad) w.out++ }
+  const pol = { ...RECORDS_POLICY, generated: policy }
+  for (const u of d.units) {
+    const key: LogKey = u.type === 'HOT' ? 'HOT' : 'FRIDGES'
+    out[key] ??= { n: 0, out: 0 }
+    for (const r of live(u.readings)) {
+      if (!inWeek(r.logDate) || treatReading(r, pol) === 'DROP') continue
+      add(key, (u.safeMin != null && r.temp < u.safeMin) || (u.safeMax != null && r.temp > u.safeMax))
+    }
+  }
+  for (const p of d.points) {
+    if (p.kind === 'CALIBRATION') continue
+    const key: LogKey = p.kind === 'DISHWASHER' ? 'DISHWASHER' : 'SANITIZER'
+    out[key] ??= { n: 0, out: 0 }
+    for (const r of live(p.readings)) {
+      if (!inWeek(r.logDate)) continue
+      add(key, (r.limitMin != null && r.value < r.limitMin) || (r.limitMax != null && r.value > r.limitMax))
+    }
+  }
+  for (const b of d.batches) {
+    if (!inWeek(pacificDay(b.startedAt))) continue
+    add('COOLING', !!batchState(coolLike(b), d.nowMs).missed)
+  }
+  if (d.ph.batches.length) out.PH ??= { n: 0, out: 0 }
+  for (const b of d.ph.batches) for (const r of live(b.readings)) if (inWeek(r.logDate)) add('PH', r.ph > r.targetPh)
+  out.PEST ??= { n: 0, out: 0 }
+  for (const ch of live(d.pest.checks)) if (inWeek(ch.logDate)) add('PEST', ch.lines.some(l => l.result === 'ISSUE'))
+  return out
 }
 
 // ── all of them ──────────────────────────────────────────────────────────────
