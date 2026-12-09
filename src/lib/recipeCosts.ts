@@ -94,6 +94,8 @@ export interface RecipeWithCost {
   stages: unknown
   /** MethodStep[] as stored (Json) — one Method, with waits; null when none authored. */
   method: unknown
+  /** Food safety: a Done batch asks "Start cooling log?". */
+  coolsAfterCooking: boolean
   createdAt: Date
   updatedAt: Date
   ingredients: IngredientWithCost[]
@@ -658,6 +660,7 @@ export async function fetchRecipeWithCost(
     passiveNote: recipe.passiveNote,
     stages: recipe.stages,
     method: recipe.method,
+    coolsAfterCooking: recipe.coolsAfterCooking,
     createdAt: recipe.createdAt,
     updatedAt: recipe.updatedAt,
     ingredients,

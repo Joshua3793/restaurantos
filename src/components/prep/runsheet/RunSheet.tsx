@@ -19,6 +19,8 @@
 // drive everything instead. The prototype's horizontal-scrolling in-progress
 // rail is gone too: an item being worked on stays in the ladder as a WorkingRow. Flat Tailwind tokens replace
 // the hex palette; mono via `font-mono`; Lucide icons.
+import { CoolingRows } from '@/components/prep/runsheet/CoolingRows'
+import type { PrepCoolingChip } from '@/components/prep/use-prep-cooling'
 import { useState, useMemo, useEffect } from 'react'
 import { RotateCcw, Check } from 'lucide-react'
 import type { PrepItemRich, PrepPostInfo } from '@/components/prep/types'
@@ -117,6 +119,7 @@ export function RunSheet({
   onOpenRecipe,
   onStep,
   onRemove,
+  cooling,
   alarmsMuted,
   onToggleAlarms,
   onEnableNotifications,
@@ -152,6 +155,8 @@ export function RunSheet({
   banner?: React.ReactNode
   /** LEAD+ only — omitted for cooks, which is what hides the row's × button. */
   onRemove?: (item: PrepItemRich) => void
+  /** Food safety: Done items whose batch is cooling, keyed by prep item id (usePrepCooling). */
+  cooling?: Map<string, PrepCoolingChip>
 }) {
   const [mode, setMode] = useState<Mode>('kitchen')
   const [cook, setCook] = useState<string | null>(null)
@@ -195,6 +200,9 @@ export function RunSheet({
   const goingAll = useMemo(() => onTheGo(items, liveNow), [items, nowMs]) // eslint-disable-line react-hooks/exhaustive-deps
   const going = useMemo(() => goingAll.filter(r => inScope(r.item)), [goingAll, mode, cook, stFilter, member])
   const done = useMemo(() => items.filter(isDone), [items])
+  // A Done batch still cooling sits in its own Cooling group, out of the Done fold.
+  const coolingDone = useMemo(() => (cooling ? done.filter(i => cooling.has(i.id)) : []), [done, cooling])
+  const doneFolded = useMemo(() => (coolingDone.length ? done.filter(i => !coolingDone.includes(i)) : done), [done, coolingDone])
   const todo = useMemo(
     () => items.filter(i => isTodo(i) && inScope(i)).sort(ladderOrder),
     [items, mode, cook, stFilter, member],
@@ -399,8 +407,11 @@ export function RunSheet({
       {/* ladder */}
       {renderLadder()}
 
+      {/* cooling (food safety) */}
+      {cooling && <CoolingRows items={coolingDone} chips={cooling} gutter={RUN_GUTTER} />}
+
       {/* done */}
-      {done.length > 0 && (
+      {doneFolded.length > 0 && (
         <div className="mt-[22px]">
           <button
             type="button"
@@ -408,11 +419,11 @@ export function RunSheet({
             className="flex items-center gap-2 w-full bg-transparent border border-dashed border-line-2 rounded-[10px] px-3.5 py-2.5 cursor-pointer font-mono text-[10.5px] text-ink-3 tracking-[0.03em]"
           >
             <RotateCcw size={13} className={`text-ink-4 transition-transform ${showDone ? 'rotate-180' : ''}`} />
-            DONE · {done.length} — yields logged, feeds history
+            DONE · {doneFolded.length} — yields logged, feeds history
           </button>
           {showDone && (
             <div className={`flex flex-col gap-1.5 mt-2 ${RUN_GUTTER}`}>
-              {done.map(i => {
+              {doneFolded.map(i => {
                 const doneMin = i.todayLog?.completedAt ? minuteOfDay(i.todayLog.completedAt) : null
                 const qty = i.todayLog?.actualPrepQty ?? i.suggestedQty ?? i.targetToday ?? i.parLevel
                 return (

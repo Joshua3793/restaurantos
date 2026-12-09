@@ -25,6 +25,8 @@ import { useWaitAlarms } from '@/components/prep/runsheet/useWaitAlarms'
 import { AlarmBanner } from '@/components/prep/runsheet/AlarmBanner'
 import type { Cook } from '@/components/prep/runsheet/assignee'
 import LogYieldSheet, { type YieldTarget } from '@/components/prep/LogYieldSheet'
+import { CoolingPrompt, type CoolingAsk } from '@/components/prep/CoolingPrompt'
+import { usePrepCooling } from '@/components/prep/use-prep-cooling'
 import type { YieldStatus } from '@/lib/prep-yield'
 import PrepDrawer from '@/components/prep/PrepDrawer'
 import { RecipeViewModal } from '@/components/prep/RecipeViewModal'
@@ -134,6 +136,9 @@ export default function PrepPage() {
   // Live Pacific-local clock for the desktop run sheet (start-by math + the
   // elapsed timer on a WorkingRow).
   const { nowMs, nowMin } = useNowMinute()
+  // Food safety: open cooling batches tied to prep items → a chip on the To Do row.
+  const prepCooling = usePrepCooling(nowMs)
+  const [coolingAsk, setCoolingAsk] = useState<CoolingAsk | null>(null)
   // Today's date draws in the browser only (src/lib/use-hydrated.ts).
   const hydrated = useHydrated()
 
@@ -1810,6 +1815,13 @@ export default function PrepPage() {
     toast(`${status === 'DONE' ? 'Done' : 'Partial'} · ${qty} ${item.unit} made`)
     setYieldTarget(null)
     if (drawerItem?.id === item.id) closeDrawer()
+    // A recipe that cools after cooking asks for a cooling log once the batch is Done.
+    if (status === 'DONE' && item.linkedRecipe?.coolsAfterCooking) setCoolingAsk({ item, qty })
+  }
+  // The batch's saved log id, read when the cook answers the cooling prompt.
+  const savedLogId = (itemId: string) => {
+    const id = itemsRef.current.find(i => i.id === itemId)?.todayLog?.id
+    return id && !id.startsWith('_opt_') ? id : null
   }
   // Both drawers' Done buttons land here: the drawer's cook-along yield (the
   // upscale slider, persisted on the live log) is the sheet's prefill.
@@ -2109,6 +2121,7 @@ export default function PrepPage() {
               banner={<AlarmBanner rows={alarms.due} onStep={handleStepChange} onLog={(item) => setYieldTarget({ item, cookAlongQty: null })} onOpenRecipe={openDrawer} />}
               onClaim={handleClaim}
               onRemove={canPlan ? (item) => handleRemoveFromToDo(item) : undefined}
+              cooling={prepCooling.chips}
             />
           )}
         </div>
@@ -2200,6 +2213,7 @@ export default function PrepPage() {
                 banner={<AlarmBanner rows={alarms.due} onStep={handleStepChange} onLog={(item) => setYieldTarget({ item, cookAlongQty: null })} onOpenRecipe={openDrawer} />}
                 onClaim={handleClaim}
                 onRemove={canPlan ? (item) => handleRemoveFromToDo(item) : undefined}
+                cooling={prepCooling.chips}
               />
             </div>
           )}
@@ -2417,6 +2431,13 @@ export default function PrepPage() {
         target={yieldTarget}
         onClose={() => setYieldTarget(null)}
         onConfirm={onYieldLogged}
+      />
+      <CoolingPrompt
+        ask={coolingAsk}
+        userName={user?.name || user?.email || null}
+        getLogId={savedLogId}
+        onClose={() => { setCoolingAsk(null); prepCooling.reload() }}
+        toast={toast}
       />
       {subRecipeView && (
         // Stacking context above BOTH drawers (mobile aside z-50, desktop .pb-drawer z-81)

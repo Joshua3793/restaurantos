@@ -14,6 +14,8 @@
 // The prototype's recipe/log bottom-sheets are dropped — the fused PrepDrawer
 // (onOpenRecipe) and LogYieldSheet (onLog) are the real surfaces, opened via
 // props. Flat Tailwind tokens replace the hex palette; mono via `font-mono`.
+import { CoolingRows } from '@/components/prep/runsheet/CoolingRows'
+import type { PrepCoolingChip } from '@/components/prep/use-prep-cooling'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { ChefHat, ChevronDown, RotateCcw } from 'lucide-react'
 import type { PrepItemRich, PrepPostInfo } from '@/components/prep/types'
@@ -86,6 +88,7 @@ export function RunSheetMobile({
   onOpenRecipe,
   onStep,
   onRemove,
+  cooling,
   alarmsMuted,
   onToggleAlarms,
   onEnableNotifications,
@@ -118,6 +121,8 @@ export function RunSheetMobile({
   banner?: React.ReactNode
   /** LEAD+ only — omitted for cooks, which is what hides the row's × button. */
   onRemove?: (item: PrepItemRich) => void
+  /** Food safety: Done items whose batch is cooling, keyed by prep item id (usePrepCooling). */
+  cooling?: Map<string, PrepCoolingChip>
 }) {
   const [mode, setMode] = useState<Mode>('station')
   const [cook, setCook] = useState<string | null>(null)
@@ -148,6 +153,9 @@ export function RunSheetMobile({
   const liveNow = Math.max(nowMs, Date.now())
   const goingAll = useMemo(() => onTheGo(items, liveNow), [items, nowMs]) // eslint-disable-line react-hooks/exhaustive-deps
   const done = useMemo(() => items.filter(isDone), [items])
+  // A Done batch still cooling sits in its own Cooling group, out of the Done fold.
+  const coolingDone = useMemo(() => (cooling ? done.filter(i => cooling.has(i.id)) : []), [done, cooling])
+  const doneFolded = useMemo(() => (coolingDone.length ? done.filter(i => !coolingDone.includes(i)) : done), [done, coolingDone])
 
   const myTodo = useMemo(() => todoAll.filter(isMine), [todoAll, cook, member])
   const going = mode === 'station' ? goingAll.filter(r => isMine(r.item)) : goingAll
@@ -357,8 +365,11 @@ export function RunSheetMobile({
         renderKitchen()
       )}
 
+      {/* cooling (food safety) */}
+      {cooling && <CoolingRows items={coolingDone} chips={cooling} gutter={MOBILE_GUTTER} compact />}
+
       {/* done */}
-      {done.length > 0 && (
+      {doneFolded.length > 0 && (
         <div className="mt-[18px]">
           <button
             type="button"
@@ -366,11 +377,11 @@ export function RunSheetMobile({
             className="flex items-center gap-2 w-full bg-transparent border border-dashed border-line-2 rounded-[10px] px-[13px] py-2.5 min-h-[44px] cursor-pointer font-mono text-[12px] text-ink-3 tracking-[0.03em]"
           >
             <ChevronDown size={12} className={`text-ink-4 transition-transform ${showDone ? 'rotate-180' : ''}`} />
-            DONE · {done.length}
+            DONE · {doneFolded.length}
           </button>
           {showDone && (
             <div className={`flex flex-col gap-1.5 mt-[7px] ${MOBILE_GUTTER}`}>
-              {done.map(i => {
+              {doneFolded.map(i => {
                 const qty = i.todayLog?.actualPrepQty ?? i.suggestedQty ?? i.targetToday ?? i.parLevel
                 return (
                   <div

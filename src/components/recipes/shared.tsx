@@ -156,6 +156,8 @@ export interface Recipe {
   sourceScanId?: string | null
   /** Line settings off the prep task row (PREP recipes); null when there is no row. */
   prep?: { parLevel: number; shelfLifeDays: number | null; stations: string[] } | null
+  /** Food safety: marking a batch Done in Prep asks "Start cooling log?". MANAGER+ sets it. */
+  coolsAfterCooking?: boolean
 }
 
 interface IngredientSearchResult {
@@ -1368,6 +1370,8 @@ export function RecipePanel({ recipeId, categories, onClose, onUpdated, revenueC
   revenueCenters?: { id: string; name: string; isActive: boolean }[]
 }) {
   const [recipe, setRecipe] = useState<Recipe | null>(null)
+  const { role: panelRole } = useUser()
+  const canFlagCooling = panelRole !== null && atLeast(panelRole, 'MANAGER')
   const [scaleFactor, setScaleFactor] = useState(1)
   // Back closes the drawer the same way its own close does (refreshes the list first).
   useBackDismiss(true, () => handleClose())
@@ -1996,6 +2000,24 @@ export function RecipePanel({ recipeId, categories, onClose, onUpdated, revenueC
               })() : (
                 <p className="text-[12px] text-ink-4">No prep task row yet — it appears once the recipe has been saved.</p>
               )}
+              {/* Food safety: hot food that must be cooled. On, Prep asks "Start
+                  cooling log?" when a batch is marked Done. MANAGER+ (the PATCH
+                  refuses anyone else); everyone else sees it, locked. */}
+              <label className={`mt-4 pt-4 border-t border-line flex items-center justify-between gap-3 min-h-[44px] ${canFlagCooling ? 'cursor-pointer' : 'cursor-default'}`}>
+                <span className="min-w-0">
+                  <span className="block text-[14.5px] font-semibold tracking-[-0.015em] text-ink">Cools after cooking</span>
+                  <span className="block font-mono text-[10.5px] uppercase tracking-[0.04em] text-ink-3 mt-0.5">
+                    {canFlagCooling ? 'Asks for a cooling log when a batch is done' : 'Asks for a cooling log when a batch is done · a manager sets this'}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={!!recipe.coolsAfterCooking}
+                  disabled={!canFlagCooling || saving}
+                  onChange={e => patchRecipe({ coolsAfterCooking: e.target.checked })}
+                  className="w-[22px] h-[22px] m-0 shrink-0 accent-[#09090b] disabled:opacity-60"
+                />
+              </label>
             </div>
           )}
 
