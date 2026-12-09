@@ -71,39 +71,47 @@ Routes stay thin.
 ## Tasks
 
 ### Task 1 — pure rules (TDD)
-- [ ] `food-safety-cooling.test.ts`: `stepDueMs`; `meetsTarget`; `batchState` (fresh batch → +2 h next;
+- [x] `food-safety-cooling.test.ts`: `stepDueMs`; `meetsTarget`; `batchState` (fresh batch → +2 h next;
   +2 h ok → +6 h next; +2 h over → needs choice; +6 h ok → done; voided ignored; closed statuses);
   `stepTag` across the windows (later / soon / due / overdue); `batchTag`; `coolingChip` text;
   `cleanStart` (item name, method, temp range, quantity length); `cleanCoolingReading` (stage must be the
   next open one, refused on a closed batch or one that needs a choice, temp range); `cleanClose`
   (restart needs ≥ 74 °C, only when a choice is needed); `readingFlags` (late after due + 15, sent late,
   START never late); `cleanSkip`; `finishedLine` ("85 → 19 → 3 °C").
-- [ ] Run → fails. Write `cooling.ts`. Run → passes. Commit.
+- [x] Run → fails. Write `cooling.ts`. Run → passes. Commit.
 
 ### Task 2 — schema + SQL (not applied)
-- [ ] Models + `prisma generate`. Hand-write `migration.sql` (CREATE + one `ADD COLUMN … DEFAULT false`).
-- [ ] **Stop and ask Joshua before `prisma db execute`.** Then `prisma migrate resolve --applied`.
+- [x] Models + `prisma generate`. Hand-write `migration.sql` (CREATE + one `ADD COLUMN … DEFAULT false`).
+- [x] **Stop and ask Joshua before `prisma db execute`.** Then `prisma migrate resolve --applied`.
 
 ### Task 3 — API
-- [ ] Routes above, each `force-dynamic` + `requireSession`. Start and restart create the START reading
+- [x] Routes above, each `force-dynamic` + `requireSession`. Start and restart create the START reading
   in the same transaction as the batch; a +6 h pass closes the batch in the reading's transaction; close
   re-reads the state inside its transaction so two phones cannot both restart. Commit.
 
 ### Task 4 — Temperatures
-- [ ] `use-cooling` (load open batches + last 7 days, queue, log, start, close, edit, void, history).
-- [ ] `CoolingCard` on Today (row per batch cooling now: name · quantity, start, bar, two chips, tag, Log;
+- [x] `use-cooling` (load open batches + last 7 days, queue, log, start, close, edit, void, history).
+- [x] `CoolingCard` on Today (row per batch cooling now: name · quantity, start, bar, two chips, tag, Log;
   "+ Start" row). Status line counts cooling checks.
-- [ ] Batch page: countdown card, Steps card, missed-target card, start-by-hand form, Finished (7 days).
-- [ ] History: Cooling log (table above 600 px, cards below; Late entry / Sent late / Edited / Voided;
+- [x] Batch page: countdown card, Steps card, missed-target card, start-by-hand form, Finished (7 days).
+- [x] History: Cooling log (table above 600 px, cards below; Late entry / Sent late / Edited / Voided;
   Edit, Void by role). Commit.
 
 ### Task 5 — Prep
-- [ ] Recipe switch (MANAGER+, others see it read-only). `coolsAfterCooking` on prep items.
-- [ ] `CoolingPrompt` after a Done yield; "Not cooling this batch…" with three reasons.
-- [ ] Chip on the To Do's Done rows + "Cooling" group. Commit.
+- [x] Recipe switch (MANAGER+, others see it read-only). `coolsAfterCooking` on prep items.
+- [x] `CoolingPrompt` after a Done yield; "Not cooling this batch…" with three reasons.
+- [x] Chip on the To Do's Done rows + "Cooling" group. Commit.
 
 ### Task 6 — verify
-- [ ] `npm test`, `npm run build` (new routes `ƒ`).
-- [ ] Preview at 390, 820, 1440: Temperatures Today, batch page, History, prep prompt, To Do chip.
+- [x] `npm test`, `npm run build` (new routes `ƒ`).
+- [x] Preview at 390, 820, 1440: Temperatures Today, batch page, History, prep prompt, To Do chip.
   Save real readings: one batch through both checks to Done; one that misses +2 h and is restarted.
-- [ ] Push; PR against `main`. Not merged without Joshua's yes.
+- [x] Push; PR against `main`. Not merged without Joshua's yes.
+
+## Outcome (2026-12-09)
+
+- Built as planned. Migration `20261211000000_fs_cooling` applied to the live database with Joshua's yes (`db execute` + `migrate resolve --applied`); test rows cleared afterwards, all four cooling tables empty, every recipe's `coolsAfterCooking` false.
+- `npm test`: 5205 pass, 1 fail — the known `line-prep-queue.test.ts` case, which also fails on `main`. `npm run build` passes; all seven cooling routes are `ƒ`.
+- Checked on screen at 390, 820 and 1440 with real readings: one batch 68 → 15 → 3 °C closed Done; one missed +2 h at 25 °C, reheated to 78 °C, closed Restarted with a new linked batch. Temperatures card, History (Cooling), recipe switch (on, saved, back off) and the To Do chip (desktop + phone) seen.
+- Not seen on screen: the "Start cooling log?" sheet itself. It only opens after a real Done on a flagged recipe, which writes a real prep log and stock, so it was left for Joshua's first real use. It type-checks and builds; both of its calls were run against the routes (start tied to a prep batch; skip, which keeps the first answer and refuses an unknown reason).
+- Found in passing (not this stage): `/recipes?item=<id>` with an id that is not a recipe crashes the page (`formatQtyUnit` on an undefined unit).
