@@ -96,6 +96,8 @@ export interface RecipeWithCost {
   method: unknown
   /** Food safety: a Done batch asks "Start cooling log?". */
   coolsAfterCooking: boolean
+  /** Food safety: the pH a batch must reach; null = the default 4.6. */
+  targetPh: number | null
   createdAt: Date
   updatedAt: Date
   ingredients: IngredientWithCost[]
@@ -661,6 +663,7 @@ export async function fetchRecipeWithCost(
     stages: recipe.stages,
     method: recipe.method,
     coolsAfterCooking: recipe.coolsAfterCooking,
+    targetPh: recipe.targetPh == null ? null : Number(recipe.targetPh),
     createdAt: recipe.createdAt,
     updatedAt: recipe.updatedAt,
     ingredients,

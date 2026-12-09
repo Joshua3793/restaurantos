@@ -158,6 +158,54 @@ export interface Recipe {
   prep?: { parLevel: number; shelfLifeDays: number | null; stations: string[] } | null
   /** Food safety: marking a batch Done in Prep asks "Start cooling log?". MANAGER+ sets it. */
   coolsAfterCooking?: boolean
+  /** Food safety: the pH a batch of this recipe must reach; null = the default 4.6. MANAGER+ sets it. */
+  targetPh?: number | null
+}
+
+/**
+ * "Target pH" under "Cools after cooking": the pH a batch of this recipe must
+ * reach (at or below) on the pH log. Blank = the default 4.6. Saves on leave.
+ */
+function TargetPhField({ value, canEdit, saving, onSave }: {
+  value: number | null | undefined
+  canEdit: boolean
+  saving: boolean
+  onSave: (v: number | null) => void
+}) {
+  const shown = value == null ? '' : String(value)
+  const [draft, setDraft] = useState(shown)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => { setDraft(shown) }, [shown])
+  const commit = () => {
+    const t = draft.trim()
+    if (t === shown) return
+    if (t === '') { setErr(null); onSave(null); return }
+    const n = Number(t)
+    if (!Number.isFinite(n) || n < 2 || n > 7) { setErr('Between 2.0 and 7.0'); return }
+    setErr(null)
+    onSave(+n.toFixed(2))
+  }
+  return (
+    <label className="mt-3 flex items-center justify-between gap-3 min-h-[44px]">
+      <span className="min-w-0">
+        <span className="block text-[14.5px] font-semibold tracking-[-0.015em] text-ink">Target pH</span>
+        <span className={`block font-mono text-[10.5px] uppercase tracking-[0.04em] mt-0.5 ${err ? 'text-red-text' : 'text-ink-3'}`}>
+          {err ?? (canEdit ? 'pH log: at or below this · blank = 4.6' : 'pH log: at or below this · a manager sets this')}
+        </span>
+      </span>
+      <input
+        inputMode="decimal"
+        value={draft}
+        placeholder="4.6"
+        disabled={!canEdit || saving}
+        onChange={e => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+        aria-label="Target pH"
+        className="w-[76px] shrink-0 min-h-[44px] px-3 rounded-[9px] border border-line-2 bg-paper font-mono text-[14px] text-right disabled:opacity-60"
+      />
+    </label>
+  )
 }
 
 interface IngredientSearchResult {
@@ -2018,6 +2066,7 @@ export function RecipePanel({ recipeId, categories, onClose, onUpdated, revenueC
                   className="w-[22px] h-[22px] m-0 shrink-0 accent-[#09090b] disabled:opacity-60"
                 />
               </label>
+              <TargetPhField value={recipe.targetPh} canEdit={canFlagCooling} saving={saving} onSave={v => patchRecipe({ targetPh: v })} />
             </div>
           )}
 
