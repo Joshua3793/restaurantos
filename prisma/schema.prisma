@@ -2227,6 +2227,131 @@ model PestRecordEdit {
   @@index([visitId])
 }
 
+// ── Food Safety Stage 8: Documents ──────────────────────────────────────────
+// The written plans, SOPs, permits, staff certificates and safety data sheets.
+// A document is never deleted (archived with a reason). Its files are
+// versions: a new upload adds a version and keeps every older one read-only.
+// Rules: src/lib/food-safety/docs.ts.
+
+enum FsDocKind {
+  FOOD_SAFETY_PLAN
+  SANITATION_PLAN
+  SOP
+  PERMIT
+  CERTIFICATE
+  SDS
+}
+
+model FsDocument {
+  id             String              @id @default(cuid())
+  kind           FsDocKind
+  title          String
+  /// Permit / licence / certificate number.
+  number         String?
+  /// Who issued it (health authority, city, supplier of an SDS).
+  issuer         String?
+  /// CERTIFICATE only: the crew member (Cook.id) it belongs to, and which one.
+  cookId         String?
+  certType       String?
+  /// Months between reviews (12 = yearly). Null = no review.
+  reviewMonths   Int?
+  needsSignature Boolean             @default(false)
+  ownerName      String?
+  createdAt      DateTime            @default(now())
+  createdById    String?
+  createdByName  String?
+  updatedAt      DateTime            @updatedAt
+  archivedAt     DateTime?
+  archivedById   String?
+  archivedByName String?
+  archiveReason  String?
+  versions       FsDocumentVersion[]
+  reviews        FsDocumentReview[]
+  edits          FsDocumentEdit[]
+
+  @@index([kind])
+  @@index([cookId])
+}
+
+/// One file (or in-app text) of a document. Never changed once saved, apart
+/// from its dates through FsDocumentEdit with a reason.
+model FsDocumentVersion {
+  id             String              @id @default(cuid())
+  documentId     String
+  versionNo      Int
+  fileUrl        String?
+  fileName       String?
+  pageCount      Int?
+  /// Written in the app instead of a file.
+  body           String?
+  /// 'YYYY-MM-DD'
+  effectiveOn    String
+  expiresOn      String?
+  changeNotes    String?
+  uploadedAt     DateTime            @default(now())
+  uploadedById   String?
+  uploadedByName String?
+  document       FsDocument          @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  acks           FsAcknowledgement[]
+
+  @@unique([documentId, versionNo])
+}
+
+/// A crew member's read-and-sign of one version, confirmed with their clock-in PIN.
+model FsAcknowledgement {
+  id         String            @id @default(cuid())
+  versionId  String
+  cookId     String
+  cookName   String
+  signedAt   DateTime          @default(now())
+  byUserId   String?
+  byUserName String?
+  version    FsDocumentVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+
+  @@unique([versionId, cookId])
+}
+
+/// "Reviewed, no changes": a manager signs that the current version still holds.
+model FsDocumentReview {
+  id         String     @id @default(cuid())
+  documentId String
+  versionId  String
+  reviewedAt DateTime   @default(now())
+  byId       String?
+  byName     String?
+  note       String?
+  document   FsDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
+}
+
+/// Every change to a saved document or version: old value, new value, who, when and why.
+model FsDocumentEdit {
+  id         String     @id @default(cuid())
+  documentId String
+  versionId  String?
+  field      String
+  oldValue   String?
+  newValue   String?
+  reason     String
+  byId       String?
+  byName     String?
+  at         DateTime   @default(now())
+  document   FsDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  @@index([documentId])
+}
+
+/// Inspection mode: who opened it, when, and when it was closed with the exit code.
+model FsInspectionSession {
+  id            String    @id @default(cuid())
+  tokenHash     String    @unique
+  codeHash      String
+  startedAt     DateTime  @default(now())
+  startedById   String?
+  startedByName String?
+  endedAt       DateTime?
+  endedByName   String?
+}
+
 // ── Food Safety Stage 6: pH ──────────────────────────────────────────────────
 
 enum PhBatchType {

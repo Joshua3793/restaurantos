@@ -4,6 +4,7 @@ import { atLeast } from '@/lib/roles'
 import { pageAccess } from '@/lib/auth-access'
 import { requiredClearance } from '@/lib/route-access'
 import { sessionSignedInAt, signedInBeforeCutoff } from '@/lib/auth-day'
+import { INSPECTION_COOKIE, INSPECTION_PATH, inspectionAllows } from '@/lib/food-safety/inspection'
 import { signInPathFor } from '@/lib/signin-pref'
 
 /** Where a signed-out visitor goes — the PIN keypad unless this device signs in by email. */
@@ -134,6 +135,14 @@ export async function middleware(request: NextRequest) {
   const { active, role } = pageAccess(user)
   if (!active) {
     return NextResponse.redirect(new URL('/login?error=deactivated', request.url))
+  }
+
+  // Inspection mode (Food Safety → Documents): while it is open, every other
+  // page sends the browser back to it, until a manager types the exit code.
+  if (request.cookies.get(INSPECTION_COOKIE)?.value && !inspectionAllows(pathname)) {
+    const back = NextResponse.redirect(new URL(INSPECTION_PATH, request.url))
+    response.cookies.getAll().forEach(cookie => back.cookies.set(cookie))
+    return back
   }
 
   // Role-gated route the user cannot reach → RENDER the no-access screen at

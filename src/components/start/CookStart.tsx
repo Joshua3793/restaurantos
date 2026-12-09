@@ -19,6 +19,7 @@ import { useHydrated } from '@/lib/use-hydrated'
 import { StationCard } from './StationCard'
 import { ReportSheet } from '@/components/inbox/ReportSheet'
 import { YourReports } from '@/components/inbox/YourReports'
+import { ReadAndSignCards } from '@/components/food-safety/docs/ReadAndSignCards'
 import { reportsLine, type InboxItem } from '@/components/inbox/format'
 
 // The cook's start page (/today for STAFF, phone and line iPad). One question:
@@ -192,6 +193,8 @@ export function CookStart() {
           <span className="text-[13px] font-medium text-gold-2 inline-flex items-center gap-1">Resume <ArrowRight size={14} /></span>
         </Link>
       )}
+
+      <ReadAndSignCards />
 
       <div className="flex flex-wrap items-center gap-x-4">
         <button

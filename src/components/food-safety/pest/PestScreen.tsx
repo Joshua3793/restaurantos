@@ -219,7 +219,7 @@ function PesticidesCard({ store, canManage, open }: { store: PestStore; canManag
           </CheckRow>
         )
       })}
-      <Foot text="This list goes into the Sanitation Plan.">
+      <Foot text={<>This list goes into the Sanitation Plan. <Link href="/food-safety/documents" className={`${SMALL} text-ink-2 normal-case font-sans`}>Open the plan</Link></>}>
         {canManage && <RowButton onClick={() => open({ kind: 'pesticide', id: null })}>+ Add a pesticide</RowButton>}
       </Foot>
     </CategoryCard>
