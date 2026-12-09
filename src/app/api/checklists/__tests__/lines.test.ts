@@ -16,6 +16,10 @@ const lineFindMany = vi.fn(async (_a: unknown): Promise<unknown[]> => [])
 const lineUpdate = vi.fn(async (_a: unknown) => ({ count: 1 }))
 const readingUpsert = vi.fn(async (a: unknown) => a)
 const readingDelete = vi.fn(async (a: unknown) => a)
+// The Temps log is never overwritten or deleted: a re-answer is an edit, an untick is a void.
+const readingFind = vi.fn(async (_a: unknown): Promise<unknown> => null)
+const readingUpdate = vi.fn(async (a: unknown) => a)
+const editCreate = vi.fn(async (a: unknown) => a)
 // Inbox side of the same transaction (flags land in the Inbox).
 const inboxFind = vi.fn(async (_a: unknown): Promise<unknown> => null)
 const inboxCreate = vi.fn(async (_a: unknown) => ({ id: 'i1' }))
@@ -24,7 +28,11 @@ const eventCreate = vi.fn(async (a: unknown) => a)
 const ensureInboxSeeded = vi.fn(async () => {})
 const tx = {
   checklistRunLine: { updateMany: (a: unknown) => lineUpdate(a) },
-  tempReading: { upsert: (a: unknown) => readingUpsert(a), deleteMany: (a: unknown) => readingDelete(a) },
+  tempReading: {
+    upsert: (a: unknown) => readingUpsert(a), update: (a: unknown) => readingUpdate(a),
+    deleteMany: (a: unknown) => readingDelete(a), delete: (a: unknown) => readingDelete(a),
+  },
+  tempReadingEdit: { create: (a: unknown) => editCreate(a) },
   inboxItem: {
     findUnique: (a: unknown) => inboxFind(a),
     create: (a: unknown) => inboxCreate(a),
@@ -46,6 +54,7 @@ const loadRunView = vi.fn()
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     cook: { findUnique: async () => null },
+    tempReading: { findUnique: (a: unknown) => readingFind(a) },
     checklistRunLine: {
       findUnique: (...a: unknown[]) => lineFindUnique(...a),
       findMany: (a: unknown) => lineFindMany(a),
@@ -83,6 +92,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   lineUpdate.mockResolvedValue({ count: 1 })
   lineFindMany.mockResolvedValue([])
+  readingFind.mockResolvedValue(null)
   inboxFind.mockResolvedValue(null)
   lineFindUnique.mockResolvedValue(baseLine())
   loadRunView.mockResolvedValue({
@@ -222,20 +232,42 @@ describe('PUT /api/checklists/lines/[id]', () => {
     }
     expect(create).toMatchObject({ id: where.id, unitId: 'u1', logDate: '2026-10-29', temp: 3.5, recordedBy: 'Sam Lee' })
     expect(create.time).toMatch(/^\d{2}:\d{2}$/)
-    expect(update).toMatchObject({ unitId: 'u1', temp: 3.5 })
+    expect(update).toEqual({})   // a replayed save finds the row it made and leaves it alone
     expect(lineUpdate.mock.calls[0][0].data).toMatchObject({ status: 'DONE', value: 3.5, tempReadingId: where.id })
     expect(readingDelete).not.toHaveBeenCalled()
   })
 
-  it('correcting a TEMP reading updates the same Temps row (no second one)', async () => {
+  it('re-answering a TEMP line keeps the original: the reading is edited, with an edit row', async () => {
     lineFindUnique.mockResolvedValue(tempLine({ tempReadingId: 'tr1', status: 'FLAGGED', value: 35 }))
+    readingFind.mockResolvedValue({ id: 'tr1', temp: 35, voidedAt: null })
     await call({ action: 'value', raw: '3.5' })
-    const arg = readingUpsert.mock.calls[0][0] as { where: { id: string }; create: { id: string }; update: Record<string, unknown> }
-    expect(arg.where.id).toBe('tr1')
-    expect(arg.create.id).toBe('tr1')
-    expect(arg.update).toMatchObject({ temp: 3.5, recordedBy: 'Sam Lee', logDate: '2026-10-29' })
-    expect(lineUpdate.mock.calls[0][0].data).toMatchObject({ value: 3.5, tempReadingId: 'tr1' })
+    expect(readingUpsert).not.toHaveBeenCalled()
     expect(readingDelete).not.toHaveBeenCalled()
+    expect(readingUpdate).toHaveBeenCalledWith({ where: { id: 'tr1' }, data: { temp: 3.5 } })
+    expect(editCreate.mock.calls[0][0]).toMatchObject({
+      data: { readingId: 'tr1', field: 'temp', oldValue: '35', newValue: '3.5', reason: 'Re-answered on the checklist', editedById: 'u1', editedByName: 'Sam Lee' },
+    })
+    expect(lineUpdate.mock.calls[0][0].data).toMatchObject({ value: 3.5, tempReadingId: 'tr1' })
+  })
+
+  it('re-answering with the same value writes nothing to the Temps log', async () => {
+    lineFindUnique.mockResolvedValue(tempLine({ tempReadingId: 'tr1', status: 'DONE', value: 3.5 }))
+    readingFind.mockResolvedValue({ id: 'tr1', temp: 3.5, voidedAt: null })
+    await call({ action: 'value', raw: '3.5' })
+    expect(readingUpdate).not.toHaveBeenCalled()
+    expect(editCreate).not.toHaveBeenCalled()
+    expect(readingUpsert).not.toHaveBeenCalled()
+  })
+
+  it('re-answering a line whose reading was voided in Temps logs a NEW reading', async () => {
+    lineFindUnique.mockResolvedValue(tempLine({ tempReadingId: 'tr1', status: 'DONE', value: 35 }))
+    readingFind.mockResolvedValue({ id: 'tr1', temp: 35, voidedAt: new Date() })
+    await call({ action: 'value', raw: '3.5' })
+    expect(readingUpdate).not.toHaveBeenCalled()
+    const arg = readingUpsert.mock.calls[0][0] as { where: { id: string }; create: Record<string, unknown> }
+    expect(arg.where.id).not.toBe('tr1')
+    expect(arg.create).toMatchObject({ temp: 3.5 })
+    expect(lineUpdate.mock.calls[0][0].data).toMatchObject({ tempReadingId: arg.where.id })
   })
 
   it('an out-of-range TEMP is flagged and still logged', async () => {
@@ -245,20 +277,35 @@ describe('PUT /api/checklists/lines/[id]', () => {
     expect(readingUpsert.mock.calls[0][0]).toMatchObject({ create: { temp: 9 } })
   })
 
-  it('untick deletes the Temps row and clears the id', async () => {
+  it('untick voids the Temps row (never deletes it) and clears the id', async () => {
     lineFindUnique.mockResolvedValue(tempLine({ tempReadingId: 'tr1', status: 'DONE', value: 3.5 }))
+    readingFind.mockResolvedValue({ id: 'tr1', temp: 3.5, voidedAt: null })
     const res = await call({ action: 'untick' })
     expect(res.status).toBe(200)
     expect(lineUpdate.mock.calls[0][0].data).toMatchObject({ status: 'TODO', value: null, tempReadingId: null })
-    expect(readingDelete).toHaveBeenCalledWith({ where: { id: 'tr1' } })
+    expect(readingDelete).not.toHaveBeenCalled()
     expect(readingUpsert).not.toHaveBeenCalled()
+    const arg = readingUpdate.mock.calls[0][0] as { where: unknown; data: Record<string, unknown> }
+    expect(arg.where).toEqual({ id: 'tr1' })
+    expect(arg.data).toMatchObject({ voidedById: 'u1', voidedByName: 'Sam Lee', voidReason: 'Checklist line unticked' })
+    expect(arg.data.voidedAt).toBeInstanceOf(Date)
   })
 
-  it('flagging a TEMP line without a reading deletes the Temps row too', async () => {
+  it('flagging a TEMP line without a reading voids the Temps row too', async () => {
     lineFindUnique.mockResolvedValue(tempLine({ tempReadingId: 'tr1', status: 'DONE', value: 3.5 }))
+    readingFind.mockResolvedValue({ id: 'tr1', temp: 3.5, voidedAt: null })
     await call({ action: 'flag', reason: 'BROKEN', note: 'probe dead' })
     expect(lineUpdate.mock.calls[0][0].data).toMatchObject({ status: 'FLAGGED', flagReason: 'BROKEN', value: null, tempReadingId: null })
-    expect(readingDelete).toHaveBeenCalledWith({ where: { id: 'tr1' } })
+    expect(readingDelete).not.toHaveBeenCalled()
+    expect(readingUpdate.mock.calls[0][0]).toMatchObject({ where: { id: 'tr1' }, data: { voidReason: 'Checklist line flagged without a reading' } })
+  })
+
+  it('untick when the reading was already voided leaves it alone', async () => {
+    lineFindUnique.mockResolvedValue(tempLine({ tempReadingId: 'tr1', status: 'DONE', value: 3.5 }))
+    readingFind.mockResolvedValue({ id: 'tr1', temp: 3.5, voidedAt: new Date() })
+    await call({ action: 'untick' })
+    expect(readingUpdate).not.toHaveBeenCalled()
+    expect(readingDelete).not.toHaveBeenCalled()
   })
 
   it('untick with no Temps row to remove deletes nothing', async () => {
@@ -334,9 +381,10 @@ describe('a job on several lists', () => {
   it('a shared temperature keeps ONE Temps-log reading, whichever copy wrote it', async () => {
     lineFindUnique.mockResolvedValue(linked({ answer: 'TEMP', tempUnitId: 't1', safeMin: 0, safeMax: 4 }))
     lineFindMany.mockResolvedValue([sib('l2', { tempReadingId: 'R1' })])
+    readingFind.mockResolvedValue({ id: 'R1', temp: 5, voidedAt: null })
     await call({ action: 'value', raw: '3' })
-    expect(readingUpsert).toHaveBeenCalledTimes(1)
-    expect(readingUpsert.mock.calls[0][0]).toMatchObject({ where: { id: 'R1' }, update: { temp: 3 } })
+    expect(readingUpsert).not.toHaveBeenCalled()
+    expect(readingUpdate).toHaveBeenCalledWith({ where: { id: 'R1' }, data: { temp: 3 } })
     expect(lineUpdate.mock.calls[0][0]).toMatchObject({ data: { tempReadingId: 'R1' } })
     expect(lineUpdate.mock.calls[1][0]).toMatchObject({ data: { tempReadingId: null, value: 3 } })
   })
