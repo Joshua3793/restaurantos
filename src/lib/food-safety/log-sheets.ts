@@ -18,7 +18,7 @@ import { likeOf as coolLike, type CoolingBatchView } from './cooling-view'
 import { BATCH_TYPES, PLANS, TOOLS, ACTIONS, fmtPh, judgeReadings, meterOk, type PhRuleReading } from './ph'
 import type { PhBatchView, PhMeterCheckView } from './ph-view'
 import { checkState, liveCheck, PEST_LINES, type PestCheckView, type SightingView, type VisitView } from './pest'
-import { daysBetween, periodLabel, rangeLabel, stampShort, verifyLine, weekStartOf, wdDm, type ExportPart, type LogKey, type WeekVerification } from './records'
+import { daysBetween, logTitle, periodLabel, rangeLabel, stampShort, verifyLine, weekStartOf, wdDm, type ExportPart, type LogKey, type WeekVerification } from './records'
 import { GENERATED_LABEL, HOLD_WARNING, isGeneratedReading, treatReading, RECORDS_POLICY, type GeneratedPolicy } from './genuine'
 
 // ── the sheet model ──────────────────────────────────────────────────────────
@@ -75,6 +75,9 @@ export const OUT = '▲ OUT'
 export const ISSUE = '▲ ISSUE'
 const DASH = '—'
 const c = (text: string, extra: Partial<Cell> = {}): Cell => ({ text, ...extra })
+/** "Dead mouse." + "Removed" → "Dead mouse. Removed" (never "..") */
+export const joinSentences = (...parts: (string | null | undefined)[]) =>
+  parts.map(p => (p ?? '').trim()).filter(Boolean).map((p, i, all) => (i < all.length - 1 && !/[.!?]$/.test(p) ? `${p}.` : p)).join(' ')
 const hasNote = (n: string | null | undefined) => !!n && n.trim().length > 0
 const live = <R extends { voidedAt?: string | null }>(rs: R[]) => rs.filter(r => !r.voidedAt)
 const shortDate = (date: string) => wdDm(date)
@@ -354,8 +357,14 @@ export function coolingSheet(d: RangeData): LogSheet {
 
 // ── dishwasher and sanitizer ─────────────────────────────────────────────────
 
+/** A point's limit today; a dishwasher with no target set uses its machine's legal minimum. */
+const pointLimitNow = (p: Parameters<typeof limitOf>[0]): Limit => {
+  const l = limitOf(p)
+  return p.kind === 'DISHWASHER' && l.min == null && l.max == null && p.machine ? { ...l, min: MACHINES[p.machine].min } : l
+}
+
 const readingLimit = (p: { kind: DayPoint['kind']; machine: DayPoint['machine']; targetMin: number | null; targetMax: number | null }, r: DayPointReading): Limit =>
-  r.unit ? { unit: r.unit, min: r.limitMin ?? null, max: r.limitMax ?? null } : limitOf(p)
+  r.unit ? { unit: r.unit, min: r.limitMin ?? null, max: r.limitMax ?? null } : pointLimitNow(p)
 
 function dishTable(d: RangeData, notes: Notes): Table | null {
   const points = d.points.filter(p => p.kind === 'DISHWASHER')
@@ -382,7 +391,7 @@ function dishTable(d: RangeData, notes: Notes): Table | null {
       }
       for (const s of pointDueOn(day, date, d.nowMs).slots) {
         if (s.state !== 'missed') continue
-        const lim = limitOf(p)
+        const lim = pointLimitNow(p)
         lines.push({ at: s.at, cells: [c(shortDate(date)), c(clock12(s.at)), c(NOT_RECORDED, { bold: true }), c(NOT_RECORDED, { bold: true }), c(limitLabel(lim)), c(DASH), c(DASH), c('')] })
       }
       rows.push(...lines.sort((a, z) => a.at.localeCompare(z.at)).map(l => l.cells))
@@ -461,7 +470,15 @@ export function dishSanSheet(d: RangeData, dish: boolean, san: boolean): LogShee
     blocks,
     notes: notes.list,
     legend: LEGEND,
-    verify: [...(dish ? verifyLines(d, 'DISHWASHER').map(l => `Dishwasher: ${l}`) : []), ...(san ? verifyLines(d, 'SANITIZER').map(l => `Sanitizer: ${l}`) : [])],
+    verify: dish && san
+      ? weeksIn(d.from, d.to).map(w => {
+          const one = (log: LogKey) => {
+            const v = d.verifications.find(x => x.log === log && x.weekStart === w)
+            return v ? `${logTitle(log)} verified by ${v.verifiedByName} · ${stampShort(v.verifiedAt)}` : `${logTitle(log)}: verified by ________ date ____`
+          }
+          return `Week of ${rangeLabel(w, addDays(w, 6))}: ${one('DISHWASHER')} · ${one('SANITIZER')}`
+        })
+      : verifyLines(d, part),
   }
 }
 
@@ -510,7 +527,7 @@ export function phSheet(d: RangeData): LogSheet {
       const v = verdicts.get(r.id)
       const out = v === 'OFF_TARGET'
       const vt = r.voidedAt ? 'Voided' : v === 'START' ? 'Start' : v === 'NOT_YET' ? 'Not yet' : out ? OUT : 'OK'
-      const action = [r.action ? ACTIONS[r.action] : null, r.note].filter(Boolean).join('. ')
+      const action = joinSentences(r.action ? ACTIONS[r.action] : null, r.note)
       lines.push({
         key: `${r.logDate} ${r.time}`,
         cells: [
@@ -594,10 +611,11 @@ export function pestSheet(d: RangeData): LogSheet {
         return line ? (line.result === 'ISSUE' ? c(ISSUE, { bold: true }) : c('OK')) : c(DASH)
       }),
       c(initials(check.doneByName)),
-      c(issues.map(l => [l.note, l.action].filter(Boolean).join('. ')).filter(Boolean).join(' · '), { bold: issues.length > 0 }),
+      c(issues.map(l => joinSentences(l.note, l.action)).filter(Boolean).join(' · '), { bold: issues.length > 0 }),
     ])
   }
-  const lineCols: Column[] = PEST_LINES.map(l => ({ label: l.label, w: 8, keep: true }))
+  const SHORT: Record<string, string> = { DROPPINGS: 'Drop- pings', GNAW: 'Gnaw marks', INSECTS: 'Insects', DOOR: 'Door, seals', TRAPS: 'Traps', GARBAGE: 'Garbage area' }
+  const lineCols: Column[] = PEST_LINES.map(l => ({ label: SHORT[l.key] ?? l.label, w: 7.5, keep: true }))
   const blocks: Block[] = [
     { kind: 'line', lead: 'Limit:', text: 'no signs of pests' },
     {
@@ -677,7 +695,7 @@ export function daysSheet(d: RangeData, days: DayLine[]): LogSheet {
   for (const w of weeks) {
     for (const log of ['FRIDGES', 'HOT', 'COOLING', 'DISHWASHER', 'SANITIZER', 'PH', 'PEST'] as LogKey[]) {
       const v = d.verifications.find(x => x.weekStart === w && x.log === log)
-      if (v) vrows.push([c(rangeLabel(w, addDays(w, 6))), c(log === 'PH' ? 'pH' : log.charAt(0) + log.slice(1).toLowerCase().replace('fridges', 'fridges & freezers').replace('hot', 'hot holding')), c(v.verifiedByName), c(stampShort(v.verifiedAt))])
+      if (v) vrows.push([c(rangeLabel(w, addDays(w, 6))), c(logTitle(log)), c(v.verifiedByName), c(stampShort(v.verifiedAt))])
     }
   }
   return {
