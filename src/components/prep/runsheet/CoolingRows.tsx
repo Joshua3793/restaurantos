@@ -39,8 +39,10 @@ export function CoolingRows({ items, chips, gutter, compact = false }: {
               <span className="min-w-0 flex-1">
                 <span className="block text-[14px] font-semibold text-ink tracking-[-0.01em] break-words">{i.name}</span>
                 {qty != null && <span className="block font-mono text-[11px] text-ink-4 mt-0.5">{fmtQty(qty, i.unit)} made</span>}
+                {/* On a phone the chip goes under the name, so the name keeps the width. */}
+                {compact && <StatePill tone={chip.tone} className="mt-1.5">{chip.text}</StatePill>}
               </span>
-              <StatePill tone={chip.tone}>{chip.text}</StatePill>
+              {!compact && <StatePill tone={chip.tone}>{chip.text}</StatePill>}
               <ChevronRight size={16} className="text-ink-4 shrink-0" aria-hidden />
             </Link>
           )
