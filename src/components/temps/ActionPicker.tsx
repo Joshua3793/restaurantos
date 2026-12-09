@@ -4,17 +4,19 @@
 // next to the miss. One tap on a common action, or a few typed words.
 import { TEMP_ACTIONS } from './temp-utils'
 
-export function ActionPicker({ value, onChange, compact = false }: {
+export function ActionPicker({ value, onChange, compact = false, actions = TEMP_ACTIONS }: {
   value: string
   onChange: (v: string) => void
   compact?: boolean
+  /** The one-tap answers; temperature units' own unless another log passes its list. */
+  actions?: string[]
 }) {
-  const preset = TEMP_ACTIONS.includes(value)
+  const preset = actions.includes(value)
   return (
     <div className={compact ? 'flex flex-col gap-1.5' : 'flex flex-col gap-2 mb-3.5'}>
       <span className="font-mono text-[10px] text-ink-3 uppercase tracking-[0.04em]">What did you do?</span>
       <div className="flex flex-wrap gap-1.5">
-        {TEMP_ACTIONS.map(a => (
+        {actions.map(a => (
           <button
             key={a}
             type="button"

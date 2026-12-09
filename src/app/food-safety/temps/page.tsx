@@ -12,6 +12,14 @@ import { HubShell, ViewSwitch } from '@/components/food-safety/HubShell'
 import { TempsToday } from '@/components/temps/TempsToday'
 import { TempsHistory } from '@/components/temps/TempsHistory'
 import { TempsSetup } from '@/components/temps/TempsSetup'
+import { PillSelect } from '@/components/temps/TempsHistory'
+import { usePoints } from '@/components/food-safety/points/use-points'
+import { PointCards } from '@/components/food-safety/points/PointCards'
+import { PointsSetup } from '@/components/food-safety/points/PointsSetup'
+import { PointsHistory } from '@/components/food-safety/points/PointsHistory'
+import type { PointKind } from '@/lib/food-safety/points'
+import { fmtValue } from '@/lib/food-safety/points'
+import { limitOf } from '@/lib/food-safety/points-view'
 import { parseView, statusLine, type TempsView } from '@/lib/food-safety/temps-view'
 import { useAppRefresh } from '@/lib/app-refresh'
 import { dueBoard } from '@/lib/temps/due'
@@ -38,12 +46,12 @@ function takenLabel(iso: string): string {
 }
 
 /** One reading the server refused as too old: say so, and let a cook throw it away (two taps). */
-function TooOldRow({ reading, unitName, onDiscard }: { reading: QueuedReading; unitName: string; onDiscard: () => void }) {
+function TooOldRow({ what, takenAt, onDiscard }: { what: string; takenAt: string; onDiscard: () => void }) {
   const [confirming, setConfirming] = useState(false)
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-xl bg-bg-2 text-ink-2 px-3.5 py-2.5 text-[13px]">
       <span className="flex-1 min-w-0">
-        <b className="font-semibold">{unitName} {reading.temp}°C</b> — too old to send (taken {takenLabel(reading.takenAt)})
+        <b className="font-semibold">{what}</b> — too old to send (taken {takenLabel(takenAt)})
       </span>
       {confirming ? (
         <span className="flex items-center gap-2">
@@ -116,6 +124,8 @@ function Temps() {
   const [histFrom, setHistFrom] = useState('') // 'YYYY-MM-DD', used when histRange === 'custom'
   const [histTo, setHistTo] = useState('')
   const [histView, setHistView] = useState<'day' | 'equipment'>('day')
+  // Which log History shows: temperature units, or one of the three other logs.
+  const [histLog, setHistLog] = useState<'TEMPS' | PointKind>('TEMPS')
 
   // ── load today's units + readings ──
   const load = useCallback(async () => {
@@ -237,7 +247,17 @@ function Temps() {
     if (view === 'history') loadHistory()
   }, [view, loadHistory])
 
-  const showToast = (m: string) => setToast(m)
+  const showToast = useCallback((m: string) => setToast(m), [])
+
+  // Dishwasher, sanitizer points and calibration: their own data, same page.
+  const pts = usePoints({
+    today: TODAY, nowMs,
+    withInactive: canManage && view === 'setup',
+    historyOn: view === 'history' && histLog !== 'TEMPS',
+    from: histWindow.from, to: histWindow.to,
+    showVoided: showVoided && canManage,
+    toast: showToast,
+  })
   useEffect(() => {
     if (!toast) return
     const t = setTimeout(() => setToast(null), 2800)
@@ -346,8 +366,8 @@ function Temps() {
 
   // What each unit needs right now, check by check — same rules the phones ring by.
   const board = useMemo(() => dueBoard(shownUnits, TODAY, nowMs), [shownUnits, TODAY, nowMs])
-  const waitingCount = queued.filter(q => !q.tooOld).length
-  const status = statusLine(board.all)
+  const waitingCount = queued.filter(q => !q.tooOld).length + pts.waitingCount
+  const status = statusLine(board.all, { rows: pts.rows, out: pts.outTexts })
 
   /** Save an edit or a void from the "Why?" sheet. Error text, or null when it saved. */
   const submitReason = async (t: ReasonTarget, reason: string, temp?: number): Promise<string | null> => {
@@ -383,6 +403,16 @@ function Temps() {
     }
   }
 
+  // History's first filter: which log. Only logs this kitchen has are offered.
+  const logPicker = (
+    <PillSelect value={histLog} onChange={v => setHistLog(v as 'TEMPS' | PointKind)} label="Log">
+      <option value="TEMPS">Temperature units</option>
+      {pts.all.some(p => p.kind === 'DISHWASHER') && <option value="DISHWASHER">Dishwasher</option>}
+      {pts.all.some(p => p.kind === 'SANITIZER') && <option value="SANITIZER">Sanitizer</option>}
+      {pts.all.some(p => p.kind === 'CALIBRATION') && <option value="CALIBRATION">Calibration</option>}
+    </PillSelect>
+  )
+
   return (
     <div className="space-y-3 md:space-y-5">
       {loadError && (
@@ -404,25 +434,36 @@ function Temps() {
         <div className="flex items-center gap-2 rounded-xl bg-gold-soft text-gold-2 px-3.5 py-2.5 text-[13px] font-medium">
           <CloudOff size={15} className="shrink-0" />
           <span>
-            {waitingCount} reading{waitingCount === 1 ? '' : 's'} saved on this phone — sends when signal is back
+            {waitingCount} check{waitingCount === 1 ? '' : 's'} saved on this phone — sends when signal is back
           </span>
         </div>
       )}
       {queued.filter(q => q.tooOld).map(q => (
         <TooOldRow
           key={q.clientId}
-          reading={q}
-          unitName={units.find(u => u.id === q.unitId)?.name ?? 'A unit'}
+          what={`${units.find(u => u.id === q.unitId)?.name ?? 'A unit'} ${q.temp}°C`}
+          takenAt={q.takenAt}
           onDiscard={() => { dropQueuedReading(q.clientId); refreshQueued() }}
         />
       ))}
+      {pts.queued.filter(q => q.tooOld).map(q => {
+        const p = pts.all.find(x => x.id === q.pointId)
+        return (
+          <TooOldRow
+            key={q.clientId}
+            what={`${p?.name ?? 'A check'} ${p ? fmtValue(limitOf(p).unit, q.value) : q.value}`}
+            takenAt={q.takenAt}
+            onDiscard={() => pts.dropQueued(q.clientId)}
+          />
+        )
+      })}
       <HubShell
         section="temps"
         title="Temperatures"
         kitchen={activeRc?.name ?? null}
         status={
           view === 'history' ? 'History for one unit or every unit. Late entries, edits and gaps always show.'
-          : view === 'setup' ? 'Set the limits and check times once. Cooks and leads see this page locked.'
+          : view === 'setup' ? 'Set the limits, check times and machine type once. Cooks and leads see this page locked.'
           : status.map((part, i) => (
               <span key={i}>
                 {i > 0 && ' · '}
@@ -432,8 +473,32 @@ function Temps() {
         }
       >
         <ViewSwitch items={VIEWS} active={view} />
-        {view === 'history' ? (
+        {view === 'history' && histLog !== 'TEMPS' ? (
+          <PointsHistory
+            kind={histLog}
+            points={pts.all}
+            history={pts.history}
+            loading={pts.histLoading}
+            today={TODAY}
+            nowMs={nowMs}
+            from={histWindow.from}
+            to={histWindow.to}
+            range={histRange}
+            setRange={setHistRange}
+            customFrom={histFrom}
+            setCustomFrom={setHistFrom}
+            customTo={histTo}
+            setCustomTo={setHistTo}
+            canManage={canManage}
+            canRemove={canRemove}
+            showVoided={showVoided}
+            setShowVoided={setShowVoided}
+            ask={pts.ask}
+            lead={logPicker}
+          />
+        ) : view === 'history' ? (
           <TempsHistory
+            lead={logPicker}
             units={units}
             history={history}
             loading={histLoading}
@@ -459,13 +524,27 @@ function Temps() {
             onExport={onExport}
           />
         ) : view === 'setup' ? (
-          <TempsSetup units={units} offUnits={offUnits} handlers={handlers} canManage={canManage} rcLabel={rcLabel} loadFailed={loadError} />
+          <div className="grid grid-cols-1 min-[700px]:grid-cols-2 gap-4 items-start mt-4">
+            <div className="flex flex-col gap-4 min-w-0">
+              <TempsSetup units={units} offUnits={offUnits} handlers={handlers} canManage={canManage} rcLabel={rcLabel} loadFailed={loadError} />
+              <PointsSetup store={pts} canManage={canManage} rcLabel={rcLabel} part="calibration" />
+            </div>
+            <div className="flex flex-col gap-4 min-w-0">
+              <PointsSetup store={pts} canManage={canManage} rcLabel={rcLabel} part="side" />
+            </div>
+          </div>
         ) : (
-          <TempsToday board={board} handlers={handlers} canManage={canManage} canRemove={canRemove} loadFailed={loadError} />
+          <TempsToday
+            board={board} handlers={handlers} canManage={canManage} canRemove={canRemove} loadFailed={loadError}
+            after={pts.rows.length > 0 || pts.loadError || (canManage && pts.loaded)
+              ? <PointCards store={pts} today={TODAY} nowMs={nowMs} canManage={canManage} canRemove={canRemove} />
+              : undefined}
+          />
         )}
       </HubShell>
 
       <ReasonSheet target={reasonFor} onClose={() => setReasonFor(null)} onSubmit={submitReason} />
+      <ReasonSheet target={pts.reasonFor} onClose={() => pts.ask(null)} onSubmit={pts.submitReason} />
 
       {toast && (
         <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-[70] bg-ink text-white text-sm font-medium px-5 py-3 rounded-xl shadow-xl flex items-center gap-2 max-w-sm w-[calc(100%-2rem)] mx-4">

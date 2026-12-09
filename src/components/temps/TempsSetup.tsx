@@ -35,7 +35,7 @@ export function TempsSetup({ units, offUnits, handlers, canManage, rcLabel, load
   }
 
   return (
-    <div className="mt-4 max-w-[720px]">
+    <div className="min-w-0">
       <CategoryCard
         title="Units"
         hint={`${units.length} · limits and check times`}

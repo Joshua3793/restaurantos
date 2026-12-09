@@ -23,6 +23,7 @@ export function ReasonSheet({ target, onClose, onSubmit }: {
 
   if (!target) return null
   const edit = target.mode === 'edit'
+  const unit = target.unitLabel ?? '°C'
   const newTemp = temp.trim() === '' ? NaN : Number(temp)
   const tempOk = !edit || (!Number.isNaN(newTemp) && newTemp !== target.temp)
   const reasonOk = reason.trim().length >= REASON_MIN
@@ -48,7 +49,7 @@ export function ReasonSheet({ target, onClose, onSubmit }: {
       >
         <div className="text-[18px] font-semibold text-ink tracking-[-0.02em]">{edit ? 'Edit reading' : 'Void reading'}</div>
         <div className="text-[14px] text-ink-2 mt-1 break-words">
-          {target.unitName} · {target.time} · <b className="font-semibold">{fmtTemp(target.temp)}°C</b>
+          {target.unitName} · {target.time} · <b className="font-semibold">{fmtTemp(target.temp)}{unit === '°C' ? '°C' : ` ${unit}`}</b>
         </div>
         <p className="text-[13px] text-ink-3 mt-2">
           {edit
@@ -56,9 +57,25 @@ export function ReasonSheet({ target, onClose, onSubmit }: {
             : 'The reading is crossed out, not deleted. It stays on the record with your name and your reason.'}
         </p>
 
-        {edit && (
+        {edit && target.choices && (
+          <div className="mt-4">
+            <span className="text-[13px] font-medium text-ink-2">New reading ({unit})</span>
+            <div className="flex flex-wrap gap-2 mt-1.5">
+              {target.choices.map(c => (
+                <button
+                  key={c} type="button" aria-pressed={temp === String(c)} disabled={c === target.temp}
+                  onClick={() => setTemp(String(c))}
+                  className={`min-w-[64px] h-11 px-3 rounded-[10px] border font-mono text-[15px] font-semibold disabled:opacity-35 ${temp === String(c) ? 'bg-ink text-paper border-ink' : 'bg-bg text-ink border-line'}`}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {edit && !target.choices && (
           <label className="block mt-4">
-            <span className="text-[13px] font-medium text-ink-2">New temperature (°C)</span>
+            <span className="text-[13px] font-medium text-ink-2">{unit === '°C' ? 'New temperature (°C)' : `New reading (${unit})`}</span>
             <input
               value={temp} type="number" step="0.1" inputMode="decimal" autoFocus
               onChange={e => setTemp(e.target.value)}
@@ -70,7 +87,7 @@ export function ReasonSheet({ target, onClose, onSubmit }: {
         <label className="block mt-4">
           <span className="text-[13px] font-medium text-ink-2">Why? (needed)</span>
           <textarea
-            value={reason} rows={2} maxLength={REASON_MAX} autoFocus={!edit}
+            value={reason} rows={2} maxLength={REASON_MAX} autoFocus={!edit || !!target.choices}
             onChange={e => setReason(e.target.value)}
             placeholder={edit ? 'e.g. typo, the probe read 3' : 'e.g. logged on the wrong fridge'}
             className="mt-1.5 w-full bg-bg border border-line rounded-[10px] px-3 py-2.5 text-[15px] text-ink outline-none focus:border-ink-3 resize-none"

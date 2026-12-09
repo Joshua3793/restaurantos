@@ -4,7 +4,10 @@
 import { pacificDate, pacificHHMM } from '@/lib/checklists/rules'
 import { clock12, dayLabel, deg } from '@/lib/food-safety/temps-view'
 import { StatePill } from '@/components/food-safety/StatePill'
-import type { HistoryReading, ReasonTarget } from './temp-utils'
+import type { HistoryReading, ReadingEdit, ReasonTarget } from './temp-utils'
+
+/** The honesty facts every log's reading carries (temperatures, dishwasher, sanitizer, calibration). */
+export type HonestReading = Pick<HistoryReading, 'time' | 'slotAt' | 'late' | 'sentLate' | 'voidedAt' | 'voidedByName' | 'voidReason' | 'edits'>
 
 const when = (iso: string) => {
   const d = new Date(iso)
@@ -12,10 +15,10 @@ const when = (iso: string) => {
 }
 
 /** Was anything flagged on this reading (late, sent late, edited, voided)? */
-export const hasHonesty = (r: HistoryReading) => !!(r.late || r.sentLate || r.voidedAt || r.edits?.length)
+export const hasHonesty = (r: HonestReading) => !!(r.late || r.sentLate || r.voidedAt || r.edits?.length)
 
 /** "Late entry" · "Sent late" · "Edited" · "Voided": one plain line each; nothing for a clean reading. */
-export function HonestyNotes({ r }: { r: HistoryReading }) {
+export function HonestyNotes({ r, was: wasOf }: { r: HonestReading; /** "Was 3 °C." for an edit of a field this log names itself. */ was?: (e: ReadingEdit) => string | null }) {
   const lines: React.ReactNode[] = []
   if (r.late) {
     lines.push(
@@ -26,9 +29,9 @@ export function HonestyNotes({ r }: { r: HistoryReading }) {
   }
   if (r.sentLate) lines.push(<div key="s"><StatePill tone="info">Sent late</StatePill> Taken on time on a phone with no signal, sent later</div>)
   for (const [i, e] of (r.edits ?? []).entries()) {
-    const was = e.field === 'temp'
+    const was = wasOf?.(e) ?? (e.field === 'temp'
       ? `Was ${e.oldValue == null || e.oldValue === '' ? '?' : deg(Number(e.oldValue))} °C.`
-      : `Action was “${e.oldValue ?? ''}”.`
+      : `Action was “${e.oldValue ?? ''}”.`)
     lines.push(<div key={`e${i}`}><StatePill tone="info">Edited</StatePill> {was} Changed by {e.editedByName}, {when(e.editedAt)}: “{e.reason}”</div>)
   }
   if (r.voidedAt) lines.push(<div key="v">Voided by {r.voidedByName ?? 'unknown'}, {when(r.voidedAt)}: “{r.voidReason ?? ''}”</div>)

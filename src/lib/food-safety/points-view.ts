@@ -11,7 +11,7 @@ import { pacificDate } from '../checklists/rules'
 import { unitDue, type DueBucket, type UnitDue } from '../temps/due'
 import { clock12, clockShort, dayLabel, initials, tempTag, type TagTone } from './temps-view'
 import {
-  CHEMICALS, WEEKDAYS, addDays, calibrationWeek, checkLabel, fmtValue, judge, limitLabel, weekdayOfDate,
+  CHEMICALS, WEEKDAYS, addDays, stripValues, calibrationWeek, checkLabel, fmtValue, judge, limitLabel, weekdayOfDate,
   type Chemical, type Limit, type Machine, type PointKind, type ValueUnit,
 } from './points'
 
@@ -56,6 +56,10 @@ export const limitOf = (p: Pick<FsPointView, 'kind' | 'machine' | 'targetMin' | 
   min: p.targetMin,
   max: p.targetMax,
 })
+
+/** The test-strip values a cook taps for this point, or null when its reading is a typed temperature. */
+export const stripOf = (p: Pick<FsPointView, 'kind' | 'chemical' | 'machine' | 'targetMin' | 'targetMax'>): number[] | null =>
+  stripValues({ kind: p.kind, chemical: p.chemical, targetMin: p.targetMin, targetMax: p.targetMax, config: p.machine ? { machine: p.machine } : {} })
 
 const latest = <R extends { time: string }>(rs: R[]): R | null => {
   let last: R | null = null
