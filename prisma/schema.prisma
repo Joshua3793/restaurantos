@@ -951,6 +951,7 @@ model RevenueCenter {
   transfersTo       StockTransfer[]   @relation("TransferTo")
   wastageLog        WastageLog[]      @relation("WastageRC")
   tempUnits         TempUnit[]        @relation("TempUnitRC")
+  fsPoints          FsPoint[]         @relation("FsPointRC")
   prepItems         PrepItem[]        @relation("PrepItemRC")
   prepLogs          PrepLog[]         @relation("PrepLogRC")
   prepPosts         PrepPost[]        @relation("PrepPostRC")
@@ -1855,4 +1856,95 @@ model InboxEvent {
 model InboxSync {
   revenueCenterId String   @id
   at              DateTime
+}
+
+// ── Food Safety: dishwasher, sanitizer and calibration checks ────────────────
+enum FsPointKind {
+  DISHWASHER
+  SANITIZER
+  CALIBRATION
+}
+
+/// One thing a cook checks that is not a fridge: the dishwasher, a sanitizer
+/// bucket or sink, the probe thermometer. Never deleted, only switched off.
+model FsPoint {
+  id              String           @id @default(cuid())
+  kind            FsPointKind
+  name            String
+  revenueCenterId String? // null = shared across all centers (mirrors TempUnit)
+  /// 'QUAT' | 'CHLORINE' | 'IODINE'. Sanitizer points, and a chemical dishwasher's rinse (chlorine).
+  chemical        String?
+  /// The limit a reading is judged against: °C for a high-temp dishwasher and calibration, ppm otherwise. null = no bound on that side.
+  targetMin       Decimal?
+  targetMax       Decimal?
+  /// Dishwasher: { machine: 'HIGH_TEMP' | 'CHEMICAL' }. Calibration: { weekday: 0-6 }.
+  config          Json             @default("{}")
+  /// 'HH:MM' Pacific times of the AM / PM checks. [] = none (calibration is weekly).
+  checkTimes      Json             @default("[]")
+  isActive        Boolean          @default(true)
+  sortOrder       Int              @default(0)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  readings        FsPointReading[]
+  revenueCenter   RevenueCenter?   @relation("FsPointRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+
+  @@index([revenueCenterId, isActive])
+}
+
+/// One check a person entered. Same honesty rules as TempReading: the server
+/// sets the time, late and sent-late are flagged, an edit keeps the original,
+/// a wrong reading is voided and stays on the record.
+model FsPointReading {
+  id           String   @id @default(cuid())
+  pointId      String
+  logDate      String // 'YYYY-MM-DD' restaurant day
+  time         String // 'HH:MM' restaurant clock
+  /// The judged number: final rinse °C, rinse ppm, strip ppm, or ice-water °C.
+  value        Decimal
+  /// Dishwasher wash temperature °C, recorded every time.
+  washTemp     Decimal?
+  /// A fresh sanitizer mix logged between checks. Answers no check, never late.
+  newMix       Boolean  @default(false)
+  /// The limit as it was when this reading was saved: 'C' | 'PPM', and its bounds.
+  unit         String
+  limitMin     Decimal?
+  limitMax     Decimal?
+  /// Dishwasher machine type at the time: 'HIGH_TEMP' | 'CHEMICAL'.
+  machine      String?
+  recordedBy   String?
+  /// What the cook did about a reading that was off.
+  note         String?
+  /// Server receive time. The record's clock: a cook cannot type it.
+  createdAt    DateTime @default(now())
+  /// When the cook took it, as their device reported (offline phone). Null = not sent or not believable.
+  takenAt      DateTime?
+  /// 'HH:MM' of the check this reading answered. Null = none (new mix, extra check, calibration).
+  slotAt       String?
+  late         Boolean  @default(false)
+  sentLate     Boolean  @default(false)
+  voidedAt     DateTime?
+  voidedById   String?
+  voidedByName String?
+  voidReason   String?
+  point        FsPoint  @relation(fields: [pointId], references: [id], onDelete: Restrict)
+  edits        FsPointReadingEdit[]
+
+  @@index([pointId, logDate])
+  @@index([voidedAt])
+}
+
+model FsPointReadingEdit {
+  id           String         @id @default(cuid())
+  readingId    String
+  /// 'value' | 'washTemp' | 'note'
+  field        String
+  oldValue     String?
+  newValue     String?
+  reason       String
+  editedById   String?
+  editedByName String
+  editedAt     DateTime       @default(now())
+  reading      FsPointReading @relation(fields: [readingId], references: [id], onDelete: Restrict)
+
+  @@index([readingId])
 }

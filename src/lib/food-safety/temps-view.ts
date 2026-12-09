@@ -176,11 +176,15 @@ interface StatusRow {
 }
 
 /** What needs a cook right now, in words: what is out of range, then what is due, then what is coming. */
-export function statusLine(rows: StatusRow[]): StatusPart[] {
-  if (rows.length === 0) return []
+export function statusLine(rows: StatusRow[], extra: { rows?: { due: UnitDue }[]; out?: string[] } = {}): StatusPart[] {
+  // `extra` is the checks that are not temperature units (dishwasher, sanitizer,
+  // calibration): counted with the rest, and their misses said in their own words.
+  const others = extra.rows ?? []
+  if (rows.length === 0 && others.length === 0) return []
   const parts: StatusPart[] = []
   const out = rows.filter(r => r.due.out)
-  if (out.length > 2) parts.push({ tone: 'out', text: `${out.length} units out of range` })
+  const outCount = out.length + (extra.out?.length ?? 0)
+  if (outCount > 2) parts.push({ tone: 'out', text: `${outCount} ${extra.out?.length ? 'checks' : 'units'} out of range` })
   else {
     for (const r of out) {
       const last = latest(r.unit.readings ?? [])
@@ -188,9 +192,10 @@ export function statusLine(rows: StatusRow[]): StatusPart[] {
       const how = r.unit.safeMax != null && last.temp > r.unit.safeMax ? 'warm' : 'cold'
       parts.push({ tone: 'out', text: `${r.unit.name} is ${how}: ${deg(last.temp)} °C at ${clock12(last.time)}` })
     }
+    for (const text of extra.out ?? []) parts.push({ tone: 'out', text })
   }
   let dueNow = 0, soon = 0, missed = 0
-  for (const r of rows) {
+  for (const r of [...rows, ...others]) {
     dueNow += r.due.slots.filter(s => s.state === 'due').length + (r.due.notRead ? 1 : 0)
     soon += r.due.slots.filter(s => s.state === 'soon').length
     missed += r.due.slots.filter(s => s.state === 'missed').length
@@ -199,7 +204,7 @@ export function statusLine(rows: StatusRow[]): StatusPart[] {
   if (soon) parts.push({ tone: 'plain', text: `${soon} due soon` })
   if (missed) parts.push({ tone: 'strong', text: `${missed} not recorded today` })
   if (parts.length === 0) {
-    const next = rows.map(r => r.due.nextAt).filter((t): t is string => !!t).sort()[0]
+    const next = [...rows, ...others].map(r => r.due.nextAt).filter((t): t is string => !!t).sort()[0]
     parts.push({ tone: 'plain', text: 'Every check is up to date' })
     if (next) parts.push({ tone: 'plain', text: `next check ${clock12(next)}` })
   }
