@@ -1187,7 +1187,7 @@ model TempReading {
   note       String?
   /// Server receive time. The record's clock: a cook cannot type it.
   createdAt  DateTime @default(now())
-  /// When the cook took it, as a phone that logged offline reported. Null = entered live.
+  /// When the cook took it, as their device reported (a phone with no signal sends it later). Null = not sent or not believable.
   takenAt    DateTime?
   /// 'HH:MM' of the check this reading answered. Null = no check was open (or the unit has none).
   slotAt     String?

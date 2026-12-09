@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { pacificDate, pacificHHMM } from '@/lib/checklists/rules'
+import { parseCheckTimes, slotForReading, tempSlots } from '@/lib/alarms/rules'
+import { classifyEntry } from '@/lib/food-safety/honest'
 
 export const dynamic = 'force-dynamic'
 
@@ -75,6 +77,11 @@ export async function GET(req: NextRequest) {
 // future is stamped now. `clientId` makes the save safe to replay: the phone mints it once, and a
 // resend of a save whose answer was lost finds the same row instead of adding a
 // second reading. time / logDate default to now, Pacific (never server UTC).
+//
+// The server stamps the honesty flags, never the client: `slotAt` is the check
+// this reading answers, `late` means it was taken more than 15 min after that
+// check, `sentLate` means it was taken on time but reached us more than 15 min
+// later (a phone with no signal). A replay returns the flags first stored.
 const TAKEN_WINDOW_MS = 24 * 60 * 60 * 1000
 const FUTURE_SLACK_MS = 5 * 60 * 1000   // a phone clock a little ahead is not "the future"
 const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/
@@ -91,11 +98,17 @@ export async function POST(req: NextRequest) {
     if (temp == null || temp === '' || Number.isNaN(Number(temp))) {
       return NextResponse.json({ error: 'temp must be a number' }, { status: 400 })
     }
-    const unit = await prisma.tempUnit.findUnique({ where: { id: String(unitId) }, select: { id: true } })
+    const unit = await prisma.tempUnit.findUnique({
+      where: { id: String(unitId) },
+      select: { id: true, name: true, checkTimes: true, safeMin: true, safeMax: true },
+    })
     if (!unit) return NextResponse.json({ error: 'That unit no longer exists' }, { status: 404 })
 
     const now = new Date()
     let fields: { time: string; logDate: string }
+    // When the cook took it: the phone's word when it is believable, else now.
+    let takenMs = now.getTime()
+    let takenAtStored: Date | null = null
     if (takenAt !== undefined && takenAt !== null) {
       const at = new Date(String(takenAt))
       const ms = at.getTime()
@@ -106,6 +119,7 @@ export async function POST(req: NextRequest) {
         )
       }
       const believable = !Number.isNaN(ms) && ms <= now.getTime() + FUTURE_SLACK_MS && ms >= now.getTime() - TAKEN_WINDOW_MS
+      if (believable) { takenMs = ms; takenAtStored = at }
       fields = believable
         ? {
             time: typeof time === 'string' && HM.test(time) ? time : pacificHHMM(at),
@@ -116,12 +130,32 @@ export async function POST(req: NextRequest) {
       fields = { time: time || pacificHHMM(now), logDate: logDate || pacificDate(now) }
     }
 
+    // Which check does it answer? Only live readings of that day count, and a
+    // re-check right after an out-of-range reading is about the problem, not the next round.
+    const dayReadings = (await prisma.tempReading.findMany({
+      where: { unitId: unit.id, logDate: fields.logDate, voidedAt: null },
+      select: { time: true, temp: true },
+    })).map(r => ({ time: r.time, temp: Number(r.temp) })).sort((a, b) => a.time.localeCompare(b.time))
+    const safeMin = unit.safeMin == null ? null : Number(unit.safeMin)
+    const safeMax = unit.safeMax == null ? null : Number(unit.safeMax)
+    const slots = tempSlots(
+      { id: unit.id, name: unit.name, checkTimes: parseCheckTimes(unit.checkTimes) ?? [], safeMin, safeMax },
+      dayReadings, fields.logDate,
+    )
+    const prev = dayReadings[dayReadings.length - 1]
+    const prevOut = !!prev && ((safeMin != null && prev.temp < safeMin) || (safeMax != null && prev.temp > safeMax))
+    const slot = slotForReading(slots, takenMs, { recheck: prevOut })
+    const flags = classifyEntry({ slotDueMs: slot?.dueMs ?? null, takenMs, receivedMs: now.getTime() })
+
     const data = {
       unitId: unit.id,
       temp: Number(temp),
       ...fields,
       recordedBy: recordedBy || user.name || user.email || null,
       note: typeof note === 'string' && note.trim() ? note.trim().slice(0, NOTE_MAX) : null,
+      takenAt: takenAtStored,
+      slotAt: slot?.at ?? null,
+      ...flags,
     }
     const id = typeof clientId === 'string' && CLIENT_ID.test(clientId) ? clientId : null
     // A replay of a save that already landed returns the row it made, unchanged.
@@ -130,7 +164,10 @@ export async function POST(req: NextRequest) {
       : await prisma.tempReading.create({ data })
 
     return NextResponse.json(
-      { id: reading.id, unitId: reading.unitId, logDate: reading.logDate, time: reading.time, temp: Number(reading.temp), note: reading.note },
+      {
+        id: reading.id, unitId: reading.unitId, logDate: reading.logDate, time: reading.time, temp: Number(reading.temp), note: reading.note,
+        slotAt: reading.slotAt, late: reading.late, sentLate: reading.sentLate,
+      },
       { status: 201 },
     )
   } catch (err) {
