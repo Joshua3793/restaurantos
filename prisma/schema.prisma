@@ -959,6 +959,10 @@ model RevenueCenter {
   coolingBatches      CoolingBatch[]          @relation("CoolingBatchRC")
   phBatches           PhBatch[]               @relation("PhBatchRC")
   phMeterChecks       PhMeterCheck[]          @relation("PhMeterCheckRC")
+  pestChecks          PestCheck[]             @relation("PestCheckRC")
+  pestSightings       PestSighting[]          @relation("PestSightingRC")
+  pestVisits          PestVisit[]             @relation("PestVisitRC")
+  pesticides          Pesticide[]             @relation("PesticideRC")
   prepItems           PrepItem[]              @relation("PrepItemRC")
   prepLogs            PrepLog[]               @relation("PrepLogRC")
   prepPosts           PrepPost[]              @relation("PrepPostRC")
@@ -2071,6 +2075,156 @@ model CoolingSkip {
   recordedById String?
   recordedBy   String?
   createdAt    DateTime @default(now())
+}
+
+// ── Food Safety Stage 7: pest control ─────────────────────────────────────────
+
+enum PestResult {
+  OK
+  ISSUE
+}
+
+/// The opener's daily premises check: one live check per kitchen per day
+/// (partial unique index on revenueCenterId + logDate WHERE voidedAt IS NULL,
+/// in the migration SQL). Sent in one go when the cook taps Finish.
+model PestCheck {
+  id              String          @id @default(cuid())
+  revenueCenterId String
+  logDate         String // 'YYYY-MM-DD' restaurant day
+  time            String // 'HH:MM' restaurant clock, set by the server
+  doneById        String?
+  doneByName      String?
+  /// Server receive time. The record's clock.
+  createdAt       DateTime        @default(now())
+  /// When the cook tapped Finish, as an offline phone reported it.
+  takenAt         DateTime?
+  sentLate        Boolean         @default(false)
+  voidedAt        DateTime?
+  voidedById      String?
+  voidedByName    String?
+  voidReason      String?
+  revenueCenter   RevenueCenter   @relation("PestCheckRC", fields: [revenueCenterId], references: [id], onDelete: Restrict)
+  lines           PestCheckLine[]
+  sightings       PestSighting[]
+
+  @@index([revenueCenterId, logDate])
+}
+
+/// One of the six lines, with the name it had when it was answered.
+model PestCheckLine {
+  id       String     @id @default(cuid())
+  checkId  String
+  /// 'DROPPINGS' | 'GNAW' | 'INSECTS' | 'DOOR' | 'TRAPS' | 'GARBAGE'
+  lineKey  String
+  label    String
+  result   PestResult
+  /// What was seen and where (Issue only).
+  note     String?
+  /// What was done about it (Issue only).
+  action   String?
+  photoUrl String?
+  check    PestCheck  @relation(fields: [checkId], references: [id], onDelete: Restrict)
+
+  @@unique([checkId, lineKey])
+}
+
+/// Anything seen, any time, by anyone. An Issue on the daily check makes one too (checkId + lineKey).
+model PestSighting {
+  id              String           @id @default(cuid())
+  revenueCenterId String?
+  what            String
+  where           String
+  action          String?
+  photoUrl        String?
+  logDate         String
+  time            String
+  recordedById    String?
+  recordedBy      String?
+  createdAt       DateTime         @default(now())
+  takenAt         DateTime?
+  sentLate        Boolean          @default(false)
+  checkId         String?
+  lineKey         String?
+  voidedAt        DateTime?
+  voidedById      String?
+  voidedByName    String?
+  voidReason      String?
+  revenueCenter   RevenueCenter?   @relation("PestSightingRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+  check           PestCheck?       @relation(fields: [checkId], references: [id], onDelete: Restrict)
+  edits           PestRecordEdit[]
+
+  @@index([revenueCenterId, logDate])
+  @@index([checkId])
+}
+
+/// A pest contractor's service visit, typed in by a manager after it happened.
+model PestVisit {
+  id              String           @id @default(cuid())
+  revenueCenterId String?
+  visitDate       String // 'YYYY-MM-DD'
+  company         String
+  technician      String?
+  findings        String?
+  productsUsed    String?
+  reportUrl       String?
+  reportName      String?
+  recordedById    String?
+  recordedBy      String?
+  createdAt       DateTime         @default(now())
+  voidedAt        DateTime?
+  voidedById      String?
+  voidedByName    String?
+  voidReason      String?
+  revenueCenter   RevenueCenter?   @relation("PestVisitRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+  edits           PestRecordEdit[]
+
+  @@index([visitDate])
+}
+
+/// A pesticide kept on site. Switched off, never deleted.
+model Pesticide {
+  id              String         @id @default(cuid())
+  revenueCenterId String?
+  product         String
+  form            String?
+  storedWhere     String
+  sdsUrl          String?
+  sdsName         String?
+  isActive        Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  revenueCenter   RevenueCenter? @relation("PesticideRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+}
+
+/// One row (id = 'singleton'): the next contractor visit and the managers' names for the six lines.
+model PestSettings {
+  id                 String    @id @default("singleton")
+  nextVisitDate      String?
+  nextVisitSetByName String?
+  nextVisitSetAt     DateTime?
+  /// { DROPPINGS?: string, … } — a rename per line key.
+  lineNames          Json      @default("{}")
+  updatedAt          DateTime  @updatedAt
+}
+
+/// Every change to a saved sighting or visit: the old value, the new one, who, when and why.
+model PestRecordEdit {
+  id           String        @id @default(cuid())
+  sightingId   String?
+  visitId      String?
+  field        String
+  oldValue     String?
+  newValue     String?
+  /// Null only for the first action added to a sighting (a follow-up, not a correction).
+  reason       String?
+  editedById   String?
+  editedByName String
+  editedAt     DateTime      @default(now())
+  sighting     PestSighting? @relation(fields: [sightingId], references: [id], onDelete: Restrict)
+  visit        PestVisit?    @relation(fields: [visitId], references: [id], onDelete: Restrict)
+
+  @@index([sightingId])
+  @@index([visitId])
 }
 
 // ── Food Safety Stage 6: pH ──────────────────────────────────────────────────

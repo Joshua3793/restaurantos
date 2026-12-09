@@ -56,6 +56,22 @@ export const ourFileRouter = {
       return {}
     })
     .onUploadComplete(async ({ file }) => ({ url: file.ufsUrl })),
+
+  // Food Safety files a manager keeps on record: a pest contractor's service
+  // report, a pesticide's safety data sheet. A PDF or a photo, managers only.
+  fsFileUploader: f({
+    image:              { maxFileSize: '16MB', maxFileCount: 1 },
+    'application/pdf':  { maxFileSize: '16MB', maxFileCount: 1 },
+  })
+    .middleware(async () => {
+      try { await requireSession('MANAGER') }
+      catch (e) {
+        if (e instanceof AuthError) throw new UploadThingError(e.message)
+        throw e
+      }
+      return {}
+    })
+    .onUploadComplete(async ({ file }) => ({ url: file.ufsUrl })),
 } satisfies FileRouter
 
 export type OurFileRouter = typeof ourFileRouter

@@ -8,7 +8,7 @@ import { useHydrated } from '@/lib/use-hydrated'
 import { pacificDate } from '@/lib/checklists/rules'
 import { dayLabel } from '@/lib/food-safety/temps-view'
 
-export type HubSection = 'temps' | 'ph'
+export type HubSection = 'temps' | 'ph' | 'pest'
 
 /**
  * The hub's sections that EXIST, in their agreed order. A section is added
@@ -18,6 +18,7 @@ export type HubSection = 'temps' | 'ph'
 export const HUB_TABS: { key: HubSection; label: string; href: string }[] = [
   { key: 'temps', label: 'Temperatures', href: '/food-safety/temps' },
   { key: 'ph', label: 'pH', href: '/food-safety/ph' },
+  { key: 'pest', label: 'Pest control', href: '/food-safety/pest' },
 ]
 
 const TAB =
