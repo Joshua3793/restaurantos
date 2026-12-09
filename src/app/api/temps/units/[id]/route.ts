@@ -7,7 +7,8 @@ import { parseCheckTimes, parseRecheckMin } from '@/lib/alarms/rules'
 export const dynamic = 'force-dynamic'
 
 // ── PATCH /api/temps/units/[id] ───────────────────────────────────────────────
-// Edit name and/or safe range. Pass null (or '') for a one-sided limit. MANAGER+.
+// Edit name and/or safe range. Pass null (or '') for a one-sided limit.
+// `isActive: true` switches a switched-off unit back on (DELETE switches it off). MANAGER+.
 export async function PATCH(
   req: NextRequest,
   { params }: { params: { id: string } },
@@ -25,6 +26,10 @@ export async function PATCH(
     if (body.safeMin !== undefined) data.safeMin = body.safeMin === null || body.safeMin === '' ? null : Number(body.safeMin)
     if (body.safeMax !== undefined) data.safeMax = body.safeMax === null || body.safeMax === '' ? null : Number(body.safeMax)
     if (body.sortOrder !== undefined) data.sortOrder = Number(body.sortOrder)
+    if (body.isActive !== undefined) {
+      if (typeof body.isActive !== 'boolean') return NextResponse.json({ error: 'isActive must be true or false' }, { status: 400 })
+      data.isActive = body.isActive
+    }
     if (body.checkTimes !== undefined) {
       const t = parseCheckTimes(body.checkTimes)
       if (t === undefined) return NextResponse.json({ error: 'Check times must be like 10:00, 15:00' }, { status: 400 })
