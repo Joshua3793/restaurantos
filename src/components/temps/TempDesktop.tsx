@@ -412,15 +412,15 @@ function HistoryView(p: TempDesktopProps) {
                 </span>
               </div>
               <div className="bg-paper border border-line rounded-xl overflow-hidden">
-                <div className="grid grid-cols-[1.4fr_0.9fr_0.8fr_0.7fr_0.7fr_0.9fr] gap-3 items-center px-[18px] py-2.5 bg-bg-2 border-b border-line font-mono text-[10px] text-ink-3 tracking-[0.03em] uppercase">
-                  <span>Unit</span><span>Type</span><span>Safe range</span><span>Time</span><span>Temp</span><span>Status</span>
+                <div className="grid grid-cols-[1.4fr_0.9fr_0.8fr_0.6fr_0.7fr_0.5fr_auto] gap-3 items-center px-[18px] py-2.5 bg-bg-2 border-b border-line font-mono text-[10px] text-ink-3 tracking-[0.03em] uppercase">
+                  <span>Unit</span><span>Type</span><span>Safe range</span><span>Time</span><span>Temp</span><span>Status</span><span className="w-[176px]" aria-hidden />
                 </div>
                 {rows.map(r => {
                   const safe = isSafe(r.unit, r.temp)
                   const gone = !!r.voidedAt
                   const strike = gone ? 'line-through text-ink-4' : ''
                   return (
-                    <div key={r.id} className="grid grid-cols-[1.4fr_0.9fr_0.8fr_0.7fr_0.7fr_0.9fr] gap-x-3 gap-y-1.5 items-center px-[18px] py-[11px] border-b border-line last:border-0 text-[13px] hover:bg-bg">
+                    <div key={r.id} className="grid grid-cols-[1.4fr_0.9fr_0.8fr_0.6fr_0.7fr_0.5fr_auto] gap-x-3 gap-y-1.5 items-center px-[18px] py-[11px] border-b border-line last:border-0 text-[13px] hover:bg-bg">
                       <span className={`font-medium tracking-[-0.005em] min-w-0 break-words ${strike}`}>{r.unit.name}</span>
                       <span className={`font-mono text-[12.5px] text-ink-2 ${strike}`}>{TEMP_TYPES[r.unit.type].label}</span>
                       <span className={`font-mono text-[12.5px] text-ink-2 ${strike}`}>{rangeText(r.unit)}</span>
@@ -433,6 +433,9 @@ function HistoryView(p: TempDesktopProps) {
                           </span>
                         )}
                       </span>
+                      <span className="w-[176px] flex justify-end">
+                        <ReadingActions r={r} canEdit={p.canManage} canVoid={p.canRemove} ask={p.handlers.askReason} />
+                      </span>
                       {r.note && (
                         <span className="col-span-full text-[12px] text-ink-3 break-words">Action: {r.note}</span>
                       )}
@@ -442,7 +445,6 @@ function HistoryView(p: TempDesktopProps) {
                           <HonestyNotes r={r} className="flex-1 min-w-[220px] pt-[3px]" />
                         </div>
                       )}
-                      <ReadingActions r={r} canEdit={p.canManage} canVoid={p.canRemove} ask={p.handlers.askReason} className="col-span-full" />
                     </div>
                   )
                 })}
