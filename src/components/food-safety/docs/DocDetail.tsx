@@ -243,7 +243,7 @@ export function DocDetail({ id }: { id: string }) {
                       </>
                     )}
                     <div className="flex flex-wrap gap-2 mt-3.5">
-                      <Link href={`/food-safety/documents/${d.id}/read`} className={LIGHT}>{notYet.length ? 'Read and sign' : 'See what a cook sees'}</Link>
+                      <Link href={`/food-safety/documents/${d.id}/read`} className={LIGHT}>{data.me.canManage || !notYet.length ? 'See what a cook sees' : 'Read and sign'}</Link>
                       {canManage && <button type="button" disabled={busy} className={`${SMALL} !min-h-[44px]`} onClick={() => toggleSign(false)}>Stop asking</button>}
                     </div>
                   </>

@@ -71,21 +71,21 @@ Stage 7), pdf-lib (page count), pdfjs-dist (the reader), vitest.
 ## Tasks
 
 ### Task 1 — pure rules (TDD)
-- [ ] Tests: `addMonths`, `daysUntil`; `nextReviewOn`; `docTag` (overdue, due ≤ 14, soon ≤ 30 / ≤ 90, signing,
+- [x] Tests: `addMonths`, `daysUntil`; `nextReviewOn`; `docTag` (overdue, due ≤ 14, soon ≤ 30 / ≤ 90, signing,
   current, expired, worst wins); `docMeta` per kind; `certRows` (missing for crew with no FOODSAFE, inactive
   crew hidden); `cardSummary`; `foldRows`; `docsStatus`; `versionRanges`; `cleanDocument`, `cleanVersion`,
   `cleanDocPatch`; `signAsCheck`; `cleanExitCode`; `docsDayRow`.
-- [ ] Write `docs.ts`. Run → passes. Commit.
+- [x] Write `docs.ts`. Run → passes. Commit.
 
 ### Task 2 — schema + SQL (not applied)
 - [x] Models + enum; `prisma generate`; hand-written SQL equals `prisma migrate diff`.
-- [ ] **Stop and ask Joshua before `prisma db execute`.**
+- [x] Asked Joshua; he said yes (2026-12-09). Applied with `prisma db execute` + `migrate resolve --applied`.
 
 ### Task 3 — API
-- [ ] Routes above, all `force-dynamic`, `requireSession`; files pass `cleanPhotoUrl`; page count via pdf-lib.
+- [x] Routes above, all `force-dynamic`, `requireSession`; files pass `cleanPhotoUrl`; page count via pdf-lib.
 
 ### Task 4 — screens
-- [ ] Library, detail, add / version / edit sheets, reader + sign, inspection, cook's Today card, tab.
+- [x] Library, detail, add / version / edit sheets, reader + sign, inspection, cook's Today card, tab.
 
 ### Task 5 — verify
-- [ ] `npm test`, `npm run build`; screens at 390 / 820 / 1440 against the boards; PR.
+- [x] `npm test`, `npm run build`; screens at 390 / 820 / 1440 against the boards; PR.

@@ -59,6 +59,10 @@ const PUBLIC_ROUTES: Record<string, string> = {
   // check lives in each uploader's .middleware() in src/lib/uploadthing.ts —
   // covered by the second test below.
   uploadthing: 'UploadThing server callback; per-uploader checks in src/lib/uploadthing.ts',
+  // Leaving Food Safety Inspection mode: the 4-digit exit code (hashed with the
+  // lock's own token) is the check, and a phone whose sign-in lapsed at 02:00
+  // must still be able to leave. It only lifts the lock and closes its session.
+  'food-safety/inspection/exit': 'Inspection mode exit; the exit code is the check',
 }
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
