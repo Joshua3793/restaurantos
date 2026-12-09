@@ -11,7 +11,7 @@ const EXPECTED: Record<string, string | null> = {
   '/preshift': null,
   '/prep': null,
   '/count': null,
-  '/temps': null,
+  '/food-safety': null,
   '/checklist': null,
   '/end-of-day': 'LEAD',
   '/invoices': 'LEAD',

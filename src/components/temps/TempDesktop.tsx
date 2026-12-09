@@ -1,16 +1,16 @@
 'use client'
 import { useState } from 'react'
 import {
-  Plus, X, Clock, Download, Thermometer, Wand2, Settings2,
+  Plus, X, Clock, Download, Thermometer, Settings2,
 } from 'lucide-react'
 import {
-  TEMP_TYPES, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
+  TEMP_TYPES, TEMP_GROUPS, groupOf, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
   backInRange,
   type TempUnit, type TempType, type TempHandlers,
   type HistoryReading,
 } from './temp-utils'
 import type { DueBoard, UnitDue } from '@/lib/temps/due'
-import { BucketSection, DueHeadline, SlotChips, clock, BUCKETS } from './DueBits'
+import { GroupSection, DueHeadline, DuePill, SlotChips, clock, dueTone } from './DueBits'
 import { TempEquipmentView } from './TempEquipmentView'
 import { ActionPicker } from './ActionPicker'
 import { UnitSetup } from './UnitSetup'
@@ -18,7 +18,7 @@ import { useHydrated } from '@/lib/use-hydrated'
 
 export interface TempDesktopProps {
   units: TempUnit[]
-  /** MANAGER+: add / rename / re-range / delete units, the "Read" auto-fill. */
+  /** MANAGER+: add / rename / re-range / delete units. */
   canManage: boolean
   /** LEAD+: remove a reading. */
   canRemove: boolean
@@ -46,9 +46,6 @@ export interface TempDesktopProps {
   histView: 'day' | 'equipment'
   setHistView: (v: 'day' | 'equipment') => void
   onExport: () => void
-  /** "Read" — auto-fill random readings for every unit from its last logged day through today. */
-  onBackfill: () => void
-  backfilling: boolean
   histDays: number
 }
 
@@ -67,18 +64,6 @@ export function TempDesktop(p: TempDesktopProps) {
         </div>
         <div className="flex gap-2 items-center shrink-0">
           {/* Export lives in the History view only — the log page doesn't export. */}
-          {p.canManage && (
-            <>
-              <button
-                onClick={p.onBackfill}
-                disabled={p.backfilling}
-                title="Fill random readings for every unit, from its last logged day through today"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[9px] text-[13px] font-medium border border-line bg-paper text-ink-2 hover:border-ink-3 disabled:opacity-50 disabled:cursor-wait"
-              >
-                <Wand2 size={13} className="text-gold-2" /> {p.backfilling ? 'Reading…' : 'Read'}
-              </button>
-            </>
-          )}
         </div>
       </div>
 
@@ -159,14 +144,17 @@ function TodayView({
         </div>
       )}
 
-      {/* Fix now → Due now → Coming up → Done today */}
-      {BUCKETS.map(b => (
-        <BucketSection key={b.key} bucket={b.key} count={board[b.key].length}>
-          {board[b.key].map(({ unit, due }) => (
-            <DesktopUnitRow key={unit.id} u={unit} due={due} handlers={handlers} canRemove={canRemove} />
-          ))}
-        </BucketSection>
-      ))}
+      {/* Units stay under their own category; each row is flagged by colour, never re-sorted. */}
+      {TEMP_GROUPS.map(g => {
+        const rows = board.all.filter(x => groupOf(x.unit.type) === g.key)
+        return (
+          <GroupSection key={g.key} title={g.title} rows={rows}>
+            {rows.map(({ unit, due }) => (
+              <DesktopUnitRow key={unit.id} u={unit} due={due} handlers={handlers} canRemove={canRemove} />
+            ))}
+          </GroupSection>
+        )
+      })}
     </>
   )
 }
@@ -210,13 +198,14 @@ function DesktopUnitRow({ u, due, handlers, canRemove }: { u: TempUnit; due: Uni
   return (
     <div
       className="bg-paper border rounded-xl px-4 pt-3.5 pb-3 transition-colors"
-      style={st === 'bad' ? { borderColor: '#fca5a5', boxShadow: 'inset 4px 0 0 #dc2626' } : due.bucket === 'due' ? { borderColor: '#fcd34d', boxShadow: 'inset 4px 0 0 #d97706' } : { borderColor: '#e4e4e7' }}
+      style={dueTone(due).row}
     >
       <div className="flex items-center gap-3">
         <span className="w-[9px] h-[9px] rounded-full shrink-0" style={{ background: TEMP_TYPES[u.type].color }} aria-hidden />
         <span className="text-[16px] font-semibold tracking-[-0.015em] text-ink">{u.name}</span>
         <span className="text-[13px] text-ink-3">{TEMP_TYPES[u.type].label} · safe {rangeText(u)}</span>
         <span className="flex-1" />
+        <DuePill due={due} />
         {statusBadge}
       </div>
 

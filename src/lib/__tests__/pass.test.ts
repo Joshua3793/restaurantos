@@ -64,6 +64,7 @@ describe('passLede', () => {
 describe('ctaLabel', () => {
   it('names where the link goes, Open when there is none', () => {
     expect(ctaLabel(null)).toBe('Open')
+    expect(ctaLabel('/food-safety/temps?unit=1')).toBe('Check it')
     expect(ctaLabel('/temps?unit=1')).toBe('Check it')
     expect(ctaLabel('/checklist/today')).toBe('Board')
     expect(ctaLabel('/prep?item=x')).toBe('Prep')

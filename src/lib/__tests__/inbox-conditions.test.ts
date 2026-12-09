@@ -22,7 +22,7 @@ describe('collectConditions — temps', () => {
     const [c] = collectConditions(base({ temps: [unit({ readings: [{ time: '08:00', temp: 6.5 }] })] }))
     expect(c).toMatchObject({
       sourceKey: 'temp-bad:u1:2026-10-30', tagBuiltIn: 'FOOD_SAFETY', severity: 'NOW',
-      title: 'Walk-in at 6.5°C', place: 'Walk-in', href: '/temps', managerOnly: false, revenueCenterId: 'rcA',
+      title: 'Walk-in at 6.5°C', place: 'Walk-in', href: '/food-safety/temps', managerOnly: false, revenueCenterId: 'rcA',
     })
   })
 

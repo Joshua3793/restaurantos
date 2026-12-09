@@ -1,18 +1,18 @@
 'use client'
 import { useState, useEffect } from 'react'
 import {
-  Plus, Minus, X, Clock, Download, ArrowRight, AlertTriangle, Check, ChevronDown, ChevronRight, Wand2, CloudOff, Settings2,
+  Plus, Minus, X, Clock, Download, ArrowRight, AlertTriangle, Check, ChevronDown, ChevronRight, CloudOff, Settings2,
 } from 'lucide-react'
 import { Sheet } from './Sheet'
 import { ActionPicker } from './ActionPicker'
 import { UnitSetup } from './UnitSetup'
 import {
-  TEMP_TYPES, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
+  TEMP_TYPES, TEMP_GROUPS, groupOf, isSafe, rangeText, unitStatus, fmtTemp, nowHM, prettyDate,
   latestReading, backInRange,
   type TempUnit, type TempType, type TempHandlers, type HistoryReading,
 } from './temp-utils'
 import type { DueBoard, UnitDue } from '@/lib/temps/due'
-import { BucketSection, DueHeadline, SlotChips, clock, BUCKETS } from './DueBits'
+import { GroupSection, DueHeadline, DuePill, SlotChips, clock, dueTone } from './DueBits'
 import { TempEquipmentView } from './TempEquipmentView'
 import { useHydrated } from '@/lib/use-hydrated'
 
@@ -25,7 +25,7 @@ type SheetState =
 
 export interface TempMobileProps {
   units: TempUnit[]
-  /** MANAGER+: add / edit / delete units, the "Read" auto-fill. */
+  /** MANAGER+: add / edit / delete units. */
   canManage: boolean
   /** LEAD+: delete a reading. */
   canRemove: boolean
@@ -40,8 +40,6 @@ export interface TempMobileProps {
   histLoading: boolean
   ensureHistory: (o?: { range?: string; from?: string; to?: string }) => void
   onExport: () => void
-  onBackfill: () => void
-  backfilling: boolean
   histView: 'day' | 'equipment'
   setHistView: (v: 'day' | 'equipment') => void
   histRange: string
@@ -69,15 +67,6 @@ export function TempMobile(p: TempMobileProps) {
           <p className="text-[13px] text-ink-3 mt-0.5">{hydrated ? prettyDate(p.today) : '\u00a0'}</p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          {p.canManage && (
-            <button
-              onClick={p.onBackfill}
-              disabled={p.backfilling}
-              className="h-[40px] px-3 rounded-full bg-paper border border-line inline-flex items-center gap-1.5 text-ink-2 text-[13px] font-medium disabled:opacity-50"
-            >
-              <Wand2 size={15} className="text-gold-2" /> {p.backfilling ? 'Reading…' : 'Read'}
-            </button>
-          )}
           <button
             onClick={() => { p.ensureHistory(); setSheet({ kind: 'history' }) }}
             className="h-[40px] px-3 rounded-full bg-paper border border-line inline-flex items-center gap-1.5 text-ink-2 text-[13px] font-medium"
@@ -98,14 +87,17 @@ export function TempMobile(p: TempMobileProps) {
         </div>
       )}
 
-      {/* Fix now → Due now → Coming up → Done today */}
-      {BUCKETS.map(b => (
-        <BucketSection key={b.key} bucket={b.key} count={board[b.key].length}>
-          {board[b.key].map(({ unit, due }) => (
-            <MobileUnitRow key={unit.id} u={unit} due={due} readings={unit.readings ?? []} onTap={() => setSheet({ kind: 'log', uid: unit.id })} />
-          ))}
-        </BucketSection>
-      ))}
+      {/* Units stay under their own category; each row is flagged by colour, never re-sorted. */}
+      {TEMP_GROUPS.map(g => {
+        const rows = board.all.filter(x => groupOf(x.unit.type) === g.key)
+        return (
+          <GroupSection key={g.key} title={g.title} rows={rows}>
+            {rows.map(({ unit, due }) => (
+              <MobileUnitRow key={unit.id} u={unit} due={due} readings={unit.readings ?? []} onTap={() => setSheet({ kind: 'log', uid: unit.id })} />
+            ))}
+          </GroupSection>
+        )
+      })}
 
       {p.canManage && (
         <button
@@ -187,7 +179,7 @@ function MobileUnitRow({ u, due, readings, onTap }: { u: TempUnit; due: UnitDue;
     <button
       onClick={onTap}
       className="flex items-center gap-3 w-full text-left bg-paper border rounded-2xl px-3.5 py-3.5"
-      style={status === 'bad' ? { borderColor: '#fca5a5', boxShadow: 'inset 4px 0 0 #dc2626' } : due.bucket === 'due' ? { borderColor: '#fcd34d', boxShadow: 'inset 4px 0 0 #d97706' } : { borderColor: '#e4e4e7' }}
+      style={dueTone(due).row}
     >
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
@@ -197,7 +189,8 @@ function MobileUnitRow({ u, due, readings, onTap }: { u: TempUnit; due: UnitDue;
         <div className="text-[13px] text-ink-3 mt-1">
           {TEMP_TYPES[u.type].label} · safe {rangeText(u)}
         </div>
-        <div className="mt-2">
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <DuePill due={due} />
           <SlotChips due={due} />
         </div>
         {miss && (

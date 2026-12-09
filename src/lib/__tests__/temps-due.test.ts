@@ -84,3 +84,16 @@ describe('dueBoard', () => {
     expect(b.outCount).toBe(1)
   })
 })
+
+describe('dueBoard.all', () => {
+  it('keeps every unit in the order it was given, whatever its bucket', () => {
+    const units = [
+      { id: 'a', name: 'Walk-in', safeMin: 0, safeMax: 4, checkTimes: [], readings: [{ time: '08:00', temp: 3 }] },
+      { id: 'b', name: 'Line fridge', safeMin: 0, safeMax: 4, checkTimes: [], readings: [{ time: '08:00', temp: 9 }] },
+      { id: 'c', name: 'Freezer', safeMin: -22, safeMax: -18, checkTimes: [], readings: [] },
+    ]
+    const board = dueBoard(units, '2026-12-08', Date.parse('2026-12-08T20:00:00Z'))
+    expect(board.all.map(x => x.unit.id)).toEqual(['a', 'b', 'c'])
+    expect(board.all.map(x => x.due.bucket)).toEqual(['done', 'fix', 'due'])
+  })
+})
