@@ -188,13 +188,6 @@ function DesktopUnitRow({ u, due, handlers, canRemove }: { u: TempUnit; due: Uni
     setTimeTouched(false)
   }
 
-  const statusBadge =
-    st === 'bad'
-      ? <span className="text-[12px] px-2.5 py-1 rounded-full font-semibold bg-red-soft text-red-text">Out of range</span>
-      : st === 'ok'
-      ? <span className="text-[12px] px-2.5 py-1 rounded-full font-semibold bg-green-soft text-green-text">In range</span>
-      : <span className="text-[12px] px-2.5 py-1 rounded-full font-semibold bg-bg-2 text-ink-3">Not read yet</span>
-
   return (
     <div
       className="bg-paper border rounded-xl px-4 pt-3.5 pb-3 transition-colors"
@@ -206,7 +199,6 @@ function DesktopUnitRow({ u, due, handlers, canRemove }: { u: TempUnit; due: Uni
         <span className="text-[13px] text-ink-3">{TEMP_TYPES[u.type].label} · safe {rangeText(u)}</span>
         <span className="flex-1" />
         <DuePill due={due} />
-        {statusBadge}
       </div>
 
       {(due.slots.length > 0 || due.out || due.notRead) && (
@@ -267,7 +259,7 @@ function DesktopUnitRow({ u, due, handlers, canRemove }: { u: TempUnit; due: Uni
           <input
             value={time} type="time" aria-label="Reading time"
             onChange={e => { setTime(e.target.value); setTimeTouched(true) }}
-            className="font-mono text-[11px] text-ink-3 bg-transparent outline-none w-[82px] border-l border-line pl-[7px]"
+            className="font-mono text-[11px] text-ink-3 bg-transparent outline-none w-[100px] border-l border-line pl-[7px]"
           />
           <button onClick={doLog} disabled={saving} className="disabled:opacity-60 font-mono text-[11px] font-semibold bg-ink text-paper rounded-[7px] py-1.5 px-[11px] inline-flex items-center gap-1.5 hover:bg-ink-2">
             <Plus size={11} /> Log
