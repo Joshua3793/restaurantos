@@ -14,7 +14,7 @@ import { DocReader } from './DocReader'
 import { useRc } from '@/contexts/RevenueCenterContext'
 import { pacificDate } from '@/lib/checklists/rules'
 import { addDays } from '@/lib/food-safety/points'
-import { PACK_DAYS } from '@/lib/food-safety/records'
+import { clampFrom, PACK_DAYS } from '@/lib/food-safety/records'
 
 type Brief = { id: string; kind: string; title: string; number: string | null; versionNo: number | null; effectiveOn: string | null; expiresOn: string | null }
 interface InspectionData {
@@ -72,7 +72,7 @@ const PACK_LOGS: { title: string; parts: string[] }[] = [
 ]
 function logsHref(parts: string[], rcId: string | null): string {
   const to = pacificDate(new Date())
-  const q = new URLSearchParams({ kind: 'PRINT', parts: parts.join(','), from: addDays(to, -(PACK_DAYS - 1)), to, ...(rcId ? { rcId } : {}) })
+  const q = new URLSearchParams({ kind: 'PRINT', parts: parts.join(','), from: clampFrom(addDays(to, -(PACK_DAYS - 1))), to, ...(rcId ? { rcId } : {}) })
   return `/api/food-safety/records/pdf?${q.toString()}`
 }
 

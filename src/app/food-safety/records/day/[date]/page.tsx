@@ -11,6 +11,7 @@ import { atLeast } from '@/lib/roles'
 import { useUser } from '@/contexts/UserContext'
 import { daySheet, isDayKey, sheetLine } from '@/lib/food-safety/day'
 import { addDays } from '@/lib/food-safety/points'
+import { beforeStart, RECORDS_START, startLine } from '@/lib/food-safety/records'
 import { dayLabel } from '@/lib/food-safety/temps-view'
 import { HubShell } from '@/components/food-safety/HubShell'
 import { FS_META } from '@/components/food-safety/CategoryCard'
@@ -29,9 +30,11 @@ export default function DaySheetPage() {
   const valid = isDayKey(raw)
   const { role } = useUser()
   const who: Who = role && atLeast(role as Role, 'MANAGER') ? 'manager' : role && atLeast(role as Role, 'LEAD') ? 'lead' : 'staff'
-  const store = useDay(valid ? raw : 'invalid')
+  // Records start on one day (src/lib/food-safety/genuine.ts): a day before it has no sheet.
+  const early = isDayKey(raw) && beforeStart(raw)
+  const store = useDay(valid && !early ? raw : 'invalid')
   const future = valid && raw > store.today
-  const sheet = useMemo(() => (store.input && valid && !future ? daySheet(store.input) : null), [store.input, valid, future])
+  const sheet = useMemo(() => (store.input && valid && !future && !early ? daySheet(store.input) : null), [store.input, valid, future, early])
   const [signing, setSigning] = useState<'sign' | 'override' | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const label = valid ? dayLabel(raw) : raw
@@ -45,16 +48,16 @@ export default function DaySheetPage() {
         section="records"
         title={`Day sheet · ${label}`}
         kitchen={store.kitchenName}
-        actions={who === 'manager' && valid && !future ? (
+        actions={who === 'manager' && valid && !future && !early ? (
           <a href={`/api/food-safety/records/pdf?${new URLSearchParams({ kind: 'DAY', date: raw, ...(store.kitchenId ? { rcId: store.kitchenId } : {}) }).toString()}`} className={BTN}>
             ↓ Export this day
           </a>
         ) : undefined}
-        status={!valid ? 'That is not a day.' : future ? 'That day has not started yet.' : sheet ? <b className="font-semibold">{sheetLine(sheet.totals)}</b> : null}
+        status={!valid ? 'That is not a day.' : early ? startLine(RECORDS_START!) : future ? 'That day has not started yet.' : sheet ? <b className="font-semibold">{sheetLine(sheet.totals)}</b> : null}
       >
         <div className="flex flex-wrap items-center gap-2 mt-4">
           <Link href="/food-safety/records" className={CHIP}>← All days</Link>
-          {valid && <Link href={`/food-safety/records/day/${addDays(raw, -1)}`} className={CHIP}>‹ {dayLabel(addDays(raw, -1)).replace(/ \w+$/, '')}</Link>}
+          {valid && !beforeStart(addDays(raw, -1)) && <Link href={`/food-safety/records/day/${addDays(raw, -1)}`} className={CHIP}>‹ {dayLabel(addDays(raw, -1)).replace(/ \w+$/, '')}</Link>}
           {valid && addDays(raw, 1) <= store.today && (
             <Link href={`/food-safety/records/day/${addDays(raw, 1)}`} className={CHIP}>{dayLabel(addDays(raw, 1)).replace(/ \w+$/, '')} ›</Link>
           )}
@@ -80,7 +83,7 @@ export default function DaySheetPage() {
             <SignatureCard store={store} who={who} />
           </>
         )}
-        {!sheet && store.loaded && valid && !future && (
+        {!sheet && store.loaded && valid && !future && !early && (
           <div className="mt-4 bg-paper border border-line rounded-lg px-[18px] py-3.5 text-[14px] text-ink-3">Couldn&apos;t load this day.</div>
         )}
       </HubShell>

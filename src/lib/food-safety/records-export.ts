@@ -10,7 +10,7 @@ import { buildSheets, type LogSheet } from './log-sheets'
 import { renderPack, renderSheets, type Establishment, type PackAttachment, type PdfMeta } from './records-pdf'
 import { pdfFonts } from './pdf-fonts'
 import { dayLines, loadRange } from './records-server'
-import { EXPORT_PARTS, PACK_DAYS, periodLabel, stampLong, type ExportPart } from './records'
+import { EXPORT_PARTS, PACK_DAYS, clampFrom, periodLabel, stampLong, type ExportPart } from './records'
 
 /** REVIEW = a manager opened one log's week to sign it as reviewed. */
 export type ExportKind = 'DOWNLOAD' | 'PRINT' | 'EMAIL' | 'PACK' | 'DAY' | 'REVIEW'
@@ -44,7 +44,7 @@ export async function buildRecordsPdf(o: {
 }): Promise<{ bytes: Uint8Array; pages: number }> {
   const [d, place, fonts] = await Promise.all([loadRange(o.rcId, o.from, o.to, o.today), establishment(o.rcId), pdfFonts()])
   const sheets = buildSheets(d, o.parts, dayLines(d))
-  return renderSheets(sheets, metaFor(place, o.from, o.to, o.by), fonts)
+  return renderSheets(sheets, metaFor(place, d.from, o.to, o.by), fonts)
 }
 
 // ── the inspection pack ──────────────────────────────────────────────────────
@@ -84,10 +84,10 @@ const DOC_SECTIONS: { kind: 'FOOD_SAFETY_PLAN' | 'SANITATION_PLAN' | 'PERMIT' | 
   { kind: 'CERTIFICATE', section: 'Certificates' },
 ]
 
-/** Cover → current plans → permit and certificates → every log for the last 90 days → day sheets. */
+/** Cover → current plans → permit and certificates → every log for the last 90 days (from records start at the earliest) → day sheets. */
 export async function buildPack(o: { rcId: string | null; today: string; by: { name?: string | null; email?: string | null } }): Promise<{ bytes: Uint8Array; pages: number; from: string; to: string }> {
   const to = o.today
-  const from = addDays(to, -(PACK_DAYS - 1))
+  const from = clampFrom(addDays(to, -(PACK_DAYS - 1)))
   const [d, place, fonts, docs] = await Promise.all([
     loadRange(o.rcId, from, to, o.today),
     establishment(o.rcId),

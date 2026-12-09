@@ -11,6 +11,10 @@ export interface RecordsData {
   month: string
   week: string
   lastWeek: string
+  /** First day records show ('YYYY-MM-DD'); null = no limit. */
+  start: string | null
+  /** The week before the one on screen, or null when it ends before records start. */
+  olderWeek: string | null
   rcId: string
   cells: CalendarCell[]
   status: StatusBit[]

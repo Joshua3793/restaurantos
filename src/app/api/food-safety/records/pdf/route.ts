@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession, AuthError } from '@/lib/auth'
 import { pacificDate } from '@/lib/checklists/rules'
-import { cleanExport, EXPORT_PARTS, isYmd, pdfName } from '@/lib/food-safety/records'
+import { beforeStart, cleanExport, EXPORT_PARTS, isYmd, pdfName, RECORDS_START, startLine } from '@/lib/food-safety/records'
 import { buildPack, buildRecordsPdf, logExport } from '@/lib/food-safety/records-export'
 
 export const dynamic = 'force-dynamic'
@@ -34,6 +34,7 @@ export async function GET(req: NextRequest) {
     } else if (kind === 'DAY') {
       const date = sp.get('date')
       if (!isYmd(date) || date > today) return NextResponse.json({ error: 'Pick a day' }, { status: 400 })
+      if (beforeStart(date)) return NextResponse.json({ error: startLine(RECORDS_START!) }, { status: 400 })
       const parts = EXPORT_PARTS.map(x => x.key)
       pdf = await buildRecordsPdf({ parts, from: date, to: date, rcId, today, by: user })
       name = pdfName('day', date, date)

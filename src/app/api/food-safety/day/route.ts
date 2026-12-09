@@ -4,6 +4,7 @@ import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { pacificDate } from '@/lib/checklists/rules'
 import { isDayKey } from '@/lib/food-safety/day'
 import { loadDay, loadSignoff } from '@/lib/food-safety/day-server'
+import { beforeStart, RECORDS_START, startLine } from '@/lib/food-safety/records'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,6 +21,8 @@ export async function GET(req: NextRequest) {
     const date = sp.get('date') || today
     if (!isDayKey(date)) return NextResponse.json({ error: 'Pick a day' }, { status: 400 })
     if (date > today) return NextResponse.json({ error: 'That day has not started yet' }, { status: 400 })
+    // Records start on one day (src/lib/food-safety/genuine.ts); nothing before it is shown.
+    if (beforeStart(date)) return NextResponse.json({ error: startLine(RECORDS_START!), code: 'BEFORE_START' }, { status: 400 })
     const rcId = sp.get('rcId')
     const locationId = sp.get('locationId')
     const rcIds = locationId ? await resolveLocationRcIds(user, locationId) : rcId ? [rcId] : null

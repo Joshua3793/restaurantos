@@ -2,6 +2,7 @@
 // signature per log, and what an export asks for. Pure (no React, no Prisma);
 // covered by src/lib/__tests__/food-safety-records.test.ts. The day counts
 // themselves come from the day builder (./day.ts dayTotals), never re-decided.
+import { RECORDS_POLICY } from './genuine'
 import { addDays, weekdayOfDate } from './points'
 import { initials } from './temps-view'
 import type { DayTotals, SignoffView } from './day'
@@ -40,6 +41,15 @@ export const PACK_DAYS = 90
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** The first day Records & export show (src/lib/food-safety/genuine.ts); null = no limit. */
+export const RECORDS_START: string | null = RECORDS_POLICY.from
+/** True when a day is before records start. */
+export const beforeStart = (date: string, start: string | null = RECORDS_START) => !!start && date < start
+/** A period's first day, moved up to the start of records. */
+export const clampFrom = (from: string, start: string | null = RECORDS_START) => (start && from < start ? start : from)
+/** "Records start on Sat 5 Dec 2026." */
+export const startLine = (start: string) => `Records start on ${wdDm(start)} ${start.slice(0, 4)}.`
 
 export const isYmd = (v: unknown): v is string =>
   typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) &&
@@ -284,17 +294,19 @@ export function exportEstimate(parts: ExportPart[], from: string, to: string, sl
 export interface ExportRequest { parts: ExportPart[]; from: string; to: string; revenueCenterId: string | null }
 export type Clean<T> = { ok: true; data: T } | { ok: false; error: string }
 
-/** An export's ask, checked: at least one part, real dates, To not after today, a year at most. */
-export function cleanExport(raw: { parts?: unknown; from?: unknown; to?: unknown; rcId?: unknown }, today: string): Clean<ExportRequest> {
+/** An export's ask, checked: at least one part, real dates, To not after today nor before records start (From moves up to it), a year at most. */
+export function cleanExport(raw: { parts?: unknown; from?: unknown; to?: unknown; rcId?: unknown }, today: string, start: string | null = RECORDS_START): Clean<ExportRequest> {
   const list = Array.isArray(raw.parts) ? raw.parts : typeof raw.parts === 'string' ? raw.parts.split(',') : []
   const parts = EXPORT_PARTS.map(p => p.key).filter(k => list.includes(k))
   if (parts.length === 0) return { ok: false, error: 'Pick at least one log' }
   if (!isYmd(raw.from) || !isYmd(raw.to)) return { ok: false, error: 'Pick a From and a To date' }
   if (raw.from > raw.to) return { ok: false, error: 'From is after To' }
   if (raw.to > today) return { ok: false, error: 'To cannot be after today' }
-  if (dayCount(raw.from, raw.to) > EXPORT_MAX_DAYS) return { ok: false, error: 'One export covers a year at most' }
+  if (start && raw.to < start) return { ok: false, error: startLine(start) }
+  const from = clampFrom(raw.from, start)
+  if (dayCount(from, raw.to) > EXPORT_MAX_DAYS) return { ok: false, error: 'One export covers a year at most' }
   const rc = typeof raw.rcId === 'string' && raw.rcId ? raw.rcId : null
-  return { ok: true, data: { parts, from: raw.from, to: raw.to, revenueCenterId: rc } }
+  return { ok: true, data: { parts, from, to: raw.to, revenueCenterId: rc } }
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/

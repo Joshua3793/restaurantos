@@ -5,7 +5,7 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { pacificDate } from '@/lib/checklists/rules'
 import { addDays } from '@/lib/food-safety/points'
-import { isLogKey, isYmd, logTitle, weekStartOf } from '@/lib/food-safety/records'
+import { beforeStart, isLogKey, isYmd, logTitle, RECORDS_START, startLine, weekStartOf } from '@/lib/food-safety/records'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,6 +26,7 @@ export async function POST(req: NextRequest) {
     const log = body.log
     const today = pacificDate(new Date())
     if (addDays(weekStart, 6) >= today) return NextResponse.json({ error: 'That week has not ended yet' }, { status: 400 })
+    if (beforeStart(addDays(weekStart, 6))) return NextResponse.json({ error: startLine(RECORDS_START!) }, { status: 400 })
     const note = typeof body?.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 200) : null
     await assertRcWritable(user, rcId)
 

@@ -14,7 +14,7 @@ import { dayStartMs, serializeSignoff } from './day-server'
 import { dayTotals, type DayTotals } from './day'
 import { dayInputOf, type DayLine, type RangeData } from './log-sheets'
 import { treatReading, RECORDS_POLICY } from './genuine'
-import type { LogKey, WeekVerification } from './records'
+import { clampFrom, type LogKey, type WeekVerification } from './records'
 
 const num = (v: unknown) => (v == null ? null : Number(v))
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -42,11 +42,13 @@ export async function loadVerifications(rcId: string | null, from: string, to: s
 }
 
 /**
- * Everything for `from`…`to` (inclusive, restaurant days) in kitchen `rcId`
+ * Everything for `from`…`to` (inclusive, restaurant days; `from` moves up to records start, RECORDS_START) in kitchen `rcId`
  * (its own rows + shared ones; null = every kitchen, and no sign-offs).
  * Voided rows and edit trails come too: the record shows them.
  */
-export async function loadRange(rcId: string | null, from: string, to: string, today: string, nowMs = Date.now()): Promise<RangeData> {
+export async function loadRange(rcId: string | null, askedFrom: string, to: string, today: string, nowMs = Date.now()): Promise<RangeData> {
+  // Nothing before records start is loaded, so no sheet, count or week can show it.
+  const from = clampFrom(askedFrom)
   const rcIds = rcId ? [rcId] : null
   const startMs = dayStartMs(from)
   const endMs = dayStartMs(to) + DAY_MS

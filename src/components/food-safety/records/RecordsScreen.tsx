@@ -11,7 +11,7 @@ import { atLeast } from '@/lib/roles'
 import { useUser } from '@/contexts/UserContext'
 import { addDays } from '@/lib/food-safety/points'
 import {
-  EXPORT_PARTS, exportEstimate, monthLabel, weekStartOf, rangeLabel, wdDm, type CalendarCell, type ExportPart, type WeekRow,
+  EXPORT_PARTS, beforeStart, clampFrom, startLine, exportEstimate, monthLabel, weekStartOf, rangeLabel, wdDm, type CalendarCell, type ExportPart, type WeekRow,
 } from '@/lib/food-safety/records'
 import { HubShell } from '@/components/food-safety/HubShell'
 import { FS_META } from '@/components/food-safety/CategoryCard'
@@ -53,6 +53,7 @@ export function RecordsScreen() {
         actions={manager && packHref ? <a href={packHref} className={`${BTN} ${BTN_DARK}`}>{ARROW} Inspection pack</a> : undefined}
         status={role && !lead ? 'Records are for leads and managers.' : d ? <Status bits={d.status} /> : null}
       >
+        {lead && store.loading && !d && !store.error && <div className={`${FS_META} mt-4`}>Loading records…</div>}
         {lead && store.error && !d && (
           <div className={`${CARD} mt-4 px-[18px] py-3.5 text-[14px] text-ink-3`}>{store.error}</div>
         )}
@@ -75,7 +76,7 @@ export function RecordsScreen() {
                 <span className="flex-1" />
                 {unsignedText && <span className="font-mono text-[11px] leading-[1.5] uppercase text-red-text font-semibold">{unsignedText}</span>}
               </div>
-              {[...d.cells].filter(c => c.kind !== 'future').reverse().map(c => (
+              {[...d.cells].filter(c => c.kind !== 'future' && !beforeStart(c.date, d.start)).reverse().map(c => (
                 <CheckRow key={c.date} tint={c.kind === 'unsigned' ? 'out' : c.kind === 'open' ? 'due' : undefined} tag={c.pill && <StatePill tone={c.pill.tone}>{c.pill.text}</StatePill>} action={<RowLink href={dayHref(c.date)}>Open</RowLink>}>
                   <RowTitle name={wdDm(c.date)} value={c.count ?? undefined} />
                   <div className={FS_META}>{c.meta}</div>
@@ -135,14 +136,16 @@ function Calendar({ data }: { data: RecordsData }) {
   return (
     <div className="grid grid-cols-7 gap-2 px-[18px] pb-[18px]">
       {WD.map(w => <div key={w} className={`${LABEL} px-0.5`}>{w}</div>)}
-      {grid.map((c, i) => <DayCell key={c?.date ?? `b${i}`} c={c} />)}
+      {grid.map((c, i) => <DayCell key={c?.date ?? `b${i}`} c={c} blank={!!c && beforeStart(c.date, data.start)} />)}
     </div>
   )
 }
 
-function DayCell({ c }: { c: CalendarCell | null }) {
+function DayCell({ c, blank }: { c: CalendarCell | null; blank?: boolean }) {
   const box = 'box-border flex flex-col items-start gap-[5px] min-h-[98px] p-2.5 rounded-[10px] min-w-0 no-underline text-ink'
   if (!c) return <div aria-hidden className={`${box} border border-transparent`} />
+  // Before records start: the date only, nothing to open.
+  if (blank) return <div className={`${box} border border-dashed border-line bg-transparent text-ink-3`}><span className={FS_META}>{c.label}</span></div>
   if (c.kind === 'future') return <div className={`${box} border border-dashed border-line bg-transparent`}><span className={FS_META}>{c.label}</span></div>
   const tone = c.kind === 'unsigned' ? 'bg-red-soft border border-[#fca5a5]' : c.kind === 'open' ? 'bg-paper border-2 border-ink' : 'bg-paper border border-line hover:border-ink-3'
   return (
@@ -200,9 +203,9 @@ function WeekCard({ data, manager, onWeek, onVerify }: {
           </CheckRow>
         )
       })}
-      <CheckRow action={<RowButton onClick={() => onWeek(addDays(data.week, -7))}>Older weeks</RowButton>}>
+      <CheckRow action={data.olderWeek ? <RowButton onClick={() => onWeek(data.olderWeek!)}>Older weeks</RowButton> : undefined}>
         <div className={FS_META}>
-          {data.week === data.lastWeek ? 'A week nobody signed stays flagged here and on Today.' : <button type="button" onClick={() => onWeek(data.lastWeek)} className="underline text-ink-2 bg-transparent border-0 p-0 font-mono text-[11px] uppercase min-h-[44px] lg:min-h-0">Back to last week</button>}
+          {!data.olderWeek && data.start ? startLine(data.start) : data.week === data.lastWeek ? 'A week nobody signed stays flagged here and on Today.' : <button type="button" onClick={() => onWeek(data.lastWeek)} className="underline text-ink-2 bg-transparent border-0 p-0 font-mono text-[11px] uppercase min-h-[44px] lg:min-h-0">Back to last week</button>}
         </div>
       </CheckRow>
     </section>
@@ -219,16 +222,19 @@ function ExportCard({ data, kitchens, onSent }: {
   // Default: last month, the three temperature logs (the board's example).
   const lastMonthEnd = addDays(`${data.month}-01`, -1)
   const [parts, setParts] = useState<ExportPart[]>(['FRIDGES', 'HOT', 'COOLING'])
-  const [from, setFrom] = useState(`${lastMonthEnd.slice(0, 7)}-01`)
-  const [to, setTo] = useState(lastMonthEnd)
+  // Never before records start: then it is start → today.
+  const lastMonthFrom = clampFrom(`${lastMonthEnd.slice(0, 7)}-01`, data.start)
+  const fallback = lastMonthFrom > lastMonthEnd
+  const [from, setFrom] = useState(fallback ? clampFrom(`${data.month}-01`, data.start) : lastMonthFrom)
+  const [to, setTo] = useState(fallback ? data.today : lastMonthEnd)
   const [rcId, setRcId] = useState(data.rcId)
   const [email, setEmail] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const valid = parts.length > 0 && !!from && !!to && from <= to && to <= data.today
+  const valid = parts.length > 0 && !!from && !!to && from <= to && to <= data.today && !beforeStart(from, data.start)
   const q = { parts: parts.join(','), from, to, rcId }
-  const estimate = valid ? exportEstimate(parts, from, to, data.slots) : parts.length === 0 ? 'Pick at least one log' : 'Pick a From and a To date, To not after today'
+  const estimate = valid ? exportEstimate(parts, from, to, data.slots) : parts.length === 0 ? 'Pick at least one log' : data.start && beforeStart(from, data.start) ? startLine(data.start) : 'Pick a From and a To date, To not after today'
 
   const send = async () => {
     setSending(true)
@@ -265,8 +271,8 @@ function ExportCard({ data, kitchens, onSent }: {
         </div>
       </fieldset>
       <div className="grid grid-cols-2 gap-2.5 mt-3">
-        <label className="block text-[13px] font-medium text-ink">From<input type="date" className={INPUT} value={from} max={data.today} onChange={e => setFrom(e.target.value)} /></label>
-        <label className="block text-[13px] font-medium text-ink">To<input type="date" className={INPUT} value={to} max={data.today} onChange={e => setTo(e.target.value)} /></label>
+        <label className="block text-[13px] font-medium text-ink">From<input type="date" className={INPUT} value={from} min={data.start ?? undefined} max={data.today} onChange={e => setFrom(e.target.value)} /></label>
+        <label className="block text-[13px] font-medium text-ink">To<input type="date" className={INPUT} value={to} min={data.start ?? undefined} max={data.today} onChange={e => setTo(e.target.value)} /></label>
       </div>
       <label className="block mt-3 text-[13px] font-medium text-ink">
         Revenue center

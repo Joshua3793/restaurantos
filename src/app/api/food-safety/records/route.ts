@@ -3,7 +3,7 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { pacificDate } from '@/lib/checklists/rules'
 import { addDays } from '@/lib/food-safety/points'
 import {
-  calendarCell, isMonth, isYmd, LOGS, monthDays, monthOf, recordsStatus, weekRows, weekStartOf, weekSummary, type LogKey,
+  beforeStart, calendarCell, isMonth, isYmd, LOGS, monthDays, monthOf, RECORDS_START, recordsStatus, startLine, weekRows, weekStartOf, weekSummary, type LogKey,
 } from '@/lib/food-safety/records'
 import { weekCounts } from '@/lib/food-safety/log-sheets'
 import { loadRange, rangeTotals } from '@/lib/food-safety/records-server'
@@ -29,6 +29,10 @@ export async function GET(req: NextRequest) {
     const lastWeek = addDays(weekStartOf(today), -7)
     const week = rawWeek ? weekStartOf(rawWeek) : lastWeek
     if (week > lastWeek) return NextResponse.json({ error: 'That week has not ended yet' }, { status: 400 })
+    // Nothing before records start: no month or week that ends before it.
+    if (RECORDS_START && (month < monthOf(RECORDS_START) || beforeStart(addDays(week, 6)))) {
+      return NextResponse.json({ error: startLine(RECORDS_START), code: 'BEFORE_START' }, { status: 400 })
+    }
 
     // The calendar shows whole Monday–Sunday rows, so its first cell can be in
     // the month before; the week asked for may sit outside the month.
@@ -43,7 +47,9 @@ export async function GET(req: NextRequest) {
     const totals = new Map(rangeTotals(d).map(x => [x.date, x.totals]))
     const cells = [] as ReturnType<typeof calendarCell>[]
     for (let date = gridFrom; date <= lastDay; date = addDays(date, 1)) {
-      cells.push(calendarCell({ date, totals: totals.get(date) ?? null, signoff: d.signoffs.find(s => s.date === date) ?? null }, today))
+      const cell = calendarCell({ date, totals: totals.get(date) ?? null, signoff: d.signoffs.find(s => s.date === date) ?? null }, today)
+      // A day before records start is a blank square: nothing to open, nothing to sign.
+      cells.push(beforeStart(date) ? { ...cell, count: null, note: null, kind: 'empty', pill: null, meta: 'BEFORE RECORDS START' } : cell)
     }
     const rowsFor = (w: string) => {
       const counts = weekCounts(d, w)
@@ -56,6 +62,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         today, month, week, lastWeek, rcId,
+        start: RECORDS_START,
+        // The week before can be opened only when it ends on or after records start.
+        olderWeek: beforeStart(addDays(week, -1)) ? null : addDays(week, -7),
         cells,
         status: recordsStatus(monthCells, lastWeekOpen),
         weekRows: rows,

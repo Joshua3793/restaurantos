@@ -25,7 +25,11 @@ export type GeneratedPolicy = 'HOLD' | 'NOT_RECORDED' | 'LABELLED'
 
 export const RECORDS_POLICY: { generated: GeneratedPolicy; /** First day records show, 'YYYY-MM-DD'; null = all. */ from: string | null } = {
   generated: 'HOLD',
-  from: null,
+  // Joshua, 2026-12-09: "start the records on dec 5 for now". The first day with
+  // no generated readings. Records & export (page, day sheets, every PDF) show
+  // nothing before it; the readings themselves stay in the database untouched.
+  // Move it back when older paper logs are added.
+  from: '2026-12-05',
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')

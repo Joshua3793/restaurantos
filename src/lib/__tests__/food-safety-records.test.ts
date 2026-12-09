@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { isGeneratedReading, treatReading } from '../food-safety/genuine'
 import {
   calendarCell, calendarWeeks, cleanEmail, cleanExport, dayNote, exportEstimate, monthDays, periodLabel, rangeLabel,
-  recordsStatus, shiftMonth, stampLong, verifyLine, weekRows, weekStartOf, weekSummary,
+  recordsStatus, shiftMonth, RECORDS_START, beforeStart, clampFrom, stampLong, verifyLine, weekRows, weekStartOf, weekSummary,
 } from '../food-safety/records'
 import type { DayTotals } from '../food-safety/day'
 
@@ -110,16 +110,16 @@ describe('weekly verification', () => {
 describe('export', () => {
   const today = '2026-12-08'
   it('accepts a good ask', () => {
-    const r = cleanExport({ parts: 'FRIDGES,HOT,COOLING', from: '2026-11-01', to: '2026-11-30', rcId: 'rc1' }, today)
+    const r = cleanExport({ parts: 'FRIDGES,HOT,COOLING', from: '2026-11-01', to: '2026-11-30', rcId: 'rc1' }, today, null)
     expect(r).toEqual({ ok: true, data: { parts: ['FRIDGES', 'HOT', 'COOLING'], from: '2026-11-01', to: '2026-11-30', revenueCenterId: 'rc1' } })
   })
   it('refuses no logs, bad dates, the future and more than a year', () => {
-    expect(cleanExport({ parts: [], from: '2026-11-01', to: '2026-11-30' }, today).ok).toBe(false)
-    expect(cleanExport({ parts: ['PH'], from: '2026-11-31', to: '2026-11-30' }, today).ok).toBe(false)
-    expect(cleanExport({ parts: ['PH'], from: '2026-12-01', to: '2026-11-30' }, today).ok).toBe(false)
-    expect(cleanExport({ parts: ['PH'], from: '2026-12-01', to: '2026-12-09' }, today).ok).toBe(false)
-    expect(cleanExport({ parts: ['PH'], from: '2025-01-01', to: '2026-12-08' }, today).ok).toBe(false)
-    expect(cleanExport({ parts: ['NOPE'], from: '2026-11-01', to: '2026-11-30' }, today).ok).toBe(false)
+    expect(cleanExport({ parts: [], from: '2026-11-01', to: '2026-11-30' }, today, null).ok).toBe(false)
+    expect(cleanExport({ parts: ['PH'], from: '2026-11-31', to: '2026-11-30' }, today, null).ok).toBe(false)
+    expect(cleanExport({ parts: ['PH'], from: '2026-12-01', to: '2026-11-30' }, today, null).ok).toBe(false)
+    expect(cleanExport({ parts: ['PH'], from: '2026-12-01', to: '2026-12-09' }, today, null).ok).toBe(false)
+    expect(cleanExport({ parts: ['PH'], from: '2025-01-01', to: '2026-12-08' }, today, null).ok).toBe(false)
+    expect(cleanExport({ parts: ['NOPE'], from: '2026-11-01', to: '2026-11-30' }, today, null).ok).toBe(false)
   })
   it('the estimate line', () => {
     expect(exportEstimate(['FRIDGES', 'HOT', 'COOLING'], '2026-11-01', '2026-11-30')).toMatch(/^3 LOGS · 30 DAYS · ABOUT \d+ PAGES · GAPS PRINT AS “NOT RECORDED”$/)
@@ -127,5 +127,26 @@ describe('export', () => {
   it('one email address', () => {
     expect(cleanEmail(' eho@vch.ca ')).toEqual({ ok: true, data: 'eho@vch.ca' })
     expect(cleanEmail('a@b, c@d').ok).toBe(false)
+  })
+})
+
+describe('records start (Joshua, 2026-12-09: 5 Dec 2026)', () => {
+  it('is one constant, 5 Dec 2026', () => {
+    expect(RECORDS_START).toBe('2026-12-05')
+  })
+  it('days before it are out, the day itself is in', () => {
+    expect(beforeStart('2026-12-04')).toBe(true)
+    expect(beforeStart('2026-12-05')).toBe(false)
+    expect(beforeStart('2026-11-01', null)).toBe(false)
+  })
+  it('a period starting earlier moves up to it', () => {
+    expect(clampFrom('2026-11-01')).toBe('2026-12-05')
+    expect(clampFrom('2026-12-07')).toBe('2026-12-07')
+  })
+  it('an export: From moves up; a To before the start is refused in words', () => {
+    expect(cleanExport({ parts: 'FRIDGES', from: '2026-11-01', to: '2026-12-08' }, '2026-12-09')).toEqual({
+      ok: true, data: { parts: ['FRIDGES'], from: '2026-12-05', to: '2026-12-08', revenueCenterId: null },
+    })
+    expect(cleanExport({ parts: 'FRIDGES', from: '2026-11-01', to: '2026-11-30' }, '2026-12-09')).toEqual({ ok: false, error: 'Records start on Sat 5 Dec 2026.' })
   })
 })
