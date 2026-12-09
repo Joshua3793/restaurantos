@@ -30,6 +30,9 @@ export interface MethodStep {
   minutes?: number
   /** an unattended span AFTER this step */
   wait?: MethodWait
+  /** "Test pH": on the prep To Do the cook must log a pH reading before moving past
+   *  this step (src/lib/food-safety/ph-prep.ts). Absent = an ordinary step. */
+  ph?: true
 }
 
 export const LAST_STEP_WAIT_ERROR =
@@ -54,6 +57,7 @@ export function parseMethod(raw: unknown): MethodStep[] | null {
     if (typeof o.text !== 'string' || !o.text.trim()) return null
     const step: MethodStep = { key: o.key, text: o.text }
     if (typeof o.phase === 'string' && o.phase.trim()) step.phase = o.phase
+    if (o.ph === true) step.ph = true
     if (o.minutes != null) {
       const m = Number(o.minutes)
       if (!Number.isFinite(m) || m < 0) return null
@@ -100,6 +104,7 @@ export function validateMethod(input: unknown): MethodValidation {
     const step: MethodStep = { key, text }
     const phase = typeof o.phase === 'string' ? o.phase.trim() : ''
     if (phase) step.phase = phase
+    if (o.ph === true) step.ph = true
     if (o.minutes != null && o.minutes !== '') {
       const m = Number(o.minutes)
       if (!Number.isInteger(m) || m < 0) return { ok: false, error: `Step ${i + 1}: hands-on minutes must be a whole number ≥ 0` }

@@ -255,6 +255,8 @@ model Recipe {
   revenueCenterId   String?
   /// Food Safety: a finished batch is hot food that must be cooled, so Prep asks "Start cooling log?" when it is marked Done.
   coolsAfterCooking Boolean            @default(false)
+  /// Food Safety: the pH a batch of this recipe must reach (at or below). null = the default 4.6.
+  targetPh          Decimal?
   activeMinutes     Int?
   passiveMinutes    Int?
   passiveNote       String?
@@ -955,6 +957,8 @@ model RevenueCenter {
   tempUnits           TempUnit[]              @relation("TempUnitRC")
   fsPoints            FsPoint[]               @relation("FsPointRC")
   coolingBatches      CoolingBatch[]          @relation("CoolingBatchRC")
+  phBatches           PhBatch[]               @relation("PhBatchRC")
+  phMeterChecks       PhMeterCheck[]          @relation("PhMeterCheckRC")
   pestChecks          PestCheck[]             @relation("PestCheckRC")
   pestSightings       PestSighting[]          @relation("PestSightingRC")
   pestVisits          PestVisit[]             @relation("PestVisitRC")
@@ -2221,4 +2225,149 @@ model PestRecordEdit {
 
   @@index([sightingId])
   @@index([visitId])
+}
+
+// ── Food Safety Stage 6: pH ──────────────────────────────────────────────────
+
+enum PhBatchType {
+  PRESERVE
+  FERMENT
+  ACIDIFIED_SAUCE
+  SUSHI_RICE
+  OTHER
+}
+
+enum PhTool {
+  METER
+  STRIPS
+}
+
+/// What a cook did about a reading above target after the batch had reached it.
+enum PhAction {
+  HOLD
+  REACIDIFY
+  DISCARD
+}
+
+/// A batch of a preserve, ferment, acidified sauce or sushi rice whose pH is
+/// checked to its own plan (src/lib/food-safety/ph.ts).
+model PhBatch {
+  id              String         @id @default(cuid())
+  name            String
+  /// The recipe it was made from, when there is one. Plain id (provenance), no foreign key.
+  recipeId        String?
+  /// Opened by the prep To Do when a job whose recipe has a "Test pH" step was started.
+  /// Plain ids (provenance), no foreign key — same as CoolingBatch.
+  prepItemId      String?
+  /// One batch per prep job (unique when set).
+  prepLogId       String?        @unique
+  type            PhBatchType
+  /// 'YYYY-MM-DD' restaurant day it was made (day 0).
+  madeOn          String
+  /// Free text: "12 kg", "6 L".
+  quantity        String?
+  container       String?
+  place           String?
+  /// The pH it must reach (at or below), copied from the recipe or the default when made.
+  targetPh        Decimal        @default(4.6)
+  /// 'DAILY_THEN_WEEKLY' (day 0, daily to target, then weekly) | 'ONCE' (one reading).
+  checkPlan       String         @default("DAILY_THEN_WEEKLY")
+  revenueCenterId String?
+  createdById     String?
+  createdByName   String?
+  /// Set when it was used up or discarded. Finished batches are kept and searchable.
+  finishedAt      DateTime?
+  /// 'USED_UP' | 'DISCARDED'
+  finishedReason  String?
+  finishedById    String?
+  finishedByName  String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  readings        PhReading[]
+  revenueCenter   RevenueCenter? @relation("PhBatchRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+
+  @@index([revenueCenterId, finishedAt])
+  @@index([madeOn])
+}
+
+/// One pH a person entered for a batch. Same honesty rules as every other
+/// food-safety reading: the server sets the time, sent-late is flagged, an
+/// edit keeps the original, a wrong reading is voided and stays.
+model PhReading {
+  id           String          @id @default(cuid())
+  batchId      String
+  /// The recipe Method step ("Test pH") this reading answered on the prep To Do; null otherwise.
+  stepKey      String?
+  ph           Decimal
+  /// The target as it was when this reading was saved.
+  targetPh     Decimal
+  tool         PhTool
+  /// Required when the reading was off target (above it after the batch had reached it).
+  action       PhAction?
+  /// The cook's note, or the corrective action in words.
+  note         String?
+  /// The moment the reading counts as taken (takenAt when believed, else server time).
+  readAt       DateTime
+  logDate      String // 'YYYY-MM-DD' restaurant day of readAt
+  time         String // 'HH:MM' restaurant clock of readAt
+  recordedById String?
+  recordedBy   String?
+  /// Server receive time. The record's clock: a cook cannot type it.
+  createdAt    DateTime        @default(now())
+  takenAt      DateTime?
+  late         Boolean         @default(false)
+  sentLate     Boolean         @default(false)
+  voidedAt     DateTime?
+  voidedById   String?
+  voidedByName String?
+  voidReason   String?
+  batch        PhBatch         @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  edits        PhReadingEdit[]
+
+  @@index([batchId])
+  @@index([logDate])
+}
+
+model PhReadingEdit {
+  id           String    @id @default(cuid())
+  readingId    String
+  /// 'ph' | 'note'
+  field        String
+  oldValue     String?
+  newValue     String?
+  reason       String
+  editedById   String?
+  editedByName String
+  editedAt     DateTime  @default(now())
+  reading      PhReading @relation(fields: [readingId], references: [id], onDelete: Restrict)
+
+  @@index([readingId])
+}
+
+/// The weekly pH-meter calibration: the meter in buffer 4 and buffer 7.
+/// Same honesty columns as a reading; voided, never deleted.
+model PhMeterCheck {
+  id              String         @id @default(cuid())
+  revenueCenterId String?
+  buffer4         Decimal
+  buffer7         Decimal
+  /// How far from 4.00 / 7.00 still passes, as it was when saved.
+  tolerance       Decimal        @default(0.1)
+  /// What was done when it did not pass (recalibrated, new meter…).
+  note            String?
+  readAt          DateTime
+  logDate         String
+  time            String
+  recordedById    String?
+  recordedBy      String?
+  createdAt       DateTime       @default(now())
+  takenAt         DateTime?
+  sentLate        Boolean        @default(false)
+  voidedAt        DateTime?
+  voidedById      String?
+  voidedByName    String?
+  voidReason      String?
+  revenueCenter   RevenueCenter? @relation("PhMeterCheckRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+
+  @@index([revenueCenterId, logDate])
 }

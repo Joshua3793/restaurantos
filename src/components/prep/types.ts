@@ -47,6 +47,9 @@ export interface PrepLogData {
   stepKey?: string | null
   /** When the current step or wait began (ISO instant). */
   stepEnteredAt?: string | null
+  /** Food safety: the job's pH batch and the recipe "Test pH" steps it has a reading for
+   *  (src/lib/food-safety/ph-prep.ts). Null/absent = no batch yet (or no pH test). */
+  ph?: { batchId: string; logged: string[] } | null
 }
 
 /** Header row for a posted prep list (PrepPost) — the To Do provenance band. */

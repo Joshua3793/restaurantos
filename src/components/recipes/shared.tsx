@@ -158,6 +158,54 @@ export interface Recipe {
   prep?: { parLevel: number; shelfLifeDays: number | null; stations: string[] } | null
   /** Food safety: marking a batch Done in Prep asks "Start cooling log?". MANAGER+ sets it. */
   coolsAfterCooking?: boolean
+  /** Food safety: the pH a batch of this recipe must reach; null = the default 4.6. MANAGER+ sets it. */
+  targetPh?: number | null
+}
+
+/**
+ * "Target pH" under "Cools after cooking": the pH a batch of this recipe must
+ * reach (at or below) on the pH log. Blank = the default 4.6. Saves on leave.
+ */
+function TargetPhField({ value, canEdit, saving, onSave }: {
+  value: number | null | undefined
+  canEdit: boolean
+  saving: boolean
+  onSave: (v: number | null) => void
+}) {
+  const shown = value == null ? '' : String(value)
+  const [draft, setDraft] = useState(shown)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => { setDraft(shown) }, [shown])
+  const commit = () => {
+    const t = draft.trim()
+    if (t === shown) return
+    if (t === '') { setErr(null); onSave(null); return }
+    const n = Number(t)
+    if (!Number.isFinite(n) || n < 2 || n > 7) { setErr('Between 2.0 and 7.0'); return }
+    setErr(null)
+    onSave(+n.toFixed(2))
+  }
+  return (
+    <label className="mt-3 flex items-center justify-between gap-3 min-h-[44px]">
+      <span className="min-w-0">
+        <span className="block text-[14.5px] font-semibold tracking-[-0.015em] text-ink">Target pH</span>
+        <span className={`block font-mono text-[10.5px] uppercase tracking-[0.04em] mt-0.5 ${err ? 'text-red-text' : 'text-ink-3'}`}>
+          {err ?? (canEdit ? 'pH log: at or below this · blank = 4.6' : 'pH log: at or below this · a manager sets this')}
+        </span>
+      </span>
+      <input
+        inputMode="decimal"
+        value={draft}
+        placeholder="4.6"
+        disabled={!canEdit || saving}
+        onChange={e => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+        aria-label="Target pH"
+        className="w-[76px] shrink-0 min-h-[44px] px-3 rounded-[9px] border border-line-2 bg-paper font-mono text-[14px] text-right disabled:opacity-60"
+      />
+    </label>
+  )
 }
 
 interface IngredientSearchResult {
@@ -1263,7 +1311,15 @@ function MethodRow({ step, index, total, timed, phaseSuggestions, onPatch, onMov
             className="w-6 h-6 rounded-md grid place-items-center text-blue-text hover:text-red-text"><X size={12} /></button>
         </div>
       )}
-      <div className="flex items-center gap-1 mt-1.5 pl-[36px]">
+      {timed && step.ph && (
+        <div className="flex items-center gap-2 mt-1.5 ml-[36px] bg-gold-soft rounded-lg px-2.5 py-1.5">
+          <span className="font-mono text-[10px] font-bold leading-none px-1 py-[2px] rounded-[4px] bg-gold text-paper shrink-0">pH</span>
+          <span className="flex-1 min-w-0 text-[12px] text-gold-2 leading-snug">pH test — on the To Do the cook logs a pH before moving past this step. Readings go to Food Safety › pH.</span>
+          <button type="button" onClick={() => onPatch({ ph: undefined })} aria-label="Remove pH test"
+            className="w-6 h-6 rounded-md grid place-items-center text-gold-2 hover:text-red-text shrink-0"><X size={12} /></button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-1 mt-1.5 pl-[36px]">
         {!phaseOpen && (
           <button type="button" onClick={() => setPhaseOpen(true)} className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-ink-3 hover:text-ink px-1.5 py-0.5 rounded">
             + phase
@@ -1276,6 +1332,12 @@ function MethodRow({ step, index, total, timed, phaseSuggestions, onPatch, onMov
         )}
         {timed && !waitOpen && index === total - 1 && (
           <span className="font-mono text-[10.5px] text-ink-3 px-1.5">last step — ends with the yield log</span>
+        )}
+        {timed && !step.ph && (
+          <button type="button" onClick={() => onPatch({ ph: true })} title="The cook must log a pH reading before moving past this step"
+            className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-gold-2 hover:text-ink px-1.5 py-0.5 rounded">
+            + pH test
+          </button>
         )}
         <span className="flex-1" />
         <button type="button" onClick={() => onMove(-1)} disabled={index === 0} aria-label="Move up"
@@ -1326,6 +1388,7 @@ function MethodEditor({ method, timed, onSave }: {
   }
   const remove = (i: number) => commit(draft.filter((_, j) => j !== i))
   const add = () => commit([...draft, { key: newStepKey(), text: `Step ${draft.length + 1}` }])
+  const addPh = () => commit([...draft, { key: newStepKey(), text: 'Test the pH', ph: true }])
   const phaseSuggestions = [...new Set(draft.map(s => s.phase).filter((x): x is string => !!x))]
 
   return (
@@ -1345,10 +1408,18 @@ function MethodEditor({ method, timed, onSave }: {
             ))}
           </ol>
         )}
-        <button type="button" onClick={add}
-          className="w-full flex items-center justify-center gap-2 py-3 bg-bg hover:bg-bg-2 text-[14px] font-semibold text-ink transition-colors">
-          <Plus size={16} /> Add step
-        </button>
+        <div className="flex">
+          <button type="button" onClick={add}
+            className="flex-1 flex items-center justify-center gap-2 py-3 bg-bg hover:bg-bg-2 text-[14px] font-semibold text-ink transition-colors">
+            <Plus size={16} /> Add step
+          </button>
+          {timed && (
+            <button type="button" onClick={addPh}
+              className="flex-1 flex items-center justify-center gap-2 py-3 bg-bg hover:bg-bg-2 text-[14px] font-semibold text-gold-2 border-l border-line transition-colors">
+              <Plus size={16} /> Add pH test
+            </button>
+          )}
+        </div>
       </div>
       {err && <div className="mt-2 text-[12px] text-red-text">{err} — not saved yet.</div>}
       {draft.length === 0 && (
@@ -2018,6 +2089,7 @@ export function RecipePanel({ recipeId, categories, onClose, onUpdated, revenueC
                   className="w-[22px] h-[22px] m-0 shrink-0 accent-[#09090b] disabled:opacity-60"
                 />
               </label>
+              <TargetPhField value={recipe.targetPh} canEdit={canFlagCooling} saving={saving} onSave={v => patchRecipe({ targetPh: v })} />
             </div>
           )}
 

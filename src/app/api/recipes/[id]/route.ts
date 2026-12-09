@@ -1,3 +1,4 @@
+import { cleanTarget } from '@/lib/food-safety/ph'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { fetchRecipeWithCost, resyncPrepRecipe, propagatePrepCostChanges } from '@/lib/recipeCosts'
@@ -33,7 +34,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   const body = await req.json()
   // The food-safety flag ("Cools after cooking") is a manager's call; the rest of the recipe is LEAD+.
-  try { await requireSession(body?.coolsAfterCooking !== undefined ? 'MANAGER' : 'LEAD') }
+  try { await requireSession(body?.coolsAfterCooking !== undefined || body?.targetPh !== undefined ? 'MANAGER' : 'LEAD') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
@@ -47,9 +48,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     method,
     prep,
     coolsAfterCooking,
+    targetPh,
   } = body
   if (coolsAfterCooking !== undefined && typeof coolsAfterCooking !== 'boolean') {
     return NextResponse.json({ error: 'coolsAfterCooking must be true or false' }, { status: 400 })
+  }
+  // Food safety: the pH a batch of this recipe must reach. null / '' = the default 4.6.
+  let targetPhData: number | null | undefined
+  if (targetPh !== undefined) {
+    const t = cleanTarget(targetPh)
+    if (!t.ok) return NextResponse.json({ error: t.error }, { status: 400 })
+    targetPhData = t.value
   }
 
   // Validate + normalize units when they're being changed.
@@ -129,6 +138,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       ...(stagesData     !== undefined ? { stages: stagesData } : {}),
       ...(methodData     !== undefined ? { method: methodData } : {}),
       ...(coolsAfterCooking !== undefined ? { coolsAfterCooking } : {}),
+      ...(targetPhData !== undefined ? { targetPh: targetPhData } : {}),
     },
   })
 
