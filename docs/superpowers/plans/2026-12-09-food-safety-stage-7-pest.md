@@ -64,37 +64,55 @@ the daily check), the Pest control row in `TodayDesktop` / `TodayPhone`.
 ## Tasks
 
 ### Task 1 — pure rules (TDD)
-- [ ] `food-safety-pest.test.ts`: `PEST_LINES` order; `lineNames` (renames merge, blanks fall back);
+- [x] `food-safety-pest.test.ts`: `PEST_LINES` order; `lineNames` (renames merge, blanks fall back);
   `cleanLineNames`; `cleanCheck` (all six exactly once, OK / ISSUE only, Issue needs note and action, photo
   kept only when the cleaner accepts it, too-long text refused); `checkState` (coming before 05:00, due after,
   done, not recorded for a past day, voided check ignored); `checkTag` / `checkSummary`; `answeredCount` /
   `finishLabel`; `cleanSighting` / `cleanSightingPatch`; `sightingTag`; `cleanVisit` (date shape, not in the
   future); `nextVisitTag`; `cleanPesticide`; `pestStatus`; `pestDayRows`.
-- [ ] Write `pest.ts`. Run → passes. Commit.
+- [x] Write `pest.ts`. Run → passes. Commit.
 
 ### Task 2 — schema + SQL (not applied)
-- [ ] Models + enum; `prisma generate`.
-- [ ] Hand-write `migration.sql` (CREATE only). **Stop and ask Joshua before `prisma db execute`.**
+- [x] Models + enum; `prisma generate`.
+- [x] Hand-write `migration.sql` (CREATE only). **Stop and ask Joshua before `prisma db execute`.**
 
 ### Task 3 — API
-- [ ] GET (scope, today's + last 7 days' checks with lines, 30 days of sightings, visits, next visit,
+- [x] GET (scope, today's + last 7 days' checks with lines, 30 days of sightings, visits, next visit,
   pesticides, line names). POST check (one transaction: check + six lines + a sighting per Issue; replay-safe;
   `ALREADY_DONE`; `TOO_OLD`). Sightings, visits, pesticides, settings as in Decisions. Every route
   `force-dynamic` + `requireSession`.
-- [ ] Commit.
+- [x] Commit.
 
 ### Task 4 — screens
-- [ ] `/food-safety/pest`: HubShell (Pest control tab), status line, legend, two columns ≥ 700 px:
+- [x] `/food-safety/pest`: HubShell (Pest control tab), status line, legend, two columns ≥ 700 px:
   Daily premises check · Sightings | Contractor visits · Pesticides on site. Sheets for a sighting (log / open /
   edit / add action / void), a visit (add / edit / void), a pesticide (add / edit / switch off), next visit,
   line names.
-- [ ] `/food-safety/pest/check`: the PestPhone board — six rows with 44 px OK / Issue, Issue opens note /
+- [x] `/food-safety/pest/check`: the PestPhone board — six rows with 44 px OK / Issue, Issue opens note /
   "What I did" / photo, Finish locked with "· N left", answers kept on the phone until sent; "+ Log a sighting".
-- [ ] Offline queues, `useAppRefresh`, toasts. Commit.
+- [x] Offline queues, `useAppRefresh`, toasts. Commit.
 
 ### Task 5 — verify
-- [ ] `npm test`, `npm run build` (new routes `ƒ`).
-- [ ] After Joshua's yes: apply SQL, `prisma migrate resolve --applied`.
-- [ ] Preview at 390, 820, 1440: a clean daily check, one with an Issue + photo, a sighting, a visit with a PDF
+- [x] `npm test`, `npm run build` (new routes `ƒ`).
+- [x] After Joshua's yes: apply SQL, `prisma migrate resolve --applied`.
+- [x] Preview at 390, 820, 1440: a clean daily check, one with an Issue + photo, a sighting, a visit with a PDF
   report. No clipped or spilling text. Screenshots. Clear the test rows (say so).
-- [ ] Push; PR against `main`. Not merged without Joshua's yes.
+- [x] Push; PR against `main`. Not merged without Joshua's yes.
+
+## Outcome (2026-12-09)
+
+Built as planned. Migration `20261213000000_fs_pest` applied to the live database with Joshua's yes (seven new
+tables, one enum, one partial unique index; nothing existing touched). Checked on screen against the live data at
+390, 820 and 1440 px: a clean daily check (then voided with a reason), a check with an Issue + photo (its sighting
+made in the same save), a sighting logged without an action and the action added later, a contractor visit with a
+PDF report (opens), a next visit date and a pesticide. Offline: a sighting saved with no signal waited on the
+phone and sent itself when signal came back. Server: second check for the day → 409 `ALREADY_DONE`, 26 h old →
+422 `TOO_OLD`, five lines → 400, a replayed `clientId` → the same row. No clipped or spilling text at any width; every
+button 44 px below 1024. All test rows were then deleted from the seven tables (they are empty). The two test files
+(a photo, a PDF) stay on UploadThing, unlinked.
+
+`npm test`: only the known `line-prep-queue` failure (same on `main`). `npm run build` passes; pest routes `ƒ`.
+
+Stage 5 was not merged when this finished: `pestDayRows(...)` in `pest.ts` is exported for its day builder (a
+`PEST` category after pH / Sanitizer). Fixed during the screen check: quick taps could drop an answer (stale state);
+saves now wait for the fresh list; sample text removed from the check form (it looked like an answer).
