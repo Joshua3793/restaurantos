@@ -4,8 +4,7 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { atLeast } from '@/lib/roles'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { pacificDate, pacificHHMM } from '@/lib/checklists/rules'
-import { parseCheckTimes, slotForReading, tempSlots } from '@/lib/alarms/rules'
-import { classifyEntry } from '@/lib/food-safety/honest'
+import { entryFlags } from '@/lib/food-safety/stamp'
 
 export const dynamic = 'force-dynamic'
 
@@ -113,10 +112,7 @@ export async function POST(req: NextRequest) {
     if (temp == null || temp === '' || Number.isNaN(Number(temp))) {
       return NextResponse.json({ error: 'temp must be a number' }, { status: 400 })
     }
-    const unit = await prisma.tempUnit.findUnique({
-      where: { id: String(unitId) },
-      select: { id: true, name: true, checkTimes: true, safeMin: true, safeMax: true },
-    })
+    const unit = await prisma.tempUnit.findUnique({ where: { id: String(unitId) }, select: { id: true } })
     if (!unit) return NextResponse.json({ error: 'That unit no longer exists' }, { status: 404 })
 
     const now = new Date()
@@ -145,22 +141,7 @@ export async function POST(req: NextRequest) {
       fields = { time: time || pacificHHMM(now), logDate: logDate || pacificDate(now) }
     }
 
-    // Which check does it answer? Only live readings of that day count, and a
-    // re-check right after an out-of-range reading is about the problem, not the next round.
-    const dayReadings = (await prisma.tempReading.findMany({
-      where: { unitId: unit.id, logDate: fields.logDate, voidedAt: null },
-      select: { time: true, temp: true },
-    })).map(r => ({ time: r.time, temp: Number(r.temp) })).sort((a, b) => a.time.localeCompare(b.time))
-    const safeMin = unit.safeMin == null ? null : Number(unit.safeMin)
-    const safeMax = unit.safeMax == null ? null : Number(unit.safeMax)
-    const slots = tempSlots(
-      { id: unit.id, name: unit.name, checkTimes: parseCheckTimes(unit.checkTimes) ?? [], safeMin, safeMax },
-      dayReadings, fields.logDate,
-    )
-    const prev = dayReadings[dayReadings.length - 1]
-    const prevOut = !!prev && ((safeMin != null && prev.temp < safeMin) || (safeMax != null && prev.temp > safeMax))
-    const slot = slotForReading(slots, takenMs, { recheck: prevOut })
-    const flags = classifyEntry({ slotDueMs: slot?.dueMs ?? null, takenMs, receivedMs: now.getTime() })
+    const flags = await entryFlags(prisma, { unitId: unit.id, logDate: fields.logDate, takenMs, receivedMs: now.getTime() })
 
     const data = {
       unitId: unit.id,
@@ -169,7 +150,6 @@ export async function POST(req: NextRequest) {
       recordedBy: recordedBy || user.name || user.email || null,
       note: typeof note === 'string' && note.trim() ? note.trim().slice(0, NOTE_MAX) : null,
       takenAt: takenAtStored,
-      slotAt: slot?.at ?? null,
       ...flags,
     }
     const id = typeof clientId === 'string' && CLIENT_ID.test(clientId) ? clientId : null

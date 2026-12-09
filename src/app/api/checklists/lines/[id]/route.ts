@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
+import { entryFlags } from '@/lib/food-safety/stamp'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
@@ -105,6 +106,11 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
       ? liveOld?.id ?? (typeof rawTakenAt === 'string' && !Number.isNaN(takenMs) ? replayReadingId(line.id, rawTakenAt) : randomUUID())
       : null
 
+    // A first answer is stamped by the same rule as the Temps page: which check it answers, late, sent late.
+    const stamp = readingId && !liveOld
+      ? await entryFlags(prisma, { unitId: line.tempUnitId!, logDate: line.run.businessDate, takenMs: now.getTime(), receivedMs: Date.now() })
+      : null
+
     // Tags + flag routes must exist before the transaction opens (it seeds them on first use).
     await ensureInboxSeeded()
 
@@ -146,6 +152,9 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
               time: pacificHHMM(now),
               temp: data.value!,
               recordedBy: who.name,
+              // The phone's word for when it was answered, when it sent one (a replayed, queued answer).
+              takenAt: typeof rawTakenAt === 'string' && !Number.isNaN(takenMs) ? now : null,
+              ...(stamp ?? {}),
             },
             update: {},
           })

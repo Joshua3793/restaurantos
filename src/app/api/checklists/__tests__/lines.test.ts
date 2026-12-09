@@ -69,6 +69,10 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/inbox/tags', () => ({
   ensureInboxSeeded: () => ensureInboxSeeded(),
 }))
+const entryFlags = vi.fn(async (_db: unknown, _i: unknown) => ({ slotAt: null as string | null, late: false, sentLate: false }))
+vi.mock('@/lib/food-safety/stamp', () => ({
+  entryFlags: (db: unknown, i: unknown) => entryFlags(db, i),
+}))
 vi.mock('@/lib/rc-scope', () => ({
   assertRcWritable: (...a: unknown[]) => assertRcWritable(...(a as [])),
 }))
@@ -235,6 +239,14 @@ describe('PUT /api/checklists/lines/[id]', () => {
     expect(update).toEqual({})   // a replayed save finds the row it made and leaves it alone
     expect(lineUpdate.mock.calls[0][0].data).toMatchObject({ status: 'DONE', value: 3.5, tempReadingId: where.id })
     expect(readingDelete).not.toHaveBeenCalled()
+  })
+
+  it('a first TEMP answer is stamped late / sent late by the same rule as the Temps page', async () => {
+    lineFindUnique.mockResolvedValue(tempLine())
+    entryFlags.mockResolvedValueOnce({ slotAt: '08:00', late: true, sentLate: false })
+    await call({ action: 'value', raw: '3.5' })
+    expect(entryFlags.mock.calls[0][1]).toMatchObject({ unitId: 'u1', logDate: '2026-10-29' })
+    expect((readingUpsert.mock.calls[0][0] as { create: Record<string, unknown> }).create).toMatchObject({ slotAt: '08:00', late: true, sentLate: false })
   })
 
   it('re-answering a TEMP line keeps the original: the reading is edited, with an edit row', async () => {

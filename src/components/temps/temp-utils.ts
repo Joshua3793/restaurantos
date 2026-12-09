@@ -328,7 +328,8 @@ export function computeUnitSeries(
   unit: { id: string; name: string; type: TempType; safeMin: number | null; safeMax: number | null },
 ): UnitSeries {
   const rows = history
-    .filter(r => r.unitId === unit.id)
+    // A voided reading stays in the list (struck through) but never in a chart or its stats.
+    .filter(r => r.unitId === unit.id && !r.voidedAt)
     .sort((a, b) => (a.logDate === b.logDate ? a.time.localeCompare(b.time) : a.logDate.localeCompare(b.logDate)))
 
   const points: UnitSeriesPoint[] = rows.map(r => ({
