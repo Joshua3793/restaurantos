@@ -362,6 +362,7 @@ export function computeUnitSeries(
 export function exportTempByEquipmentCSV(history: HistoryReading[], filename?: string) {
   const byUnit = new Map<string, { unit: HistoryReading['unit']; rows: HistoryReading[] }>()
   history.forEach(r => {
+    if (r.voidedAt) return   // voided readings are in the by-day export, never in a unit's figures
     const g = byUnit.get(r.unitId) ?? { unit: r.unit, rows: [] }
     g.rows.push(r)
     byUnit.set(r.unitId, g)
