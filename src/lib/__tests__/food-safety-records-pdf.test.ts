@@ -94,15 +94,17 @@ describe('rendering', () => {
       attachments: [
         { section: 'Food Safety Plan, version 4', title: 'Food Safety Plan', covers: 'Effective 26 Nov 2025', text: 'Our plan, written in the app.' },
         { section: 'Health permit', title: 'Health permit', covers: 'On file', error: 'The file could not be fetched.' },
+        { section: 'Sanitation Plan', title: 'Sanitation Plan', covers: 'Not on file', missing: true },
       ],
       sheets: [{ section: 'Fridge and freezer logs', covers: '90 days', sheet: sheet(5) }],
       fonts,
     })
-    expect(pages).toBe(4)
+    expect(pages).toBe(5)
     const text = await textOf(bytes)
     expect(text).toContain('Inspection pack · 9 September – 8 December 2026')
     expect(text).toContain('Contents')
-    expect(text).toMatch(/Fridge and freezer logs\s+90 days\s+4/)
+    expect(text).toMatch(/Fridge and freezer logs\s+90 days\s+5/)
     expect(text).toContain('Not added:')
+    expect(text).toContain('Not on file: there is no sanitation plan in Documents.')
   }, 20_000)
 })

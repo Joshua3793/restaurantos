@@ -43,6 +43,8 @@ export interface PackAttachment {
   text?: string
   /** Why it could not be added; printed on its own page, never skipped. */
   error?: string
+  /** Nothing of this kind is in Documents at all; its page says so. */
+  missing?: boolean
 }
 
 // ── page geometry (points; the boards are 816 px = 8.5 in) ───────────────────
@@ -380,6 +382,7 @@ export async function renderPack(o: {
       w.newPage()
       w.title(a.title, null)
       if (a.text && !a.error) w.paragraph(undefined, a.text, 9, 4)
+      else if (a.missing) w.paragraph('Not on file:', `there is no ${a.section.toLowerCase()} in Documents.`, 9, 4)
       else w.paragraph('Not added:', `${a.error ?? 'No file on record.'} It is on file in Documents and can be shown on screen.`, 9, 4)
     }
     contents.push({ section: a.section, covers: a.covers, page: start })

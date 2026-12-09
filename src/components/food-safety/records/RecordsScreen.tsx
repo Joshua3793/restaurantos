@@ -11,7 +11,7 @@ import { atLeast } from '@/lib/roles'
 import { useUser } from '@/contexts/UserContext'
 import { addDays } from '@/lib/food-safety/points'
 import {
-  EXPORT_PARTS, exportEstimate, monthLabel, rangeLabel, wdDm, type CalendarCell, type ExportPart, type WeekRow,
+  EXPORT_PARTS, exportEstimate, monthLabel, weekStartOf, rangeLabel, wdDm, type CalendarCell, type ExportPart, type WeekRow,
 } from '@/lib/food-safety/records'
 import { HubShell } from '@/components/food-safety/HubShell'
 import { FS_META } from '@/components/food-safety/CategoryCard'
@@ -21,7 +21,7 @@ import { BTN, BTN_DARK } from '@/components/food-safety/day/DayStrip'
 import { Toast } from '@/components/food-safety/day/TodayBits'
 import { useRecords, type RecordsData } from './use-records'
 
-const CARD = 'bg-paper border border-line rounded-lg max-[600px]:rounded-xl overflow-hidden'
+const CARD = 'fs-card bg-paper border border-line rounded-lg max-[600px]:rounded-xl overflow-hidden'
 const HEAD = 'flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-[18px] max-[600px]:px-3.5 py-[13px]'
 const TITLE = 'm-0 text-[14.5px] leading-[1.3] font-semibold tracking-[-0.015em] text-ink'
 const LABEL = 'font-mono text-[10.5px] tracking-[0.08em] uppercase text-ink-3'
@@ -51,7 +51,7 @@ export function RecordsScreen() {
         title="Records & export"
         kitchen={store.kitchenName}
         actions={manager && packHref ? <a href={packHref} className={`${BTN} ${BTN_DARK}`}>{ARROW} Inspection pack</a> : undefined}
-        status={!lead ? 'Records are for leads and managers.' : d ? <Status bits={d.status} /> : null}
+        status={role && !lead ? 'Records are for leads and managers.' : d ? <Status bits={d.status} /> : null}
       >
         {lead && store.error && !d && (
           <div className={`${CARD} mt-4 px-[18px] py-3.5 text-[14px] text-ink-3`}>{store.error}</div>
@@ -128,7 +128,9 @@ const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 function Calendar({ data }: { data: RecordsData }) {
   // The API's cells start on the Monday of the 1st's week (the board shows 30 NOV).
-  const grid: (CalendarCell | null)[] = [...data.cells]
+  // Like the board: the grid stops at the end of this week (no empty weeks ahead).
+  const stop = addDays(weekStartOf(data.today), 6)
+  const grid: (CalendarCell | null)[] = data.cells.filter(c => c.date <= stop)
   while (grid.length % 7) grid.push(null)
   return (
     <div className="grid grid-cols-7 gap-2 px-[18px] pb-[18px]">
@@ -226,7 +228,7 @@ function ExportCard({ data, kitchens, onSent }: {
 
   const valid = parts.length > 0 && !!from && !!to && from <= to && to <= data.today
   const q = { parts: parts.join(','), from, to, rcId }
-  const estimate = valid ? exportEstimate(parts, from, to, data.units) : parts.length === 0 ? 'Pick at least one log' : 'Pick a From and a To date, To not after today'
+  const estimate = valid ? exportEstimate(parts, from, to, data.slots) : parts.length === 0 ? 'Pick at least one log' : 'Pick a From and a To date, To not after today'
 
   const send = async () => {
     setSending(true)

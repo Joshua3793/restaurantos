@@ -59,7 +59,8 @@ export interface RangeData {
   points: (Omit<DayPoint, 'readings' | 'weekDates' | 'lastReading'> & { readings: RangePointReading[] })[]
   batches: CoolingBatchView[]
   ph: { batches: PhBatchView[]; meter: PhMeterCheckView[] }
-  pest: { checks: PestCheckView[]; sightings: SightingView[]; visits: VisitView[]; nextVisit: string | null }
+  /** `firstCheck`: the day of the first daily check ever logged here (the log's start in the app); null = none yet. */
+  pest: { checks: PestCheckView[]; sightings: SightingView[]; visits: VisitView[]; nextVisit: string | null; firstCheck?: string | null }
   signoffs: SignoffView[]
   verifications: WeekVerification[]
 }
@@ -590,7 +591,11 @@ export function phSheet(d: RangeData): LogSheet {
 export function pestSheet(d: RangeData): LogSheet {
   const notes = new Notes()
   const rows: Cell[][] = []
-  for (const date of daysBetween(d.from, d.to)) {
+  // Days before the daily check started in the app are not "Not recorded":
+  // there was no log to record them in. Said once, in a line, never hidden.
+  const first = d.pest.firstCheck === undefined ? d.from : d.pest.firstCheck
+  const start = first && first > d.from ? first : d.from
+  for (const date of first ? daysBetween(start, d.to) : []) {
     const all = d.pest.checks.filter(x => x.logDate === date)
     const check = liveCheck(all, date)
     for (const v of all.filter(x => x.voidedAt)) {
@@ -618,6 +623,11 @@ export function pestSheet(d: RangeData): LogSheet {
   const lineCols: Column[] = PEST_LINES.map(l => ({ label: SHORT[l.key] ?? l.label, w: 7.5, keep: true }))
   const blocks: Block[] = [
     { kind: 'line', lead: 'Limit:', text: 'no signs of pests' },
+    ...(!first
+      ? [{ kind: 'line' as const, lead: 'Started:', text: 'no daily check has been logged in the app yet.' }]
+      : first > d.from
+        ? [{ kind: 'line' as const, lead: 'Started:', text: `the daily check was first logged in the app on ${shortDate(first)} ${first.slice(0, 4)}. Days before that are not shown.` }]
+        : []),
     {
       kind: 'table',
       table: {
@@ -734,7 +744,8 @@ export function daysSheet(d: RangeData, days: DayLine[]): LogSheet {
 /**
  * How many readings (checks, batches) each log has in the week starting
  * `weekStart`, and how many of them were out. Live rows only, generated
- * readings treated by `policy`. Logs with nothing set up are left out.
+ * readings treated by `policy`. Fridges, hot holding, dishwasher and sanitizer
+ * are left out when no unit or point of that kind exists.
  */
 export function weekCounts(d: RangeData, weekStart: string, policy: GeneratedPolicy = RECORDS_POLICY.generated): Partial<Record<LogKey, WeekCount>> {
   const end = addDays(weekStart, 6)
@@ -759,11 +770,13 @@ export function weekCounts(d: RangeData, weekStart: string, policy: GeneratedPol
       add(key, (r.limitMin != null && r.value < r.limitMin) || (r.limitMax != null && r.value > r.limitMax))
     }
   }
+  // Cooling, pH and pest need no set-up: always listed, even at 0.
+  out.COOLING ??= { n: 0, out: 0 }
+  out.PH ??= { n: 0, out: 0 }
   for (const b of d.batches) {
     if (!inWeek(pacificDay(b.startedAt))) continue
     add('COOLING', !!batchState(coolLike(b), d.nowMs).missed)
   }
-  if (d.ph.batches.length) out.PH ??= { n: 0, out: 0 }
   for (const b of d.ph.batches) for (const r of live(b.readings)) if (inWeek(r.logDate)) add('PH', r.ph > r.targetPh)
   out.PEST ??= { n: 0, out: 0 }
   for (const ch of live(d.pest.checks)) if (inWeek(ch.logDate)) add('PEST', ch.lines.some(l => l.result === 'ISSUE'))
@@ -783,7 +796,18 @@ export function buildSheets(d: RangeData, parts: ExportPart[], days: DayLine[], 
   if (has('PH')) out.push(phSheet(d))
   if (has('PEST')) out.push(pestSheet(d))
   if (has('DAYS')) out.push(daysSheet(d, days))
-  return out.filter((s): s is LogSheet => !!s)
+  return out.filter((s): s is LogSheet => !!s).map(withEmptyRows)
+}
+
+/** A table with no rows says so in a line under its header, never prints as a bare header. */
+export const EMPTY_TABLE = 'No readings in this period'
+function withEmptyRows(s: LogSheet): LogSheet {
+  return {
+    ...s,
+    blocks: s.blocks.flatMap((b): Block[] =>
+      b.kind === 'table' && b.table.rows.length === 0 ? [b, { kind: 'line', text: `${EMPTY_TABLE}.` }] : [b],
+    ),
+  }
 }
 
 /** The line every sheet ends with. */

@@ -261,15 +261,22 @@ export function recordsStatus(cells: CalendarCell[], weekOpen: number): StatusBi
 
 // ── export ───────────────────────────────────────────────────────────────────
 
-/** Rough pages a part takes per day, from the boards (a fridge unit ~ 20 rows a page). */
-const PAGES_PER_DAY: Record<ExportPart, number> = {
-  FRIDGES: 0.1, HOT: 0.06, COOLING: 0.03, DISHWASHER: 0.03, SANITIZER: 0.03, PH: 0.03, PEST: 0.03, DAYS: 0.03,
+/** Rows that fit on one PDF page (US Letter, the sheets' 8.5 pt rows). */
+const ROWS_PER_PAGE = 32
+/** Rough rows a part prints per day when it has no units of its own to count. */
+const ROWS_PER_DAY: Record<Exclude<ExportPart, 'FRIDGES' | 'HOT'>, number> = {
+  COOLING: 1, DISHWASHER: 2, SANITIZER: 2, PH: 1, PEST: 1, DAYS: 1,
 }
 
-/** "3 LOGS · 30 DAYS · ABOUT 9 PAGES · GAPS PRINT AS “NOT RECORDED”" */
-export function exportEstimate(parts: ExportPart[], from: string, to: string, units = 1): string {
+/**
+ * "3 LOGS · 30 DAYS · ABOUT 9 PAGES · GAPS PRINT AS “NOT RECORDED”".
+ * `slots` = check slots a day across the fridge/freezer units and the hot units
+ * (a temperature sheet prints one row per slot); each sheet starts a new page.
+ */
+export function exportEstimate(parts: ExportPart[], from: string, to: string, slots: { fridges: number; hot: number } = { fridges: 2, hot: 2 }): string {
   const days = from <= to ? dayCount(from, to) : 0
-  const pages = Math.max(1, Math.round(parts.reduce((s, p) => s + PAGES_PER_DAY[p] * days * (p === 'FRIDGES' || p === 'HOT' ? Math.max(1, units) : 1), 0)) + (parts.length ? 0 : 0))
+  const rows = (p: ExportPart) => (p === 'FRIDGES' ? slots.fridges : p === 'HOT' ? slots.hot : ROWS_PER_DAY[p]) * days
+  const pages = Math.max(1, parts.reduce((s, p) => s + Math.max(1, Math.ceil(rows(p) / ROWS_PER_PAGE)), 0))
   const n = parts.length
   return `${n} ${n === 1 ? 'LOG' : 'LOGS'} · ${days} ${days === 1 ? 'DAY' : 'DAYS'} · ABOUT ${pages} ${pages === 1 ? 'PAGE' : 'PAGES'} · GAPS PRINT AS “NOT RECORDED”`
 }

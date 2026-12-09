@@ -60,7 +60,11 @@ export async function GET(req: NextRequest) {
         status: recordsStatus(monthCells, lastWeekOpen),
         weekRows: rows,
         weekSummary: weekSummary(rows),
-        units: d.units.length,
+        // Check slots a day, for the export's page estimate.
+        slots: {
+          fridges: d.units.filter(u => u.type !== 'HOT').reduce((n, u) => n + Math.max(1, u.checkTimes.length), 0),
+          hot: d.units.filter(u => u.type === 'HOT').reduce((n, u) => n + Math.max(1, u.checkTimes.length), 0),
+        },
       },
       { headers: { 'Cache-Control': 'no-store' } },
     )

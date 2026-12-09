@@ -115,6 +115,11 @@ export async function loadRange(rcId: string | null, from: string, to: string, t
     rcId ? prisma.fsDaySignoff.findMany({ where: { revenueCenterId: rcId, date: { gte: from, lte: to } }, orderBy: { date: 'asc' } }) : Promise.resolve([]),
     loadVerifications(rcId, from, to),
   ])
+  const firstPest = await prisma.pestCheck.findFirst({
+    where: { ...(rcIds ? { revenueCenterId: { in: rcIds } } : {}), voidedAt: null },
+    orderBy: { logDate: 'asc' },
+    select: { logDate: true },
+  })
 
   const units: RangeData['units'] = unitRows.map(u => ({
     id: u.id,
@@ -176,6 +181,7 @@ export async function loadRange(rcId: string | null, from: string, to: string, t
       sightings: sightings.map(sightingOut),
       visits: visits.map(visitOut),
       nextVisit: pestSettings.nextVisitDate,
+      firstCheck: firstPest?.logDate ?? null,
     },
     signoffs: signoffRows.map(serializeSignoff),
     verifications,

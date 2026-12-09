@@ -81,7 +81,7 @@ const DOC_SECTIONS: { kind: 'FOOD_SAFETY_PLAN' | 'SANITATION_PLAN' | 'PERMIT' | 
   { kind: 'FOOD_SAFETY_PLAN', section: 'Food Safety Plan' },
   { kind: 'SANITATION_PLAN', section: 'Sanitation Plan' },
   { kind: 'PERMIT', section: 'Health permit' },
-  { kind: 'CERTIFICATE', section: 'Certificate' },
+  { kind: 'CERTIFICATE', section: 'Certificates' },
 ]
 
 /** Cover → current plans → permit and certificates → every log for the last 90 days → day sheets. */
@@ -98,8 +98,12 @@ export async function buildPack(o: { rcId: string | null; today: string; by: { n
       select: { kind: true, title: true, number: true, versions: { orderBy: { versionNo: 'desc' }, take: 1, select: { fileUrl: true, fileName: true, body: true, effectiveOn: true, expiresOn: true, versionNo: true } } },
     }),
   ])
-  const ordered = DOC_SECTIONS.flatMap(s => docs.filter(x => x.kind === s.kind).map(x => ({ section: s.section, doc: x })))
-  const attachments = await Promise.all(ordered.map(x => attachmentOf(x.section, x.doc)))
+  // A kind with nothing in Documents gets its own "Not on file" page: never a silent gap.
+  const attachments = (await Promise.all(DOC_SECTIONS.map(async s => {
+    const mine = docs.filter(x => x.kind === s.kind)
+    if (mine.length === 0) return [{ section: s.section, title: s.section, covers: 'Not on file', missing: true } as PackAttachment]
+    return Promise.all(mine.map(x => attachmentOf(s.section, x)))
+  }))).flat()
   const parts = EXPORT_PARTS.map(p => p.key)
   const sheets: LogSheet[] = buildSheets(d, parts, dayLines(d))
   const covers = periodLabel(from, to)

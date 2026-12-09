@@ -16,7 +16,7 @@ export interface RecordsData {
   status: StatusBit[]
   weekRows: WeekRow[]
   weekSummary: { tone: 'due' | 'good'; text: string }
-  units: number
+  slots: { fridges: number; hot: number }
 }
 
 export function useRecords(week: string | null) {

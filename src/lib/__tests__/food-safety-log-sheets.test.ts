@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildSheets, coolingSheet, weekCounts, dishSanSheet, pestSheet, phGaps, phSheet, tempSheet, weeksIn, NOT_RECORDED, OUT, ISSUE,
+  buildSheets, coolingSheet, weekCounts, EMPTY_TABLE, dishSanSheet, pestSheet, phGaps, phSheet, tempSheet, weeksIn, NOT_RECORDED, OUT, ISSUE,
   type Cell, type LogSheet, type RangeData, type RangeTempReading, type Table,
 } from '@/lib/food-safety/log-sheets'
 import type { PhBatchView } from '@/lib/food-safety/ph-view'
@@ -214,10 +214,33 @@ describe('weekCounts', () => {
     expect(c.FRIDGES).toEqual({ n: 2, out: 1 })
     expect(c.PEST).toEqual({ n: 2, out: 1 })
   })
-  it('leaves out logs with nothing set up', () => {
+  it('leaves out units and points never set up; cooling, pH and pest always count', () => {
     const c = weekCounts(d, '2026-11-02')
     expect(c.HOT).toBeUndefined()
-    expect(c.PH).toBeUndefined()
     expect(c.DISHWASHER).toBeUndefined()
+    expect(c.PH).toEqual({ n: 0, out: 0 })
+    expect(c.COOLING).toEqual({ n: 0, out: 0 })
+  })
+})
+
+describe('pest log start and empty tables', () => {
+  const check = (date: string) => ({ id: `p${date}`, revenueCenterId: 'rc', logDate: date, time: '09:00', doneByName: 'A B', sentLate: false, voidedAt: null, voidedByName: null, voidReason: null, lines: [] })
+  it('starts the daily rows at the first check ever logged, and says so', () => {
+    const d = range({ pest: { checks: [check('2026-11-02')], sightings: [], visits: [], nextVisit: null, firstCheck: '2026-11-02' } })
+    const s = pestSheet(d)
+    const dates = firstTable(s).rows.map(r => r[0].text)
+    expect(dates).toEqual(['Mon 2 Nov', 'Tue 3 Nov'])
+    expect(firstTable(s).rows[1][1].text).toBe(NOT_RECORDED)
+    expect(s.blocks.some(b => b.kind === 'line' && b.lead === 'Started:' && b.text.includes('Mon 2 Nov 2026'))).toBe(true)
+  })
+  it('no check ever logged: no Not recorded rows, one line', () => {
+    const s = pestSheet(range({ pest: { checks: [], sightings: [], visits: [], nextVisit: null, firstCheck: null } }))
+    expect(firstTable(s).rows).toEqual([])
+    expect(s.blocks.some(b => b.kind === 'line' && b.text.includes('no daily check has been logged'))).toBe(true)
+  })
+  it('an empty table gets a line under it', () => {
+    const [s] = buildSheets(range({ pest: { checks: [], sightings: [], visits: [], nextVisit: null, firstCheck: null } }), ['PEST'], [])
+    const i = s.blocks.findIndex(b => b.kind === 'table' && b.table.rows.length === 0)
+    expect(s.blocks[i + 1]).toEqual({ kind: 'line', text: `${EMPTY_TABLE}.` })
   })
 })
