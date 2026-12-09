@@ -14,6 +14,7 @@ import {
 import type { DueBoard, UnitDue } from '@/lib/temps/due'
 import { GroupSection, DueHeadline, DuePill, SlotChips, clock, dueTone } from './DueBits'
 import { TempEquipmentView } from './TempEquipmentView'
+import { HonestyPills, HonestyNotes, ReadingActions } from './HistoryBits'
 import { useHydrated } from '@/lib/use-hydrated'
 
 type SheetState =
@@ -48,6 +49,9 @@ export interface TempMobileProps {
   setHistFrom: (v: string) => void
   histTo: string
   setHistTo: (v: string) => void
+  /** MANAGER+: History also lists voided readings. */
+  showVoided: boolean
+  setShowVoided: (v: boolean) => void
 }
 
 export function TempMobile(p: TempMobileProps) {
@@ -158,6 +162,11 @@ export function TempMobile(p: TempMobileProps) {
             histTo={p.histTo}
             setHistTo={p.setHistTo}
             ensureHistory={p.ensureHistory}
+            canManage={p.canManage}
+            canRemove={p.canRemove}
+            ask={handlers.askReason}
+            showVoided={p.showVoided}
+            setShowVoided={p.setShowVoided}
           />
         )}
       </Sheet>
@@ -392,8 +401,8 @@ function LogBody({ u, readings, handlers, canRemove, onClose }: {
                   {r.pending && <CloudOff size={11} aria-label="Waiting to send" />}
                   {canRemove && (
                     <button
-                      onClick={() => setConfirmId(r.id)}
-                      aria-label="Delete this reading"
+                      onClick={() => (r.pending ? setConfirmId(r.id) : handlers.removeReading(r.id, u.id))}
+                      aria-label={r.pending ? 'Discard this unsent reading' : 'Void reading'}
                       className="-my-1.5 -mr-1.5 w-7 h-7 opacity-60 grid place-items-center"
                     >
                       <X size={12} />
@@ -409,7 +418,7 @@ function LogBody({ u, readings, handlers, canRemove, onClose }: {
             return (
               <div className="rounded-xl border border-[#fca5a5] bg-red-soft px-3.5 py-3 mb-3.5 flex flex-col gap-2.5">
                 <span className="text-[14px] font-semibold text-red-text">
-                  Delete this reading? {r.time} · {fmtTemp(r.temp)}°C
+                  Discard this unsent reading? {r.time} · {fmtTemp(r.temp)}°C
                 </span>
                 <div className="flex gap-2">
                   <button
@@ -417,7 +426,7 @@ function LogBody({ u, readings, handlers, canRemove, onClose }: {
                     disabled={removing}
                     className="flex-1 h-11 rounded-[10px] bg-red text-white text-[14px] font-semibold disabled:opacity-60"
                   >
-                    {removing ? 'Deleting…' : 'Delete'}
+                    {removing ? 'Discarding…' : 'Discard'}
                   </button>
                   <button
                     onClick={() => setConfirmId(null)}
@@ -534,7 +543,13 @@ function AddUnitBody({ initialType, rcLabel, onAdd }: { initialType: TempType; r
 function HistoryBody({
   units, history, loading, today, onExport, histView, setHistView,
   histRange, setHistRange, histFrom, setHistFrom, histTo, setHistTo, ensureHistory,
+  canManage, canRemove, ask, showVoided, setShowVoided,
 }: {
+  canManage: boolean
+  canRemove: boolean
+  ask: TempHandlers['askReason']
+  showVoided: boolean
+  setShowVoided: (v: boolean) => void
   units: TempUnit[]
   history: HistoryReading[]
   loading: boolean
@@ -618,9 +633,17 @@ function HistoryBody({
         </div>
       )}
 
-      <button onClick={onExport} className="inline-flex items-center gap-2 my-3 text-[13px] font-semibold text-ink-2 bg-bg-2 rounded-[10px] px-3.5 py-2.5 tracking-[-0.01em]">
-        <Download size={16} className="text-ink-3" /> Export to Excel (.csv)
-      </button>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 my-3">
+        <button onClick={onExport} className="inline-flex items-center gap-2 text-[13px] font-semibold text-ink-2 bg-bg-2 rounded-[10px] px-3.5 py-2.5 tracking-[-0.01em]">
+          <Download size={16} className="text-ink-3" /> Export to Excel (.csv)
+        </button>
+        {canManage && (
+          <label className="inline-flex items-center gap-2 min-h-[40px] text-[13px] text-ink-2 select-none">
+            <input type="checkbox" checked={showVoided} onChange={e => setShowVoided(e.target.checked)} className="w-[18px] h-[18px] accent-[#09090b]" />
+            Show voided
+          </label>
+        )}
+      </div>
 
       {histView === 'equipment' ? (
         loading ? (
@@ -637,7 +660,7 @@ function HistoryBody({
       ) : (
         dates.map(date => {
           const rows = [...byDay[date]].sort((a, b) => a.time.localeCompare(b.time))
-          const flags = rows.filter(r => isSafe(r.unit, r.temp) === false).length
+          const flags = rows.filter(r => !r.voidedAt && isSafe(r.unit, r.temp) === false).length
           return (
             <div key={date} className="mt-[18px]">
               <div className="flex justify-between items-center mb-2 font-mono text-[10px] uppercase tracking-[0.04em]">
@@ -648,15 +671,24 @@ function HistoryBody({
                 {rows.map((r, i) => (
                   <div key={r.id} className={`flex flex-wrap items-center gap-x-2.5 px-3 py-[11px] ${i < rows.length - 1 ? 'border-b border-dashed border-line' : ''}`}>
                     <span className="w-[7px] h-[7px] rounded-full shrink-0" style={{ background: TEMP_TYPES[r.unit.type].color }} />
-                    <span className="flex-1 text-[13.5px] font-medium tracking-[-0.01em] truncate">{r.unit.name}</span>
-                    <span className="font-mono text-[11px] text-ink-3">{r.time}</span>
-                    <span className="font-mono text-[13.5px] font-semibold tracking-[-0.01em] w-14 text-right" style={{ color: isSafe(r.unit, r.temp) === false ? '#991b1b' : '#09090b' }}>
+                    <span className={`flex-1 min-w-0 text-[13.5px] font-medium tracking-[-0.01em] break-words ${r.voidedAt ? 'line-through text-ink-4' : ''}`}>{r.unit.name}</span>
+                    <span className={`font-mono text-[11px] text-ink-3 ${r.voidedAt ? 'line-through' : ''}`}>{r.time}</span>
+                    <span className={`font-mono text-[13.5px] font-semibold tracking-[-0.01em] w-14 text-right ${r.voidedAt ? 'line-through' : ''}`} style={{ color: r.voidedAt ? '#a1a1aa' : isSafe(r.unit, r.temp) === false ? '#991b1b' : '#09090b' }}>
                       {fmtTemp(r.temp)}°C
                     </span>
-                    <span className={`font-mono text-[10px] px-2 py-0.5 rounded-full font-medium uppercase ${isSafe(r.unit, r.temp) === false ? 'bg-red-soft text-red-text' : 'bg-green-soft text-green-text'}`}>
-                      {isSafe(r.unit, r.temp) === false ? 'OUT' : 'OK'}
-                    </span>
-                    {r.note && <span className="basis-full pl-[17px] mt-1 text-[12px] text-ink-3">Action: {r.note}</span>}
+                    {!r.voidedAt && (
+                      <span className={`font-mono text-[10px] px-2 py-0.5 rounded-full font-medium uppercase ${isSafe(r.unit, r.temp) === false ? 'bg-red-soft text-red-text' : 'bg-green-soft text-green-text'}`}>
+                        {isSafe(r.unit, r.temp) === false ? 'OUT' : 'OK'}
+                      </span>
+                    )}
+                    {r.note && <span className="basis-full pl-[17px] mt-1 text-[12px] text-ink-3 break-words">Action: {r.note}</span>}
+                    {(r.late || r.sentLate || r.voidedAt || !!r.edits?.length) && (
+                      <div className="basis-full pl-[17px] mt-1.5 flex flex-col gap-1">
+                        <HonestyPills r={r} />
+                        <HonestyNotes r={r} />
+                      </div>
+                    )}
+                    <ReadingActions r={r} canEdit={canManage} canVoid={canRemove} ask={ask} className="basis-full pl-[17px] mt-1" />
                   </div>
                 ))}
               </div>

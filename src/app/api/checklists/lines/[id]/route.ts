@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
+import { entryFlags } from '@/lib/food-safety/stamp'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
@@ -92,10 +93,22 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
     const oldReadingId = line.tempReadingId ?? siblings.find(s => s.tempReadingId)?.tempReadingId ?? null
     const siblingHeldReading = siblings.some(s => s.tempReadingId)
     const newReading = logsTemp && data.value != null
-    // Existing reading is replaced in place; a first answer gets a fresh id we can store on the line
-    // (a replayed one gets the id its job + moment always give, so a double replay can't make two rows).
+    // The Temps log is a food-safety record: a reading is never overwritten or deleted from here.
+    // A re-answer edits the live reading (the old value is kept in an edit row); an untick voids it.
+    // A reading someone already voided in Temps is left alone, and a re-answer logs a new one.
+    const oldReading = oldReadingId
+      ? await prisma.tempReading.findUnique({ where: { id: oldReadingId }, select: { id: true, temp: true, voidedAt: true } })
+      : null
+    const liveOld = oldReading && !oldReading.voidedAt ? oldReading : null
+    // A first answer gets a fresh id we can store on the line (a replayed one gets the id its
+    // job + moment always give, so a double replay can't make two rows).
     const readingId = newReading
-      ? oldReadingId ?? (typeof rawTakenAt === 'string' && !Number.isNaN(takenMs) ? replayReadingId(line.id, rawTakenAt) : randomUUID())
+      ? liveOld?.id ?? (typeof rawTakenAt === 'string' && !Number.isNaN(takenMs) ? replayReadingId(line.id, rawTakenAt) : randomUUID())
+      : null
+
+    // A first answer is stamped by the same rule as the Temps page: which check it answers, late, sent late.
+    const stamp = readingId && !liveOld
+      ? await entryFlags(prisma, { unitId: line.tempUnitId!, logDate: line.run.businessDate, takenMs: now.getTime(), receivedMs: Date.now() })
       : null
 
     // Tags + flag routes must exist before the transaction opens (it seeds them on first use).
@@ -117,22 +130,42 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
           })
         }
 
-        if (readingId) {
-          const fields = {
-            unitId: line.tempUnitId!,
-            logDate: line.run.businessDate,
-            time: pacificHHMM(now),
-            temp: data.value!,
-            recordedBy: who.name,
+        if (readingId && liveOld) {
+          const oldTemp = Number(liveOld.temp)
+          if (oldTemp !== data.value) {
+            await tx.tempReading.update({ where: { id: liveOld.id }, data: { temp: data.value! } })
+            await tx.tempReadingEdit.create({
+              data: {
+                readingId: liveOld.id, field: 'temp', oldValue: String(oldTemp), newValue: String(data.value),
+                reason: 'Re-answered on the checklist', editedById: who.id, editedByName: who.name,
+              },
+            })
           }
+        } else if (readingId) {
+          // update: {} — a replayed save finds the row it made and leaves it alone.
           await tx.tempReading.upsert({
             where: { id: readingId },
-            create: { id: readingId, ...fields },
-            update: fields,
+            create: {
+              id: readingId,
+              unitId: line.tempUnitId!,
+              logDate: line.run.businessDate,
+              time: pacificHHMM(now),
+              temp: data.value!,
+              recordedBy: who.name,
+              // The phone's word for when it was answered, when it sent one (a replayed, queued answer).
+              takenAt: typeof rawTakenAt === 'string' && !Number.isNaN(takenMs) ? now : null,
+              ...(stamp ?? {}),
+            },
+            update: {},
           })
-        } else if (oldReadingId) {
-          // deleteMany: a reading someone already removed from the Temps log is not an error.
-          await tx.tempReading.deleteMany({ where: { id: oldReadingId } })
+        } else if (liveOld) {
+          await tx.tempReading.update({
+            where: { id: liveOld.id },
+            data: {
+              voidedAt: new Date(), voidedById: who.id, voidedByName: who.name,
+              voidReason: data.status === 'FLAGGED' ? 'Checklist line flagged without a reading' : 'Checklist line unticked',
+            },
+          })
         }
 
         // A flag lands in the Inbox; any other answer closes an open flag item. Same save, so they never disagree.

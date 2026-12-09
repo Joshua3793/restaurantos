@@ -46,7 +46,7 @@ export async function loadTempUnits(rcIds: string[] | null, date: string | null)
     },
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     include: date
-      ? { readings: { where: { logDate: date }, orderBy: { time: 'asc' } } }
+      ? { readings: { where: { logDate: date, voidedAt: null }, orderBy: { time: 'asc' } } }
       : undefined,
   })
   return units.map(serializeUnit)

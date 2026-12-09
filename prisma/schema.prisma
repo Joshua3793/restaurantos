@@ -1185,10 +1185,44 @@ model TempReading {
   recordedBy String? // user name/email at log time
   /// What the cook did about an out-of-range reading ("Moved food", "Called repair"…).
   note       String?
+  /// Server receive time. The record's clock: a cook cannot type it.
   createdAt  DateTime @default(now())
-  unit       TempUnit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  /// When the cook took it, as their device reported (a phone with no signal sends it later). Null = not sent or not believable.
+  takenAt    DateTime?
+  /// 'HH:MM' of the check this reading answered. Null = no check was open (or the unit has none).
+  slotAt     String?
+  /// Taken more than 15 min after its check time ("Late entry").
+  late       Boolean  @default(false)
+  /// Taken on time but received more than 15 min later ("Sent late", offline phone).
+  sentLate   Boolean  @default(false)
+  /// A wrong reading is voided, never deleted. Null = a live reading.
+  voidedAt     DateTime?
+  voidedById   String?
+  voidedByName String?
+  voidReason   String?
+  /// A unit with readings is switched off (isActive), never deleted.
+  unit       TempUnit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  edits      TempReadingEdit[]
 
   @@index([unitId, logDate])
+  @@index([voidedAt])
+}
+
+/// One change to a reading after it was saved: the old value, the new one, who and why.
+model TempReadingEdit {
+  id           String      @id @default(cuid())
+  readingId    String
+  /// 'temp' | 'note'
+  field        String
+  oldValue     String?
+  newValue     String?
+  reason       String
+  editedById   String?
+  editedByName String
+  editedAt     DateTime    @default(now())
+  reading      TempReading @relation(fields: [readingId], references: [id], onDelete: Restrict)
+
+  @@index([readingId])
 }
 
 // ── Toast POS integration (schema-only) ──────────────────────────────────────

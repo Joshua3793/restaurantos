@@ -1,15 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
+import { atLeast } from '@/lib/roles'
 import { resolveLocationRcIds } from '@/lib/rc-scope'
 import { pacificDate, pacificHHMM } from '@/lib/checklists/rules'
+import { entryFlags } from '@/lib/food-safety/stamp'
 
 export const dynamic = 'force-dynamic'
 
-// ── GET /api/temps/readings?rcId=&from=&to=&unitId= ───────────────────────────
+// ── GET /api/temps/readings?rcId=&from=&to=&unitId=&includeVoided= ───────────────────────────
 // Flat reading list (newest day first) for the History view + Excel export.
 // Each reading carries its unit's name/type/range so the client can judge
-// safe/out-of-range and group by day without extra lookups.
+// safe/out-of-range and group by day without extra lookups, plus its honesty
+// flags and edit trail. Voided readings are left out unless a MANAGER+ asks
+// with ?includeVoided=true.
 export async function GET(req: NextRequest) {
   try {
     const user = await requireSession()
@@ -19,10 +23,12 @@ export async function GET(req: NextRequest) {
     const to = searchParams.get('to') // 'YYYY-MM-DD' inclusive
     const unitId = searchParams.get('unitId')
     const locationId = searchParams.get('locationId')
+    const includeVoided = searchParams.get('includeVoided') === 'true' && atLeast(user.role, 'MANAGER')
     const locRcIds = locationId ? await resolveLocationRcIds(user, locationId) : null
 
     const readings = await prisma.tempReading.findMany({
       where: {
+        ...(includeVoided ? {} : { voidedAt: null }),
         ...(unitId ? { unitId } : {}),
         ...(from || to
           ? { logDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } }
@@ -36,6 +42,7 @@ export async function GET(req: NextRequest) {
       orderBy: [{ logDate: 'desc' }, { time: 'asc' }],
       include: {
         unit: { select: { id: true, name: true, type: true, safeMin: true, safeMax: true } },
+        edits: { orderBy: { editedAt: 'asc' } },
       },
     })
 
@@ -48,6 +55,15 @@ export async function GET(req: NextRequest) {
         temp: Number(r.temp),
         recordedBy: r.recordedBy,
         note: r.note,
+        slotAt: r.slotAt,
+        late: r.late,
+        sentLate: r.sentLate,
+        voidedAt: r.voidedAt,
+        voidedByName: r.voidedByName,
+        voidReason: r.voidReason,
+        edits: r.edits.map(e => ({
+          field: e.field, oldValue: e.oldValue, newValue: e.newValue, reason: e.reason, editedByName: e.editedByName, editedAt: e.editedAt,
+        })),
         unit: {
           id: r.unit.id,
           name: r.unit.name,
@@ -75,6 +91,11 @@ export async function GET(req: NextRequest) {
 // future is stamped now. `clientId` makes the save safe to replay: the phone mints it once, and a
 // resend of a save whose answer was lost finds the same row instead of adding a
 // second reading. time / logDate default to now, Pacific (never server UTC).
+//
+// The server stamps the honesty flags, never the client: `slotAt` is the check
+// this reading answers, `late` means it was taken more than 15 min after that
+// check, `sentLate` means it was taken on time but reached us more than 15 min
+// later (a phone with no signal). A replay returns the flags first stored.
 const TAKEN_WINDOW_MS = 24 * 60 * 60 * 1000
 const FUTURE_SLACK_MS = 5 * 60 * 1000   // a phone clock a little ahead is not "the future"
 const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/
@@ -96,6 +117,9 @@ export async function POST(req: NextRequest) {
 
     const now = new Date()
     let fields: { time: string; logDate: string }
+    // When the cook took it: the phone's word when it is believable, else now.
+    let takenMs = now.getTime()
+    let takenAtStored: Date | null = null
     if (takenAt !== undefined && takenAt !== null) {
       const at = new Date(String(takenAt))
       const ms = at.getTime()
@@ -106,6 +130,7 @@ export async function POST(req: NextRequest) {
         )
       }
       const believable = !Number.isNaN(ms) && ms <= now.getTime() + FUTURE_SLACK_MS && ms >= now.getTime() - TAKEN_WINDOW_MS
+      if (believable) { takenMs = ms; takenAtStored = at }
       fields = believable
         ? {
             time: typeof time === 'string' && HM.test(time) ? time : pacificHHMM(at),
@@ -116,12 +141,16 @@ export async function POST(req: NextRequest) {
       fields = { time: time || pacificHHMM(now), logDate: logDate || pacificDate(now) }
     }
 
+    const flags = await entryFlags(prisma, { unitId: unit.id, logDate: fields.logDate, takenMs, receivedMs: now.getTime() })
+
     const data = {
       unitId: unit.id,
       temp: Number(temp),
       ...fields,
       recordedBy: recordedBy || user.name || user.email || null,
       note: typeof note === 'string' && note.trim() ? note.trim().slice(0, NOTE_MAX) : null,
+      takenAt: takenAtStored,
+      ...flags,
     }
     const id = typeof clientId === 'string' && CLIENT_ID.test(clientId) ? clientId : null
     // A replay of a save that already landed returns the row it made, unchanged.
@@ -130,7 +159,10 @@ export async function POST(req: NextRequest) {
       : await prisma.tempReading.create({ data })
 
     return NextResponse.json(
-      { id: reading.id, unitId: reading.unitId, logDate: reading.logDate, time: reading.time, temp: Number(reading.temp), note: reading.note },
+      {
+        id: reading.id, unitId: reading.unitId, logDate: reading.logDate, time: reading.time, temp: Number(reading.temp), note: reading.note,
+        slotAt: reading.slotAt, late: reading.late, sentLate: reading.sentLate,
+      },
       { status: 201 },
     )
   } catch (err) {

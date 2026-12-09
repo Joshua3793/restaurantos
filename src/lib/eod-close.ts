@@ -54,7 +54,7 @@ export async function computeTempsReady(revenueCenterId: string, date: string): 
     where: { isActive: true, OR: [{ revenueCenterId }, { revenueCenterId: null }] },
     select: {
       id: true, safeMin: true, safeMax: true,
-      readings: { where: { logDate: date }, orderBy: { time: 'asc' }, select: { temp: true } },
+      readings: { where: { logDate: date, voidedAt: null }, orderBy: { time: 'asc' }, select: { temp: true } },
     },
   })
   const total = units.length

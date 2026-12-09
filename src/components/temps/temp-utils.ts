@@ -40,7 +40,42 @@ export interface HistoryReading {
   temp: number
   recordedBy: string | null
   note?: string | null
+  /** 'HH:MM' of the check this reading answered, or null. */
+  slotAt?: string | null
+  /** Taken more than 15 min after its check ("Late entry"). */
+  late?: boolean
+  /** Taken on time, received more than 15 min later ("Sent late"). */
+  sentLate?: boolean
+  /** Set when the reading was voided; it stays on the record. */
+  voidedAt?: string | null
+  voidedByName?: string | null
+  voidReason?: string | null
+  /** Every change since it was saved, oldest first. */
+  edits?: ReadingEdit[]
   unit: { id: string; name: string; type: TempType; safeMin: number | null; safeMax: number | null }
+}
+
+export interface ReadingEdit {
+  field: string // 'temp' | 'note'
+  oldValue: string | null
+  newValue: string | null
+  reason: string
+  editedByName: string
+  editedAt: string
+}
+
+/** The value a reading was first saved with, when its temperature was edited since. */
+export function originalTemp(r: Pick<HistoryReading, 'edits'>): string | null {
+  return r.edits?.find(e => e.field === 'temp')?.oldValue ?? null
+}
+
+/** What an edit or a void is asked about (the "Why?" sheet). */
+export interface ReasonTarget {
+  mode: 'edit' | 'void'
+  id: string
+  unitName: string
+  time: string
+  temp: number
 }
 
 export type UnitStatus = 'wait' | 'ok' | 'bad'
@@ -191,7 +226,10 @@ export type LogResult =
 
 export interface TempHandlers {
   logReading: (uid: string, temp: number, time: string, note?: string) => Promise<LogResult>
+  /** A queued (not yet sent) reading is dropped; a saved one opens "Void reading" (needs a reason). */
   removeReading: (id: string, uid: string) => void | Promise<void>
+  /** Open the "Why?" sheet to edit (MANAGER+) or void (LEAD+) a saved reading. */
+  askReason: (t: ReasonTarget) => void
   addUnit: (u: { name: string; type: TempType; safeMin: number | null; safeMax: number | null }) => void | Promise<void>
   updateUnit: (id: string, patch: { name?: string; safeMin?: number | null; safeMax?: number | null; checkTimes?: string; recheckMin?: number | null }) => void | Promise<void>
   deleteUnit: (id: string) => void | Promise<void>
@@ -218,14 +256,26 @@ function downloadCSV(rows: (string | number)[][], filename: string) {
 // Builds the food-safety record from a flat History reading list and triggers
 // a download. UTF-8 BOM so Excel opens it cleanly; columns mirror the prototype.
 export function exportTempCSV(readings: HistoryReading[], filename?: string) {
+  downloadCSV(tempCsvRows(readings), filename || `temp-charts-${todayKey()}.csv`)
+}
+
+/** The food-safety record as rows: one per reading, oldest first, with what happened to it since. */
+export function tempCsvRows(readings: HistoryReading[]): (string | number)[][] {
   const rows: (string | number)[][] = [
-    ['Date', 'Unit', 'Type', 'Safe min (°C)', 'Safe max (°C)', 'Time', 'Temp (°C)', 'Status', 'Action taken', 'Logged by'],
+    [
+      'Date', 'Unit', 'Type', 'Safe min (°C)', 'Safe max (°C)', 'Time', 'Temp (°C)', 'Status', 'Action taken', 'Logged by',
+      'Late', 'Sent late', 'Edited (original value)', 'Voided', 'Reason',
+    ],
   ]
   const sorted = [...readings].sort((a, b) =>
     a.logDate === b.logDate ? a.time.localeCompare(b.time) : a.logDate.localeCompare(b.logDate),
   )
   sorted.forEach(r => {
     const safe = isSafe(r.unit, r.temp)
+    const reasons = [
+      ...(r.edits ?? []).map(e => `Edited by ${e.editedByName}: ${e.reason}`),
+      ...(r.voidedAt ? [`Voided by ${r.voidedByName ?? 'unknown'}: ${r.voidReason ?? ''}`] : []),
+    ]
     rows.push([
       r.logDate,
       r.unit.name,
@@ -234,12 +284,17 @@ export function exportTempCSV(readings: HistoryReading[], filename?: string) {
       r.unit.safeMax ?? '',
       r.time,
       fmtTemp(r.temp),
-      safe === false ? 'OUT OF RANGE' : 'OK',
+      r.voidedAt ? 'VOIDED' : safe === false ? 'OUT OF RANGE' : 'OK',
       r.note ?? '',
       r.recordedBy ?? '',
+      r.late ? `Late entry${r.slotAt ? ` (check was ${r.slotAt})` : ''}` : '',
+      r.sentLate ? 'Sent late' : '',
+      originalTemp(r) ?? '',
+      r.voidedAt ? 'VOIDED' : '',
+      reasons.join('; '),
     ])
   })
-  downloadCSV(rows, filename || `temp-charts-${todayKey()}.csv`)
+  return rows
 }
 
 // ── per-unit chart series (By equipment view) ────────────────────────────────
@@ -273,7 +328,8 @@ export function computeUnitSeries(
   unit: { id: string; name: string; type: TempType; safeMin: number | null; safeMax: number | null },
 ): UnitSeries {
   const rows = history
-    .filter(r => r.unitId === unit.id)
+    // A voided reading stays in the list (struck through) but never in a chart or its stats.
+    .filter(r => r.unitId === unit.id && !r.voidedAt)
     .sort((a, b) => (a.logDate === b.logDate ? a.time.localeCompare(b.time) : a.logDate.localeCompare(b.logDate)))
 
   const points: UnitSeriesPoint[] = rows.map(r => ({
@@ -306,6 +362,7 @@ export function computeUnitSeries(
 export function exportTempByEquipmentCSV(history: HistoryReading[], filename?: string) {
   const byUnit = new Map<string, { unit: HistoryReading['unit']; rows: HistoryReading[] }>()
   history.forEach(r => {
+    if (r.voidedAt) return   // voided readings are in the by-day export, never in a unit's figures
     const g = byUnit.get(r.unitId) ?? { unit: r.unit, rows: [] }
     g.rows.push(r)
     byUnit.set(r.unitId, g)
