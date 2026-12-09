@@ -13,6 +13,8 @@ export interface PhEditView {
 
 export interface PhReadingView {
   id: string
+  /** The recipe "Test pH" step this reading answered on the prep To Do, else null. */
+  stepKey?: string | null
   ph: number
   targetPh: number
   tool: PhTool
@@ -38,6 +40,9 @@ export interface PhBatchView {
   id: string
   name: string
   recipeId: string | null
+  /** Opened by the prep To Do for this job (PrepLog id), else null. */
+  prepLogId?: string | null
+  prepItemId?: string | null
   recipeName: string | null
   /** The recipe sets its own target (else the default 4.6). */
   recipeTarget: boolean

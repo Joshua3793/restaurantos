@@ -2102,6 +2102,11 @@ model PhBatch {
   name            String
   /// The recipe it was made from, when there is one. Plain id (provenance), no foreign key.
   recipeId        String?
+  /// Opened by the prep To Do when a job whose recipe has a "Test pH" step was started.
+  /// Plain ids (provenance), no foreign key — same as CoolingBatch.
+  prepItemId      String?
+  /// One batch per prep job (unique when set).
+  prepLogId       String?        @unique
   type            PhBatchType
   /// 'YYYY-MM-DD' restaurant day it was made (day 0).
   madeOn          String
@@ -2137,6 +2142,8 @@ model PhBatch {
 model PhReading {
   id           String          @id @default(cuid())
   batchId      String
+  /// The recipe Method step ("Test pH") this reading answered on the prep To Do; null otherwise.
+  stepKey      String?
   ph           Decimal
   /// The target as it was when this reading was saved.
   targetPh     Decimal

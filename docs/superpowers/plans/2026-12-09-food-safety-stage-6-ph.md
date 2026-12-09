@@ -100,3 +100,16 @@ Stage 5 is on its own branch, not merged. Export `phDayRows(batches, meterChecks
 - [ ] `npm test` (only the known `line-prep-queue` failure allowed), `npm run build`.
 - [ ] On the dev database: a ferment 5.8 → 5.4 → 4.9 → 4.5; then 4.8 forces Hold / Re-acidify / Discard. Screenshots at 390 / 820 / 1440. Remove the test rows afterwards and say so.
 - [ ] PR against `main`; do not merge.
+
+---
+
+## Addendum (2026-12-09): pH tests on the prep To Do
+
+Asked by Joshua after the first PR: a recipe's Method can carry "Test pH" steps; a job on the To Do can't move past one until its pH is logged.
+
+- **Recipe:** `MethodStep.ph?: true` (`src/lib/recipe-method.ts`). Editor: "+ pH test" on any step, "Add pH test" at the bottom (PREP only). As many as the chef wants; each is one reading during the job.
+- **Batch:** starting the job (`PUT/POST /api/prep/logs` → IN_PROGRESS) opens one `PhBatch` per PrepLog (`prepLogId` unique, `prepItemId`), named `<recipe> · <day>`, target from the recipe or 4.6. `POST /api/food-safety/ph/prep { prepLogId }` opens it on demand. No reading is ever created for the cook.
+- **Hold:** `PhReading.stepKey` ties a reading to its step. `nextAction(…, phLogged)` turns Next / Log yield into **Log pH** on an unlogged pH step; the server refuses a forward move past it and DONE / PARTIAL while any pH step is unlogged (409 `PH_NEEDED`). Back and Skip are never held. Pure rules: `src/lib/food-safety/ph-prep.ts`.
+- **After the job:** the batch stays active on the pH page and follows its own daily-then-weekly plan (Joshua's call).
+- **Migration** `20261213000000_fs_ph_prep` (3 nullable columns + unique index), applied to live with Joshua's OK.
+- Not covered: logging a prep pH offline (needs signal — the job can't move on until the server has it).

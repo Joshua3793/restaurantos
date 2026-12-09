@@ -27,7 +27,7 @@ export function AlarmBanner({
   return (
     <div className="flex flex-col gap-2 mb-3">
       {live.map(r => {
-        const action = nextAction(r.seq!, r.pos, r.clock)
+        const action = nextAction(r.seq!, r.pos, r.clock, r.item.todayLog?.ph?.logged)
         return (
           <div key={r.item.id} role="status" className="flex flex-wrap items-center gap-3 bg-green-soft border border-green rounded-[12px] pl-4 pr-3 py-3">
             <span className="w-[34px] h-[34px] rounded-full bg-green grid place-items-center shrink-0">

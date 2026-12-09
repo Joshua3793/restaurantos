@@ -9,7 +9,9 @@ import { resolveStages, appendStageEvent, STAGE_DONE_KEY } from '@/lib/prep-stag
 import { Prisma } from '@prisma/client'
 import { parseProgress } from '@/lib/prep-progress'
 import { parseMethod } from '@/lib/recipe-method'
-import { cookSequence, stepMoveFields, checkStepMove, moveTime } from '@/lib/prep-steps'
+import { cookSequence, stepMoveFields, checkStepMove, moveTime, cursorOf } from '@/lib/prep-steps'
+import { hasPhSteps, phBlockingStep, phStepsMissing, PH_NEEDED_ERROR, PH_NEEDED_DONE_ERROR } from '@/lib/food-safety/ph-prep'
+import { ensurePrepPhBatch, prepPhByLog } from '@/lib/food-safety/ph-server'
 
 // Mutating handlers must never be statically prerendered — a prerendered
 // route serves GET only and returns 405 for everything else.
@@ -21,7 +23,8 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: { id: string } },
 ) {
-  try { await requireSession() }
+  let user: Awaited<ReturnType<typeof requireSession>>
+  try { user = await requireSession() }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
@@ -61,11 +64,20 @@ export async function PUT(
     stageIndex?: number | null; stageEnteredAt?: Date | null; stageHistory?: Prisma.InputJsonValue
     stepKey?: string | null; stepEnteredAt?: Date | null
   } = {}
+  // Food safety: a recipe with "Test pH" steps (src/lib/food-safety/ph-prep.ts)
+  // holds the job on each one until its reading is logged on the job's batch.
+  let phMethod: ReturnType<typeof parseMethod> = null
+  const phLogged = async () => (await prepPhByLog([existing.id])).get(existing.id)?.logged ?? []
   if (stageIndex !== undefined || stepKey !== undefined || status !== undefined) {
     const owner = await prisma.prepItem.findUnique({
       where: { id: existing.prepItemId },
       select: { linkedRecipe: { select: { stages: true, method: true } } },
     })
+    const method = parseMethod(owner?.linkedRecipe?.method)
+    if (hasPhSteps(method)) phMethod = method
+    if (phMethod && status !== undefined && COMPLETION_STATUSES.has(status) && phStepsMissing(phMethod, await phLogged()).length) {
+      return NextResponse.json({ error: PH_NEEDED_DONE_ERROR, code: 'PH_NEEDED' }, { status: 409 })
+    }
     const stages = resolveStages(owner?.linkedRecipe)
     const nowIso = new Date().toISOString()
     const enter = (index: number) => {
@@ -90,6 +102,10 @@ export async function PUT(
       const verdict = checkStepMove(seq, cursorLog, typeof fromStepKey === 'string' ? fromStepKey : null, stepKey)
       if (verdict === 'stale') return NextResponse.json({ error: 'This job was moved on another screen — showing the latest.' }, { status: 409 })
       if (verdict === 'noop') return NextResponse.json(existing)
+      if (phMethod) {
+        const block = phBlockingStep(seq, cursorOf(seq, cursorLog), seq.findIndex(it => it.key === stepKey), await phLogged())
+        if (block) return NextResponse.json({ error: PH_NEEDED_ERROR, code: 'PH_NEEDED', stepKey: block }, { status: 409 })
+      }
       // An offline tap replays later: keep the time it was tapped.
       const when = moveTime(nowIso, typeof at === 'string' ? at : null, existing.stepEnteredAt?.toISOString() ?? null)
       const move = stepMoveFields(seq, cursorLog, stepKey, when, existing.assignedTo)
@@ -245,6 +261,12 @@ export async function PUT(
       },
       data: { postedAt: null },
     })
+  }
+
+  // A started job whose recipe tests pH has its batch open from the start, so it
+  // shows on the pH page and the To Do can log into it. Never blocks the move.
+  if (phMethod && log.status === 'IN_PROGRESS') {
+    await ensurePrepPhBatch(log.id, user).catch(e => console.error('[prep/logs PUT] pH batch', e))
   }
 
   // Draft edits after posting → the kitchen is on a stale list; flag the post.

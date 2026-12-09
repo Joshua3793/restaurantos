@@ -4,13 +4,16 @@ import { requireSession, AuthError } from '@/lib/auth'
 import { pacificDate, pacificHHMM } from '@/lib/checklists/rules'
 import { classifyEntry } from '@/lib/food-safety/honest'
 import { cleanPhReading, cleanPhValue, nextVerdict, type CheckPlan } from '@/lib/food-safety/ph'
+import { cleanStepKey } from '@/lib/food-safety/ph-prep'
 import { CLIENT_ID, READING_INCLUDE, serializeReading, takenMoment, TOO_OLD } from '@/lib/food-safety/ph-server'
 
 export const dynamic = 'force-dynamic'
 
 // ── POST /api/food-safety/ph/readings ─────────────────────────────────────────
 // Log a batch's pH. Any signed-in cook. Body:
-//   { batchId, ph, tool: 'METER' | 'STRIPS', action?, note?, takenAt?, clientId? }
+//   { batchId, ph, tool: 'METER' | 'STRIPS', action?, note?, takenAt?, clientId?, stepKey? }
+// `stepKey` is the recipe "Test pH" step a prep job's reading answers; kept only
+// on a batch the prep To Do opened (prepLogId), else dropped.
 // THE SERVER SETS THE TIME. `takenAt` (ISO) is when a phone with no signal took
 // it: believed within the last 24 h, never in the future, never before the batch
 // was entered; older is refused (422 TOO_OLD). `clientId` makes a replay safe.
@@ -47,12 +50,13 @@ export async function POST(req: NextRequest) {
     if (t.tooOld) return NextResponse.json(TOO_OLD, { status: 422 })
     const flags = classifyEntry({ slotDueMs: null, takenMs: t.taken.getTime(), receivedMs: now.getTime() })
     const who = user.name || user.email || null
+    const stepKey = batch.prepLogId ? cleanStepKey(body.stepKey) : null
 
     const row = await prisma.$transaction(async tx => {
       const r = await tx.phReading.create({
         data: {
           ...(id ? { id } : {}),
-          batchId: batch.id, ph: c.data.ph, targetPh: target, tool: c.data.tool, action: c.data.action, note: c.data.note,
+          batchId: batch.id, stepKey, ph: c.data.ph, targetPh: target, tool: c.data.tool, action: c.data.action, note: c.data.note,
           readAt: t.taken, logDate: pacificDate(t.taken), time: pacificHHMM(t.taken),
           recordedById: user.id, recordedBy: who, takenAt: t.stored, ...flags,
         },

@@ -1311,7 +1311,15 @@ function MethodRow({ step, index, total, timed, phaseSuggestions, onPatch, onMov
             className="w-6 h-6 rounded-md grid place-items-center text-blue-text hover:text-red-text"><X size={12} /></button>
         </div>
       )}
-      <div className="flex items-center gap-1 mt-1.5 pl-[36px]">
+      {timed && step.ph && (
+        <div className="flex items-center gap-2 mt-1.5 ml-[36px] bg-gold-soft rounded-lg px-2.5 py-1.5">
+          <span className="font-mono text-[10px] font-bold leading-none px-1 py-[2px] rounded-[4px] bg-gold text-paper shrink-0">pH</span>
+          <span className="flex-1 min-w-0 text-[12px] text-gold-2 leading-snug">pH test — on the To Do the cook logs a pH before moving past this step. Readings go to Food Safety › pH.</span>
+          <button type="button" onClick={() => onPatch({ ph: undefined })} aria-label="Remove pH test"
+            className="w-6 h-6 rounded-md grid place-items-center text-gold-2 hover:text-red-text shrink-0"><X size={12} /></button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-1 mt-1.5 pl-[36px]">
         {!phaseOpen && (
           <button type="button" onClick={() => setPhaseOpen(true)} className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-ink-3 hover:text-ink px-1.5 py-0.5 rounded">
             + phase
@@ -1324,6 +1332,12 @@ function MethodRow({ step, index, total, timed, phaseSuggestions, onPatch, onMov
         )}
         {timed && !waitOpen && index === total - 1 && (
           <span className="font-mono text-[10.5px] text-ink-3 px-1.5">last step — ends with the yield log</span>
+        )}
+        {timed && !step.ph && (
+          <button type="button" onClick={() => onPatch({ ph: true })} title="The cook must log a pH reading before moving past this step"
+            className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-gold-2 hover:text-ink px-1.5 py-0.5 rounded">
+            + pH test
+          </button>
         )}
         <span className="flex-1" />
         <button type="button" onClick={() => onMove(-1)} disabled={index === 0} aria-label="Move up"
@@ -1374,6 +1388,7 @@ function MethodEditor({ method, timed, onSave }: {
   }
   const remove = (i: number) => commit(draft.filter((_, j) => j !== i))
   const add = () => commit([...draft, { key: newStepKey(), text: `Step ${draft.length + 1}` }])
+  const addPh = () => commit([...draft, { key: newStepKey(), text: 'Test the pH', ph: true }])
   const phaseSuggestions = [...new Set(draft.map(s => s.phase).filter((x): x is string => !!x))]
 
   return (
@@ -1393,10 +1408,18 @@ function MethodEditor({ method, timed, onSave }: {
             ))}
           </ol>
         )}
-        <button type="button" onClick={add}
-          className="w-full flex items-center justify-center gap-2 py-3 bg-bg hover:bg-bg-2 text-[14px] font-semibold text-ink transition-colors">
-          <Plus size={16} /> Add step
-        </button>
+        <div className="flex">
+          <button type="button" onClick={add}
+            className="flex-1 flex items-center justify-center gap-2 py-3 bg-bg hover:bg-bg-2 text-[14px] font-semibold text-ink transition-colors">
+            <Plus size={16} /> Add step
+          </button>
+          {timed && (
+            <button type="button" onClick={addPh}
+              className="flex-1 flex items-center justify-center gap-2 py-3 bg-bg hover:bg-bg-2 text-[14px] font-semibold text-gold-2 border-l border-line transition-colors">
+              <Plus size={16} /> Add pH test
+            </button>
+          )}
+        </div>
       </div>
       {err && <div className="mt-2 text-[12px] text-red-text">{err} — not saved yet.</div>}
       {draft.length === 0 && (

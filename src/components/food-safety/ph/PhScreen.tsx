@@ -309,7 +309,7 @@ function verdictOfRow(b: PhBatchView, r: PhReadingView, v: ReturnType<typeof ver
 
 /** "Hold. Still fermenting." — the action first, then the cook's words. */
 function noteText(r: PhReadingView): string {
-  const parts = [r.action ? `${ACTIONS[r.action]}.` : null, r.note].filter(Boolean)
+  const parts = [r.stepKey ? 'Prep pH test.' : null, r.action ? `${ACTIONS[r.action]}.` : null, r.note].filter(Boolean)
   return parts.join(' ') || '—'
 }
 

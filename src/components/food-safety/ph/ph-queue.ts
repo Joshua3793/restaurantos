@@ -13,6 +13,8 @@ export interface QueuedPhReading {
   tool: PhTool
   action?: PhAction
   note?: string
+  /** The recipe "Test pH" step a prep job's reading answers (the To Do). */
+  stepKey?: string
   /** ISO moment the cook tapped Save. The server files the reading at this time. */
   takenAt: string
   recordedBy: string | null

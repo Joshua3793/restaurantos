@@ -35,7 +35,7 @@ export function cookState(item: PrepItemRich | null, nowMs: number): CookState |
   const clock = cur.kind === 'WAIT' ? waitClock(cur, log, nowMs) : null
   const from = [log.stepEnteredAt, log.stageEnteredAt, log.startedAt].map(v => (v ? new Date(v).getTime() : NaN)).find(Number.isFinite)
   const elapsed = cur.kind === 'STEP' && from != null ? minutesBetween(from, nowMs) : 0
-  return { seq, pos, cur, clock, action: nextAction(seq, pos, clock), elapsed }
+  return { seq, pos, cur, clock, action: nextAction(seq, pos, clock, log.ph?.logged), elapsed }
 }
 
 const stepTotal = (seq: CookItem[]) => seq.filter(i => i.kind === 'STEP').length
@@ -79,6 +79,12 @@ export function CookModeBlock({ state, nowMs }: { state: CookState; nowMs: numbe
             </span>
           </div>
           <div className="text-[19px] sm:text-[21px] font-semibold tracking-[-0.025em] leading-[1.3] whitespace-pre-wrap">{cur.text}</div>
+          {cur.ph && (
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-gold-2">
+              <span className="font-mono text-[10px] font-bold leading-none px-1 py-[2px] rounded-[4px] bg-gold text-paper shrink-0">pH</span>
+              {state.action.kind === 'ph' ? 'pH test — log the pH before you move on' : 'pH logged for this step'}
+            </div>
+          )}
         </div>
       )}
 
