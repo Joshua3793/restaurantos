@@ -28,6 +28,7 @@ const recipeInclude = {
     passiveNote: true,
     stages: true,
     method: true,
+    coolsAfterCooking: true,
     inventoryItem: {
       select: { id: true, stockOnHand: true, baseUnit: true, lastCountDate: true },
     },
@@ -274,6 +275,8 @@ export async function loadPrepItems(opts: {
             // The method itself — the To Do steps through it one step at a
             // time (src/lib/prep-steps.ts). Null when the recipe has none.
             method: parseMethod(item.linkedRecipe.method),
+            // Food safety: marking a batch Done asks "Start cooling log?".
+            coolsAfterCooking: item.linkedRecipe.coolsAfterCooking,
           }
         : null,
       linkedInventoryItemId: item.linkedInventoryItemId,

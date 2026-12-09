@@ -253,6 +253,8 @@ model Recipe {
   createdAt        DateTime           @default(now())
   updatedAt        DateTime           @updatedAt
   revenueCenterId  String?
+  /// Food Safety: a finished batch is hot food that must be cooled, so Prep asks "Start cooling log?" when it is marked Done.
+  coolsAfterCooking Boolean          @default(false)
   activeMinutes   Int?
   passiveMinutes  Int?
   passiveNote     String?
@@ -952,6 +954,7 @@ model RevenueCenter {
   wastageLog        WastageLog[]      @relation("WastageRC")
   tempUnits         TempUnit[]        @relation("TempUnitRC")
   fsPoints          FsPoint[]         @relation("FsPointRC")
+  coolingBatches    CoolingBatch[]    @relation("CoolingBatchRC")
   prepItems         PrepItem[]        @relation("PrepItemRC")
   prepLogs          PrepLog[]         @relation("PrepLogRC")
   prepPosts         PrepPost[]        @relation("PrepPostRC")
@@ -1947,4 +1950,122 @@ model FsPointReadingEdit {
   reading      FsPointReading @relation(fields: [readingId], references: [id], onDelete: Restrict)
 
   @@index([readingId])
+}
+
+enum CoolingMethod {
+  ICE_BATH
+  SHALLOW_PANS
+  BLAST_CHILLER
+}
+
+enum CoolingStatus {
+  COOLING
+  DONE
+  RESTARTED
+  DISCARDED
+}
+
+/// One pot of hot food being cooled: 20 °C or colder by +2 h, 4 °C or colder
+/// by +6 h. A missed target is closed by a person: reheated and restarted (a
+/// new batch with restartOfId) or discarded. Rules: src/lib/food-safety/cooling.ts.
+model CoolingBatch {
+  id              String           @id @default(cuid())
+  itemName        String
+  /// Where it came from, when it came from Prep. Plain ids (provenance), no foreign keys.
+  prepItemId      String?
+  recipeId        String?
+  prepLogId       String?
+  revenueCenterId String?
+  /// Free text: "20 L", "2 pans".
+  quantity        String?
+  method          CoolingMethod
+  /// Server time the batch started (the START reading's moment).
+  startedAt       DateTime
+  /// The START reading's temperature, kept on the batch for lists. Edits of that reading update both.
+  startTemp       Decimal
+  startedById     String?
+  startedByName   String?
+  status          CoolingStatus    @default(COOLING)
+  /// The batch this one replaces (reheated and restarted).
+  restartOfId     String?          @unique
+  /// 'RESTART' | 'DISCARD' — the choice a person made after a missed target.
+  closedAction    String?
+  closedById      String?
+  closedByName    String?
+  closedAt        DateTime?
+  closedNote      String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  readings        CoolingReading[]
+  restartOf       CoolingBatch?    @relation("CoolingRestart", fields: [restartOfId], references: [id], onDelete: Restrict)
+  restartedAs     CoolingBatch?    @relation("CoolingRestart")
+  revenueCenter   RevenueCenter?   @relation("CoolingBatchRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+
+  @@index([revenueCenterId, status])
+  @@index([startedAt])
+  @@index([prepItemId, status])
+}
+
+/// One temperature a person entered for a batch. Same honesty rules as
+/// TempReading and FsPointReading: the server sets the time, late and sent-late
+/// are flagged, an edit keeps the original, a wrong reading is voided and stays.
+model CoolingReading {
+  id           String               @id @default(cuid())
+  batchId      String
+  /// 'START' | 'PLUS_2H' | 'PLUS_6H'
+  stage        String
+  temp         Decimal
+  /// The warmest it was allowed to be at this check (20 / 4), as it was when saved. Null for START.
+  limitMax     Decimal?
+  /// The moment the reading counts as taken (takenAt when believed, else server time).
+  readAt       DateTime
+  logDate      String // 'YYYY-MM-DD' restaurant day of readAt
+  time         String // 'HH:MM' restaurant clock of readAt
+  recordedById String?
+  recordedBy   String?
+  note         String?
+  /// Server receive time. The record's clock: a cook cannot type it.
+  createdAt    DateTime             @default(now())
+  /// When the cook took it, as their device reported (offline phone). Null = not sent or not believable.
+  takenAt      DateTime?
+  late         Boolean              @default(false)
+  sentLate     Boolean              @default(false)
+  voidedAt     DateTime?
+  voidedById   String?
+  voidedByName String?
+  voidReason   String?
+  batch        CoolingBatch         @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  edits        CoolingReadingEdit[]
+
+  @@index([batchId])
+  @@index([logDate])
+}
+
+model CoolingReadingEdit {
+  id           String         @id @default(cuid())
+  readingId    String
+  /// 'temp' | 'note'
+  field        String
+  oldValue     String?
+  newValue     String?
+  reason       String
+  editedById   String?
+  editedByName String
+  editedAt     DateTime       @default(now())
+  reading      CoolingReading @relation(fields: [readingId], references: [id], onDelete: Restrict)
+
+  @@index([readingId])
+}
+
+/// "Not cooling this batch": a flagged recipe's batch marked Done that was
+/// served hot, held hot or used straight away. One per prep log.
+model CoolingSkip {
+  id           String   @id @default(cuid())
+  prepLogId    String   @unique
+  prepItemId   String?
+  /// 'SERVED_HOT' | 'HELD_HOT' | 'USED_NOW'
+  reason       String
+  recordedById String?
+  recordedBy   String?
+  createdAt    DateTime @default(now())
 }

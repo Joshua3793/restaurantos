@@ -92,6 +92,8 @@ export interface PrepItemRich {
     stages?: RecipeStage[] | null
     /** The recipe's method — what the To Do steps through. Null when it has none. */
     method?: MethodStep[] | null
+    /** Food safety: a Done batch asks "Start cooling log?". */
+    coolsAfterCooking?: boolean
   } | null
   linkedInventoryItemId: string | null
   onHand: number
