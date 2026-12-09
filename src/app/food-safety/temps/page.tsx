@@ -17,6 +17,11 @@ import { usePoints } from '@/components/food-safety/points/use-points'
 import { PointCards } from '@/components/food-safety/points/PointCards'
 import { PointsSetup } from '@/components/food-safety/points/PointsSetup'
 import { PointsHistory } from '@/components/food-safety/points/PointsHistory'
+import { useCooling } from '@/components/food-safety/cooling/use-cooling'
+import { CoolingCard } from '@/components/food-safety/cooling/CoolingCard'
+import { CoolingHistory } from '@/components/food-safety/cooling/CoolingHistory'
+import { coolingCounts } from '@/lib/food-safety/cooling'
+import { batchName, coolingStatusRows } from '@/lib/food-safety/cooling-view'
 import type { PointKind } from '@/lib/food-safety/points'
 import { fmtValue } from '@/lib/food-safety/points'
 import { limitOf } from '@/lib/food-safety/points-view'
@@ -125,7 +130,7 @@ function Temps() {
   const [histTo, setHistTo] = useState('')
   const [histView, setHistView] = useState<'day' | 'equipment'>('day')
   // Which log History shows: temperature units, or one of the three other logs.
-  const [histLog, setHistLog] = useState<'TEMPS' | PointKind>('TEMPS')
+  const [histLog, setHistLog] = useState<'TEMPS' | PointKind | 'COOLING'>('TEMPS')
 
   // ── load today's units + readings ──
   const load = useCallback(async () => {
@@ -253,7 +258,15 @@ function Temps() {
   const pts = usePoints({
     today: TODAY, nowMs,
     withInactive: canManage && view === 'setup',
-    historyOn: view === 'history' && histLog !== 'TEMPS',
+    historyOn: view === 'history' && histLog !== 'TEMPS' && histLog !== 'COOLING',
+    from: histWindow.from, to: histWindow.to,
+    showVoided: showVoided && canManage,
+    toast: showToast,
+  })
+  // Cooling batches: their own data, same page (Cooling card after Hot holding).
+  const cool = useCooling({
+    nowMs,
+    historyOn: view === 'history' && histLog === 'COOLING',
     from: histWindow.from, to: histWindow.to,
     showVoided: showVoided && canManage,
     toast: showToast,
@@ -366,8 +379,12 @@ function Temps() {
 
   // What each unit needs right now, check by check — same rules the phones ring by.
   const board = useMemo(() => dueBoard(shownUnits, TODAY, nowMs), [shownUnits, TODAY, nowMs])
-  const waitingCount = queued.filter(q => !q.tooOld).length + pts.waitingCount
-  const status = statusLine(board.all, { rows: pts.rows, out: pts.outTexts })
+  const waitingCount = queued.filter(q => !q.tooOld).length + pts.waitingCount + cool.waitingCount
+  const coolCounts = coolingCounts(cool.open.map(o => ({ name: batchName(o.batch), st: o.st })))
+  const status = statusLine(board.all, {
+    rows: [...pts.rows, ...coolingStatusRows(cool.open.map(o => o.st))],
+    out: [...pts.outTexts, ...coolCounts.out],
+  })
 
   /** Save an edit or a void from the "Why?" sheet. Error text, or null when it saved. */
   const submitReason = async (t: ReasonTarget, reason: string, temp?: number): Promise<string | null> => {
@@ -405,8 +422,9 @@ function Temps() {
 
   // History's first filter: which log. Only logs this kitchen has are offered.
   const logPicker = (
-    <PillSelect value={histLog} onChange={v => setHistLog(v as 'TEMPS' | PointKind)} label="Log">
+    <PillSelect value={histLog} onChange={v => setHistLog(v as 'TEMPS' | PointKind | 'COOLING')} label="Log">
       <option value="TEMPS">Temperature units</option>
+      <option value="COOLING">Cooling</option>
       {pts.all.some(p => p.kind === 'DISHWASHER') && <option value="DISHWASHER">Dishwasher</option>}
       {pts.all.some(p => p.kind === 'SANITIZER') && <option value="SANITIZER">Sanitizer</option>}
       {pts.all.some(p => p.kind === 'CALIBRATION') && <option value="CALIBRATION">Calibration</option>}
@@ -446,6 +464,14 @@ function Temps() {
           onDiscard={() => { dropQueuedReading(q.clientId); refreshQueued() }}
         />
       ))}
+      {cool.queued.filter(q => q.tooOld).map(q => (
+        <TooOldRow
+          key={q.clientId}
+          what={`${cool.all.find(b => b.id === q.batchId)?.itemName ?? 'A cooling check'} ${q.temp}°C`}
+          takenAt={q.takenAt}
+          onDiscard={() => cool.dropQueued(q.clientId)}
+        />
+      ))}
       {pts.queued.filter(q => q.tooOld).map(q => {
         const p = pts.all.find(x => x.id === q.pointId)
         return (
@@ -473,9 +499,25 @@ function Temps() {
         }
       >
         <ViewSwitch items={VIEWS} active={view} />
-        {view === 'history' && histLog !== 'TEMPS' ? (
+        {view === 'history' && histLog === 'COOLING' ? (
+          <CoolingHistory
+            lead={logPicker}
+            store={cool}
+            nowMs={nowMs}
+            range={histRange}
+            setRange={setHistRange}
+            customFrom={histFrom}
+            setCustomFrom={setHistFrom}
+            customTo={histTo}
+            setCustomTo={setHistTo}
+            canManage={canManage}
+            canRemove={canRemove}
+            showVoided={showVoided}
+            setShowVoided={setShowVoided}
+          />
+        ) : view === 'history' && histLog !== 'TEMPS' ? (
           <PointsHistory
-            kind={histLog}
+            kind={histLog as PointKind}
             points={pts.all}
             history={pts.history}
             loading={pts.histLoading}
@@ -536,15 +578,19 @@ function Temps() {
         ) : (
           <TempsToday
             board={board} handlers={handlers} canManage={canManage} canRemove={canRemove} loadFailed={loadError}
-            after={pts.rows.length > 0 || pts.loadError || (canManage && pts.loaded)
-              ? <PointCards store={pts} today={TODAY} nowMs={nowMs} canManage={canManage} canRemove={canRemove} />
-              : undefined}
+            after={<>
+              <CoolingCard store={cool} nowMs={nowMs} />
+              {(pts.rows.length > 0 || pts.loadError || (canManage && pts.loaded)) && (
+                <PointCards store={pts} today={TODAY} nowMs={nowMs} canManage={canManage} canRemove={canRemove} />
+              )}
+            </>}
           />
         )}
       </HubShell>
 
       <ReasonSheet target={reasonFor} onClose={() => setReasonFor(null)} onSubmit={submitReason} />
       <ReasonSheet target={pts.reasonFor} onClose={() => pts.ask(null)} onSubmit={pts.submitReason} />
+      <ReasonSheet target={cool.reasonFor} onClose={() => cool.ask(null)} onSubmit={cool.submitReason} />
 
       {toast && (
         <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-[70] bg-ink text-white text-sm font-medium px-5 py-3 rounded-xl shadow-xl flex items-center gap-2 max-w-sm w-[calc(100%-2rem)] mx-4">

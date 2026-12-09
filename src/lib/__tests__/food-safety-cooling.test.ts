@@ -175,3 +175,21 @@ describe('input checks', () => {
     expect(cleanSkip({ reason: 'HELD_HOT' }).ok).toBe(false)
   })
 })
+
+describe('coolingHistoryRows', () => {
+  it('readings in order, an overdue gap on an open batch, and the closing choice', async () => {
+    const { coolingHistoryRows } = await import('../food-safety/cooling-view')
+    const rv = (id: string, stage: 'START' | 'PLUS_2H' | 'PLUS_6H', temp: number, afterMin: number) => ({
+      id, stage, temp, limitMax: null, readAt: new Date(T0 + afterMin * MIN).toISOString(), logDate: '2026-12-08', time: '13:12',
+      recordedBy: 'JR', note: null, late: false, sentLate: false, takenAt: null, createdAt: '', voidedAt: null, voidedByName: null, voidReason: null, edits: [],
+    })
+    const base = {
+      itemName: 'Stock', quantity: null, method: 'ICE_BATH' as const, startTemp: 78, startedByName: 'JR', restartOfId: null, restartedAsId: null,
+      closedAction: null, closedByName: null, closedAt: null, closedNote: null, prepItemId: null, recipeId: null, prepLogId: null, revenueCenterId: null,
+    }
+    const open = { ...base, id: 'a', startedAt: new Date(T0).toISOString(), status: 'COOLING' as const, readings: [rv('a1', 'START', 78, 0)] }
+    const gone = { ...base, id: 'b', startedAt: new Date(T0 - 60 * MIN).toISOString(), status: 'DISCARDED' as const, readings: [rv('b2', 'PLUS_2H', 27, 60), rv('b1', 'START', 80, -60)] }
+    const rows = coolingHistoryRows([gone, open], T0 + 140 * MIN)
+    expect(rows.map(r => r.key)).toEqual(['a1', 'a-gap', 'b1', 'b2', 'b-closed'])
+  })
+})

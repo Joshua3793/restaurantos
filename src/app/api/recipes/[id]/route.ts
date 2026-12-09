@@ -31,12 +31,13 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
-  try { await requireSession('LEAD') }
+  const body = await req.json()
+  // The food-safety flag ("Cools after cooking") is a manager's call; the rest of the recipe is LEAD+.
+  try { await requireSession(body?.coolsAfterCooking !== undefined ? 'MANAGER' : 'LEAD') }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
   }
-  const body = await req.json()
   const {
     name, categoryId, baseYieldQty, yieldUnit, portionSize, portionUnit, menuPrice, notes, isActive, baseIngredientId, steps, revenueCenterId,
     // Run-sheet timing on the recipe itself (the PrepItem overrides sit above these),
@@ -45,7 +46,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     // One Method, with waits — supersedes `steps` + `stages` (both still accepted for a release).
     method,
     prep,
+    coolsAfterCooking,
   } = body
+  if (coolsAfterCooking !== undefined && typeof coolsAfterCooking !== 'boolean') {
+    return NextResponse.json({ error: 'coolsAfterCooking must be true or false' }, { status: 400 })
+  }
 
   // Validate + normalize units when they're being changed.
   let canonYield: string | undefined
@@ -123,6 +128,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       ...(passiveNote    !== undefined ? { passiveNote: passiveNote || null } : {}),
       ...(stagesData     !== undefined ? { stages: stagesData } : {}),
       ...(methodData     !== undefined ? { method: methodData } : {}),
+      ...(coolsAfterCooking !== undefined ? { coolsAfterCooking } : {}),
     },
   })
 
