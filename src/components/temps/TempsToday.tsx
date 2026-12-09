@@ -52,7 +52,9 @@ function UnitRow({ u, due, onLog }: { u: TempUnit; due: UnitDue; onLog: () => vo
   )
 }
 
-export function TempsToday({ board, handlers, canManage, canRemove, loadFailed }: {
+export function TempsToday({ board, handlers, canManage, canRemove, loadFailed, after }: {
+  /** The cards after Hot holding (Dishwasher, Sanitizer, Calibration): the right column, or below on a phone. */
+  after?: React.ReactNode
   /** Today's units with what each needs (src/lib/temps/due.ts), in the kitchen's own order. */
   board: DueBoard<TempUnit>
   handlers: TempHandlers
@@ -79,14 +81,17 @@ export function TempsToday({ board, handlers, canManage, canRemove, loadFailed }
         ))}
       </CategoryCard>
     ))
-  // The first category fills the left column, the rest stack on the right.
-  const columns = cards.length > 1 ? [cards.slice(0, 1), cards.slice(1)] : [cards]
+  // With the other logs: units on the left, the other logs on the right. Units
+  // alone: the first category fills the left column, the rest stack on the right.
+  const columns: React.ReactNode[] = after
+    ? [cards.length ? cards : null, after].filter(Boolean)
+    : cards.length > 1 ? [cards.slice(0, 1), cards.slice(1)] : [cards]
 
   return (
     <>
       <div className="mt-3"><PillLegend /></div>
 
-      {board.total === 0 && !loadFailed && (
+      {board.total === 0 && !loadFailed && !after && (
         <div className="mt-4 bg-paper border border-line rounded-lg px-[18px] py-3.5 text-[14px] text-ink-3">
           No units yet{canManage ? '. Add one under Set up units.' : '.'}
         </div>

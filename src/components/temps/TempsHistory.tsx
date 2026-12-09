@@ -40,15 +40,17 @@ export interface TempsHistoryProps {
   setShowVoided: (v: boolean) => void
   ask: (t: ReasonTarget) => void
   onExport: () => void
+  /** The "which log" picker, first in the filter row. */
+  lead?: React.ReactNode
 }
 
 type Row = HistoryRow<HistoryReading, TempUnit>
 
-const RANGES: [string, string][] = [['7', 'Last 7 days'], ['14', 'Last 14 days'], ['30', 'Last 30 days'], ['0', 'All time'], ['custom', 'Custom dates']]
+export const RANGES: [string, string][] = [['7', 'Last 7 days'], ['14', 'Last 14 days'], ['30', 'Last 30 days'], ['0', 'All time'], ['custom', 'Custom dates']]
 
-const CONTROL = 'min-h-[44px] lg:min-h-[36px] rounded-full border border-line bg-paper text-[13px] text-ink-2 outline-none focus:border-ink-3'
+export const CONTROL = 'min-h-[44px] lg:min-h-[36px] rounded-full border border-line bg-paper text-[13px] text-ink-2 outline-none focus:border-ink-3'
 
-function PillSelect({ value, onChange, label, children }: { value: string; onChange: (v: string) => void; label: string; children: React.ReactNode }) {
+export function PillSelect({ value, onChange, label, children }: { value: string; onChange: (v: string) => void; label: string; children: React.ReactNode }) {
   return (
     <span className="relative inline-flex max-w-[min(100%,240px)]">
       <select value={value} aria-label={label} onChange={e => onChange(e.target.value)} className={`${CONTROL} appearance-none pl-3.5 pr-8 w-full min-w-0 truncate cursor-pointer`}>
@@ -110,6 +112,7 @@ export function TempsHistory(p: TempsHistoryProps) {
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 mt-3">
+        {p.lead}
         <PillSelect value={p.unitId} onChange={p.setUnitId} label="Unit">
           <option value="">All units</option>
           {p.units.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}

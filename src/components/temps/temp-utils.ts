@@ -82,6 +82,10 @@ export interface ReasonTarget {
   unitName: string
   time: string
   temp: number
+  /** What the number is measured in, as written after it. Default '°C'. */
+  unitLabel?: string
+  /** A test-strip reading is tapped, not typed: the values to offer. */
+  choices?: number[]
 }
 
 export type UnitStatus = 'wait' | 'ok' | 'bad'
@@ -260,6 +264,9 @@ function downloadCSV(rows: (string | number)[][], filename: string) {
     .join('\n')
   void shareOrDownload({ filename, mime: 'text/csv;charset=utf-8', data: '\ufeff' + csv })
 }
+
+/** Hand any log's rows to the share sheet / a download as an Excel-ready CSV. */
+export const downloadRowsCSV = (rows: (string | number)[][], filename: string) => downloadCSV(rows, filename)
 
 // Builds the food-safety record from a flat History reading list and triggers
 // a download. UTF-8 BOM so Excel opens it cleanly; columns mirror the prototype.
