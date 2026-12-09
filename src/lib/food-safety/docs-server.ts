@@ -1,5 +1,6 @@
 // Server side of Documents: load and serialize (rules: ./docs.ts).
 import 'server-only'
+import { createHash } from 'crypto'
 import { PDFDocument } from 'pdf-lib'
 import { prisma } from '@/lib/prisma'
 import { pacificDate } from '@/lib/checklists/rules'
@@ -138,3 +139,7 @@ export async function pdfPageCount(url: string | null, name: string | null): Pro
     return null
   }
 }
+
+/** Inspection mode: the lock's token is stored hashed, the exit code hashed with it. */
+export const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+export const codeHashOf = (token: string, code: string) => sha(`${token}:${code}`)
