@@ -135,7 +135,7 @@ const hasNote = (n: string | null | undefined) => !!n && n.trim().length > 0
 const bornAfter = (createdAt: string | null | undefined, date: string) => !!createdAt && pacificDate(new Date(createdAt)) > date
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-function unitDueOn(u: DayUnit, date: string, nowMs: number): UnitDue {
+export function unitDueOn(u: DayUnit, date: string, nowMs: number): UnitDue {
   const times = bornAfter(u.createdAt, date) ? [] : u.checkTimes
   return unitDue(
     { id: u.id, name: u.name, safeMin: u.safeMin, safeMax: u.safeMax, checkTimes: times, recheckMin: u.recheckMin ?? undefined },
@@ -144,7 +144,7 @@ function unitDueOn(u: DayUnit, date: string, nowMs: number): UnitDue {
   )
 }
 
-function pointDueOn(p: DayPoint, date: string, nowMs: number): UnitDue {
+export function pointDueOn(p: DayPoint, date: string, nowMs: number): UnitDue {
   const view: FsPointView = { ...p, checkTimes: bornAfter(p.createdAt, date) ? [] : p.checkTimes }
   return pointDue(view, live(p.readings), date, nowMs)
 }
@@ -221,7 +221,7 @@ function countHonest(tally: Tally, r: Honest & { recordedBy?: string | null }) {
 }
 
 /** Whether the weekly calibration was due on `date` and never done that week (shown on the weekday's sheet once the week is over). */
-function calibrationMissedOn(p: DayPoint, date: string, today: string): boolean {
+export function calibrationMissedOn(p: DayPoint, date: string, today: string): boolean {
   if (weekdayOfDate(date) !== (p.weekday ?? 5)) return false
   if (addDays(date, 7) > today) return false
   if (bornAfter(p.createdAt, date)) return false
