@@ -30,7 +30,7 @@ interface ItemBase {
 }
 
 export type CookItem =
-  | (ItemBase & { kind: 'STEP'; number: number; text: string })
+  | (ItemBase & { kind: 'STEP'; number: number; text: string; ph?: boolean })
   | (ItemBase & { kind: 'WAIT'; note: string | null })
 
 export function cookSequence(method: MethodStep[] | null | undefined): CookItem[] | null {
@@ -54,6 +54,7 @@ export function cookSequence(method: MethodStep[] | null | undefined): CookItem[
     const stepChain = activeOf.get(step.key) ?? passiveOf.get(step.key) ?? null
     out.push({
       kind: 'STEP', key: step.key, stepKey: step.key, number: idx + 1, text: step.text,
+      ...(step.ph ? { ph: true } : {}),
       minutes: step.minutes ?? 0, phase, chainIndex: stepChain, chainKey: keyOf(stepChain),
     })
     if (step.wait) {
@@ -104,7 +105,7 @@ export function waitClock(item: CookItem & { kind: 'WAIT' }, log: CursorLog, now
   return { readyAtMs, leftMin: Math.ceil(Math.max(0, readyAtMs - nowMs) / 60_000), state: restState(readyAtMs, nowMs) }
 }
 
-export type NextKind = 'work' | 'wait' | 'held' | 'ready' | 'log'
+export type NextKind = 'work' | 'wait' | 'held' | 'ready' | 'log' | 'ph'
 export interface NextAction { kind: NextKind; to: number | null; label: string; sub: string }
 
 /** Button wording, spelled out so it reads at a glance: "5 min", "2 h 45 min". */
@@ -117,9 +118,17 @@ export function fmtDur(min: number): string {
 
 const handsOnSub = (m: number) => (m > 0 ? `Hands-on · ${fmtDur(m)}` : 'Hands-on')
 
-export function nextAction(seq: CookItem[], pos: number, clock: WaitClock | null): NextAction {
+/**
+ * `phLogged`: the "Test pH" step keys this job already has a reading for. A pH
+ * step without one holds the job: the button is "Log pH" (no `to` — the host
+ * opens the pH sheet), never Next or Log yield.
+ */
+export function nextAction(seq: CookItem[], pos: number, clock: WaitClock | null, phLogged?: readonly string[] | null): NextAction {
   const cur = seq[pos]
   const nxt = seq[pos + 1]
+  if (cur && cur.kind === 'STEP' && cur.ph && !(phLogged ?? []).includes(cur.key)) {
+    return { kind: 'ph', to: null, label: 'Log pH', sub: 'Needed before you move on' }
+  }
   if (!cur || !nxt) return { kind: 'log', to: null, label: 'Log yield', sub: '' }
   // A wait is only "ready" on a clock that has run out — no clock reads as resting.
   if (cur.kind === 'WAIT' && (!clock || clock.state === 'resting')) {

@@ -62,7 +62,7 @@ export function cardView(row: GoRow<PrepItemRich>, nowMs: number): CardView {
     const readyMin = pacificMinuteOfDay(clock.readyAtMs)
     const next = seq?.[pos + 1]
     const upNext = next && next.kind === 'STEP' ? `Up next: ${next.text}` : null
-    const action = nextAction(seq!, pos, clock)
+    const action = nextAction(seq!, pos, clock, log?.ph?.logged)
     if (clock.state === 'resting') {
       return {
         clock: fmtMins(clock.leftMin), clockSub: `left · ready ${fmtClock(readyMin)}`,
@@ -91,7 +91,7 @@ export function cardView(row: GoRow<PrepItemRich>, nowMs: number): CardView {
       clock: 'Resting', clockSub: cur.minutes > 0 ? `${fmtMins(cur.minutes)} wait` : 'wait',
       clockCls: 'text-blue-text', subCls: 'text-blue-text',
       stepLabel: `Wait · ${cur.phase ?? 'resting'}`, stepText: cur.note,
-      action: nextAction(seq, pos, null), qtyLine,
+      action: nextAction(seq, pos, null, log?.ph?.logged), qtyLine,
     }
   }
 
@@ -100,7 +100,7 @@ export function cardView(row: GoRow<PrepItemRich>, nowMs: number): CardView {
   const elapsed = from != null ? minutesBetween(from, nowMs) : 0
   if (cur && cur.kind === 'STEP' && seq) {
     const over = cur.minutes > 0 && elapsed > cur.minutes
-    const action = nextAction(seq, pos, null)
+    const action = nextAction(seq, pos, null, log?.ph?.logged)
     return {
       clock: fmtMins(elapsed),
       clockSub: cur.minutes > 0 ? (over ? `over by ${fmtMins(elapsed - cur.minutes)}` : `of ${fmtMins(cur.minutes)}`) : 'on this step',

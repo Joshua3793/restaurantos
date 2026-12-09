@@ -73,6 +73,7 @@ const KIND_CLS: Record<NextAction['kind'], string> = {
   held: 'bg-paper text-ink-2 border-line-2 border-dashed',
   ready: 'bg-green-text text-paper border-green-text',
   log: 'bg-ink text-paper border-ink',
+  ph: 'bg-gold-soft text-gold-2 border-gold',
 }
 const SUB_CLS: Record<NextAction['kind'], string> = {
   work: 'text-line-2',
@@ -80,12 +81,14 @@ const SUB_CLS: Record<NextAction['kind'], string> = {
   held: 'text-ink-2',
   ready: 'text-paper',
   log: 'text-line-2',
+  ph: 'text-gold-2',
 }
 
 function Glyph({ kind }: { kind: NextAction['kind'] }) {
   if (kind === 'work') return <span className="w-[11px] h-[11px] rounded-[3px] bg-gold shrink-0" />
   if (kind === 'ready') return <span className="w-[11px] h-[11px] rounded-[3px] bg-paper shrink-0" />
   if (kind === 'log') return <span className="w-[11px] h-[11px] rounded-full bg-green shrink-0" />
+  if (kind === 'ph') return <span className="font-mono text-[10px] font-bold leading-none px-1 py-[2px] rounded-[4px] bg-gold text-paper shrink-0">pH</span>
   return (
     <span className={`w-[18px] h-[10px] rounded-full border-[1.5px] border-dashed shrink-0 ${kind === 'wait' ? 'border-blue' : 'border-ink-4'}`} />
   )

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
+import { parseMethod } from '@/lib/recipe-method'
+import { hasPhSteps, phStepsMissing, PH_NEEDED_DONE_ERROR } from '@/lib/food-safety/ph-prep'
+import { ensurePrepPhBatch, prepPhByLog } from '@/lib/food-safety/ph-server'
 import { validatePrepQty } from '@/lib/prep-utils'
 import { prepDayFrom, prepDayRange, prepDayStart, prepDaysAgo } from '@/lib/prep-day'
 import { LIVE_LOG_SELECT, NEWEST_FIRST, ensureLiveLogs, markPlanDirty } from '@/lib/prep-plan-server'
@@ -54,7 +57,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  try { await requireSession() }
+  let user: Awaited<ReturnType<typeof requireSession>>
+  try { user = await requireSession() }
   catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
     throw e
@@ -87,8 +91,9 @@ export async function POST(req: NextRequest) {
 
   const prepItem = await prisma.prepItem.findUnique({
     where: { id: prepItemId },
-    select: { revenueCenterId: true, unit: true, linkedRecipe: { select: { yieldUnit: true, baseYieldQty: true } } },
+    select: { revenueCenterId: true, unit: true, linkedRecipe: { select: { yieldUnit: true, baseYieldQty: true, method: true } } },
   })
+  const phMethod = hasPhSteps(parseMethod(prepItem?.linkedRecipe?.method)) ? parseMethod(prepItem?.linkedRecipe?.method) : null
 
   const revenueCenterId: string | null = prepItem?.revenueCenterId ?? body.revenueCenterId ?? null
   if (!revenueCenterId) {
@@ -137,6 +142,15 @@ export async function POST(req: NextRequest) {
     : live
   const date = explicitDay ?? prepDayStart()
 
+  // Food safety: a recipe with "Test pH" steps can't be finished until each has
+  // its reading on the job's batch (src/lib/food-safety/ph-prep.ts).
+  if (phMethod && (status === 'DONE' || status === 'PARTIAL')) {
+    const logged = existing ? (await prepPhByLog([existing.id])).get(existing.id)?.logged ?? [] : []
+    if (phStepsMissing(phMethod, logged).length) {
+      return NextResponse.json({ error: PH_NEEDED_DONE_ERROR, code: 'PH_NEEDED' }, { status: 409 })
+    }
+  }
+
   const now = new Date()
   const stamp: { startedAt?: Date; completedAt?: Date | null } = {}
   if (status === 'IN_PROGRESS') {
@@ -175,6 +189,10 @@ export async function POST(req: NextRequest) {
           ...stamp,
         },
       })
+
+  if (phMethod && log.status === 'IN_PROGRESS') {
+    await ensurePrepPhBatch(log.id, user).catch(e => console.error('[prep/logs POST] pH batch', e))
+  }
 
   // Draft edits after posting → the kitchen is on a stale list; flag the post.
   // Mirrors the log PUT: a draft edit that lands here (the offline queue replaying
