@@ -11,8 +11,10 @@ import { Sheet } from './Sheet'
 import { AddUnitForm, UnitEditForm } from './UnitForms'
 import { TEMP_GROUPS, type TempHandlers, type TempUnit } from './temp-utils'
 
-export function TempsSetup({ units, handlers, canManage, rcLabel, loadFailed }: {
+export function TempsSetup({ units, offUnits, handlers, canManage, rcLabel, loadFailed }: {
   units: TempUnit[]
+  /** Switched off: off the daily list, readings kept. A manager can switch one back on. */
+  offUnits: TempUnit[]
   handlers: TempHandlers
   canManage: boolean
   /** Where a new unit is added (shown on the form, never silent). */
@@ -24,6 +26,13 @@ export function TempsSetup({ units, handlers, canManage, rcLabel, loadFailed }: 
   const editing = editId ? units.find(u => u.id === editId) : undefined
   // Fixed category order, then the kitchen's own order inside each.
   const ordered = TEMP_GROUPS.flatMap(g => units.filter(u => u.type === g.type))
+  const orderedOff = TEMP_GROUPS.flatMap(g => offUnits.filter(u => u.type === g.type))
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const switchOn = async (id: string) => {
+    setBusyId(id)
+    await handlers.restoreUnit(id)
+    setBusyId(null)
+  }
 
   return (
     <div className="mt-4 max-w-[720px]">
@@ -40,6 +49,20 @@ export function TempsSetup({ units, handlers, canManage, rcLabel, loadFailed }: 
           >
             <RowTitle name={u.name} />
             <div className={FS_META}>{setupLine(u)}</div>
+          </CheckRow>
+        ))}
+        {orderedOff.map(u => (
+          <CheckRow
+            key={u.id}
+            tag={<StatePill tone="good">Switched off</StatePill>}
+            action={canManage ? (
+              <RowButton onClick={() => switchOn(u.id)} disabled={busyId === u.id} aria-label={`Switch on ${u.name}`}>
+                {busyId === u.id ? 'Switching…' : 'Switch on'}
+              </RowButton>
+            ) : undefined}
+          >
+            <RowTitle name={<span className="text-ink-3">{u.name}</span>} />
+            <div className={FS_META}>{setupLine(u)} · not on the daily list</div>
           </CheckRow>
         ))}
         <CheckRow action={canManage ? <RowButton onClick={() => setAdding(true)}>+ Add unit</RowButton> : undefined}>

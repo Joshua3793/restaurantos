@@ -14,6 +14,7 @@ export function serializeUnit(u: {
   checkTimes?: unknown
   recheckMin?: number | null
   createdAt?: Date
+  isActive?: boolean
   readings?: { id: string; time: string; temp: unknown; note?: string | null; recordedBy?: string | null }[]
 }) {
   return {
@@ -28,6 +29,8 @@ export function serializeUnit(u: {
     recheckMin: u.recheckMin === undefined ? RECHECK_MIN : u.recheckMin,
     // The day the unit was added: History shows no "Not recorded" gap before it.
     createdAt: u.createdAt ? u.createdAt.toISOString() : null,
+    // false = switched off: off the daily list, its readings still on the record.
+    isActive: u.isActive !== false,
     ...(u.readings
       ? { readings: u.readings.map(r => ({ id: r.id, time: r.time, temp: Number(r.temp), note: r.note ?? null, recordedBy: r.recordedBy ?? null })) }
       : {}),
@@ -39,12 +42,14 @@ export type TempUnitView = ReturnType<typeof serializeUnit>
 /**
  * Active units visible to these revenue centers (their own + shared/null), in
  * display order. `rcIds` null = every unit. With `date`, each unit carries
- * that day's readings, oldest first.
+ * that day's readings, oldest first. `includeOff` also returns switched-off
+ * units (`isActive: false`), for Set up units only: every other caller must
+ * leave it out, or a switched-off unit would ring and count again.
  */
-export async function loadTempUnits(rcIds: string[] | null, date: string | null): Promise<TempUnitView[]> {
+export async function loadTempUnits(rcIds: string[] | null, date: string | null, includeOff = false): Promise<TempUnitView[]> {
   const units = await prisma.tempUnit.findMany({
     where: {
-      isActive: true,
+      ...(includeOff ? {} : { isActive: true }),
       ...(rcIds ? { OR: [{ revenueCenterId: { in: rcIds } }, { revenueCenterId: null }] } : {}),
     },
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],

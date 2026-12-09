@@ -7,10 +7,11 @@ import { parseCheckTimes, parseRecheckMin } from '@/lib/alarms/rules'
 
 export const dynamic = 'force-dynamic'
 
-// ── GET /api/temps/units?rcId=&date=YYYY-MM-DD ────────────────────────────────
+// ── GET /api/temps/units?rcId=&date=YYYY-MM-DD&includeOff= ────────────────────
 // Returns active units visible to the revenue center (its own + shared/null).
 // When `date` is supplied, bundles that day's readings on each unit so the
-// Today view can load in a single request.
+// Today view can load in a single request. `includeOff=true` also returns
+// switched-off units (isActive: false) so Set up units can switch one back on.
 export async function GET(req: NextRequest) {
   try {
     const user = await requireSession()
@@ -21,7 +22,8 @@ export async function GET(req: NextRequest) {
     const locRcIds = locationId ? await resolveLocationRcIds(user, locationId) : null
 
     // rcId alone and a location both mean "these RCs + shared"; neither = every unit.
-    const units = await loadTempUnits(locRcIds ?? (rcId ? [rcId] : null), date)
+    const includeOff = searchParams.get('includeOff') === 'true'
+    const units = await loadTempUnits(locRcIds ?? (rcId ? [rcId] : null), date, includeOff)
 
     return NextResponse.json(units, {
       headers: { 'Cache-Control': 'private, max-age=5, stale-while-revalidate=30' },

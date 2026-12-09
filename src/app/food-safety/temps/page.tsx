@@ -88,6 +88,8 @@ function Temps() {
   const TODAY = todayKey()
 
   const [units, setUnits] = useState<TempUnit[]>([])
+  // Switched-off units: listed on Set up units only, so a manager can switch one back on.
+  const [offUnits, setOffUnits] = useState<TempUnit[]>([])
   // The "Why?" sheet (edit or void a reading), and whether History shows voided readings.
   const [reasonFor, setReasonFor] = useState<ReasonTarget | null>(null)
   const [showVoided, setShowVoided] = useState(false)
@@ -119,7 +121,7 @@ function Temps() {
   const load = useCallback(async () => {
     if (!scopeReady) return   // wait for the scope, or this fires an unscoped load first
     try {
-      const p = new URLSearchParams({ date: TODAY })
+      const p = new URLSearchParams({ date: TODAY, includeOff: 'true' })
       setScopeParams(p, { activeKind, activeRcId, activeRc, activeLocationId })
       // no-store: the route sends max-age=5, which let a reload right after
       // logging or Read serve the pre-write response (0/13 after 378 inserts).
@@ -127,7 +129,9 @@ function Temps() {
       const data = res.ok ? await res.json().catch(() => null) : null
       // A failed load never empties the page — "No units yet" would be a lie.
       if (!Array.isArray(data)) { setLoadError(true); return }
-      setUnits(data)
+      // Everything on this page except Set up units works from the units that are ON.
+      setUnits(data.filter((u: TempUnit) => u.isActive !== false))
+      setOffUnits(data.filter((u: TempUnit) => u.isActive === false))
       setLoadError(false)
     } catch {
       setLoadError(true)   // keep last good state
@@ -322,7 +326,21 @@ function Temps() {
       if (patch.checkTimes !== undefined || patch.recheckMin !== undefined) markAlarmDone({ kind: 'REFRESH' })
     },
     deleteUnit: async (id) => {
-      if (await send(`/api/temps/units/${id}`, { method: 'DELETE' })) await load()
+      if (!(await send(`/api/temps/units/${id}`, { method: 'DELETE' }))) return
+      await load()
+      markAlarmDone({ kind: 'REFRESH' })   // its checks stop ringing
+    },
+    restoreUnit: async (id) => {
+      const name = offUnits.find(u => u.id === id)?.name
+      const ok = await send(`/api/temps/units/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isActive: true }),
+      })
+      if (!ok) return
+      await load()
+      markAlarmDone({ kind: 'REFRESH' })   // its checks ring again
+      if (name) showToast(`Switched on · ${name}`)
     },
   }
 
@@ -441,7 +459,7 @@ function Temps() {
             onExport={onExport}
           />
         ) : view === 'setup' ? (
-          <TempsSetup units={units} handlers={handlers} canManage={canManage} rcLabel={rcLabel} loadFailed={loadError} />
+          <TempsSetup units={units} offUnits={offUnits} handlers={handlers} canManage={canManage} rcLabel={rcLabel} loadFailed={loadError} />
         ) : (
           <TempsToday board={board} handlers={handlers} canManage={canManage} canRemove={canRemove} loadFailed={loadError} />
         )}

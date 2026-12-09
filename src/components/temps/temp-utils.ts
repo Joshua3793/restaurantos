@@ -31,6 +31,8 @@ export interface TempUnit {
   checkTimes?: string[]
   /** Minutes after an out-of-range reading that phones ring for a re-check; null = off. */
   recheckMin?: number | null
+  /** false = switched off (only Set up units ever sees these). */
+  isActive?: boolean
   /** ISO time the unit was added. */
   createdAt?: string | null
   readings?: TempReading[] // today's readings, when loaded with ?date=
@@ -237,6 +239,8 @@ export interface TempHandlers {
   addUnit: (u: { name: string; type: TempType; safeMin: number | null; safeMax: number | null }) => void | Promise<void>
   updateUnit: (id: string, patch: { name?: string; safeMin?: number | null; safeMax?: number | null; checkTimes?: string; recheckMin?: number | null }) => void | Promise<void>
   deleteUnit: (id: string) => void | Promise<void>
+  /** Switch a switched-off unit back on (MANAGER+). */
+  restoreUnit: (id: string) => void | Promise<void>
 }
 
 // ── CSV / Excel export ───────────────────────────────────────────────────────
