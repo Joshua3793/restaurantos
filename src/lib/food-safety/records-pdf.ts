@@ -19,7 +19,7 @@ export interface Establishment {
   name: string
   /** "Fergie's Kitchen" — the kitchen (revenue center) the records cover. */
   kitchen: string | null
-  address: string | null
+  // No street address: Joshua, 2026-12-10, "no address". The header is place · kitchen, then the permit when there is one.
   /** "Health permit no. 12-345 · Vancouver Coastal Health" pieces. */
   permitNo: string | null
   authority: string | null
@@ -153,11 +153,13 @@ class Writer {
     const p = this.meta.place
     let y = H - M - 9
     this.text(`${p.name}${p.kitchen ? ` · ${p.kitchen}` : ''}`, M, y, this.f.b, 10.5)
-    const second = [p.address, p.permitNo ? `Health permit no. ${p.permitNo}${p.authority ? ` · ${p.authority}` : ''}` : null].filter(Boolean).join(' · ')
+    const second = p.permitNo ? `Health permit no. ${p.permitNo}${p.authority ? ` · ${p.authority}` : ''}` : ''
     const periodW = this.f.b.widthOfTextAtSize(this.meta.period, 9.5)
     this.text('PERIOD', W - M - this.f.m.widthOfTextAtSize('PERIOD', 7.5), y + 1, this.f.m, 7.5, INK2)
     y -= 12
-    for (const l of wrap(second || ' ', this.f.r, 8.5, CW - periodW - 24)) { this.text(l, M, y, this.f.r, 8.5); y -= 10.5 }
+    // No permit on file: no second line and no empty slot; the rule closes up under the name and period.
+    if (second) for (const l of wrap(second, this.f.r, 8.5, CW - periodW - 24)) { this.text(l, M, y, this.f.r, 8.5); y -= 10.5 }
+    else y -= 2
     this.text(this.meta.period, W - M - periodW, H - M - 21, this.f.b, 9.5)
     y -= 2
     this.page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 1.1, color: BLACK })

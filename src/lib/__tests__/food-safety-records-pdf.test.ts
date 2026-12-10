@@ -14,7 +14,7 @@ const fonts: PdfFonts = {
   mono: readFileSync(path.join(DIR, 'geist-mono', 'GeistMono-Regular.ttf')),
 }
 const meta: PdfMeta = {
-  place: { name: 'Fergie’s', kitchen: 'Fergie’s Kitchen', address: null, permitNo: 'HP-1234', authority: 'Vancouver Coastal Health' },
+  place: { name: 'Fergie’s', kitchen: 'Fergie’s Kitchen', permitNo: 'HP-1234', authority: 'Vancouver Coastal Health' },
   period: '1 – 30 November 2026',
   generatedBy: 'Joshua F.',
   generatedAt: 'Tue 8 Dec 2026, 3:05 pm',

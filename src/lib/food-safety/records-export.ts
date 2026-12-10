@@ -25,8 +25,6 @@ export async function establishment(rcId: string | null): Promise<Establishment>
   return {
     name: rc?.location.name ?? any?.name ?? 'Food safety records',
     kitchen: rc?.name ?? null,
-    // No address is stored anywhere yet (open question for the owner).
-    address: null,
     permitNo: permit?.number ?? null,
     authority: permit?.issuer ?? null,
   }
