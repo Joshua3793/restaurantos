@@ -1,5 +1,6 @@
 'use client'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { FsCheck } from '@/lib/food-safety/ties'
 import { useRc } from '@/contexts/RevenueCenterContext'
 import { useUser } from '@/contexts/UserContext'
 import { atLeast } from '@/lib/roles'
@@ -41,6 +42,8 @@ interface Raw {
   orders: OrdersResponse | null
   stations: TodayView['stations']
   handovers: HandoverNote[]
+  /** Stage 10: today's food-safety checks for this kitchen (GET /api/food-safety/ties). */
+  fsChecks: FsCheck[] | null
 }
 
 /**
@@ -56,7 +59,7 @@ export interface CountFoodCost {
 }
 
 const EMPTY: Raw = {
-  prep: [], foodCost: null, countFoodCost: null, yesterday: null, lastClose: null, orders: null, stations: [], handovers: [],
+  prep: [], foodCost: null, countFoodCost: null, yesterday: null, lastClose: null, orders: null, stations: [], handovers: [], fsChecks: null,
 }
 
 const getJson = (url: string) =>
@@ -131,9 +134,11 @@ export function useStartData() {
       if (rcOnly && isLead) {
         getJson(`/api/checklists/today?rcId=${rcOnly}&phase=${phase}`).then(v => put('stations', arr(v?.stations)))
         getJson(`/api/checklists/handovers?rcId=${rcOnly}`).then(v => put('handovers', arr<HandoverNote>(v?.notes)))
+        getJson(`/api/food-safety/ties?rcId=${rcOnly}`).then(v => put('fsChecks', Array.isArray(v?.checks) ? (v.checks as FsCheck[]) : null))
       } else {
         put('stations', [])
         put('handovers', [])
+        put('fsChecks', null)
       }
 
       if (isManager) {
@@ -224,6 +229,7 @@ export function useStartData() {
     // The prep list, for the "Ready for doors" 911 gauge.
     prep: raw.prep,
     handovers: raw.handovers,
+    fsChecks: raw.fsChecks,
     hasOrders: raw.orders != null,
     lastClose: raw.lastClose,
     yesterday: raw.yesterday,

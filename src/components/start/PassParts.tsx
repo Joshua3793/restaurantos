@@ -1,4 +1,5 @@
 'use client'
+import { openingChecks } from '@/lib/food-safety/ties'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Flag } from 'lucide-react'
@@ -280,13 +281,19 @@ export function DayPartPill({ d }: { d: StartData }) {
  */
 export function ReadyForDoors({ d, compact = false }: { d: StartData; compact?: boolean }) {
   if (!d.isRc || !d.loaded || dayPart(d.status) !== 'before' || d.phase !== 'OPEN') return null
-  const r = readyForDoors(d.stations, d.prep)
+  const doorsAt = d.status.kind === 'upcoming'
+    ? `${String(Math.floor(d.status.service.timeMinutes / 60)).padStart(2, '0')}:${String(d.status.service.timeMinutes % 60).padStart(2, '0')}`
+    : null
+  const r = readyForDoors(d.stations, d.prep, d.fsChecks ? openingChecks(d.fsChecks, doorsAt) : null)
   if (r.gauges.length === 0) return null
   const tone = r.pct >= 100 ? 'bg-green' : 'bg-gold'
-  const hrefFor = (k: string) => (k === 'prep' ? '/prep' : '/checklist/today?phase=OPEN')
+  const hrefFor = (k: string) => (k === 'prep' ? '/prep' : k === 'fs' ? '/food-safety' : '/checklist/today?phase=OPEN')
   return (
     <section aria-label="Ready for doors" className={`bg-paper border border-line rounded-[14px] overflow-hidden ${compact ? '' : 'mt-5'}`}>
-      <div className={`grid ${compact ? 'grid-cols-1' : 'grid-cols-[220px_repeat(3,minmax(0,1fr))]'}`}>
+      <div
+        className={`grid ${compact ? 'grid-cols-1' : ''}`}
+        style={compact ? undefined : { gridTemplateColumns: `220px repeat(${r.gauges.length}, minmax(0, 1fr))` }}
+      >
         <div className={`flex items-center gap-3 ${compact ? 'px-4 pt-3.5 pb-2' : 'px-[18px] py-4'}`}>
           <span className="font-mono text-[22px] font-semibold tracking-[-0.03em]">{r.pct}%</span>
           <span className="flex flex-col">
@@ -307,6 +314,7 @@ export function ReadyForDoors({ d, compact = false }: { d: StartData; compact?: 
             <span className="block h-1.5 rounded-full bg-bg-2 overflow-hidden">
               <span className={`block h-full ${g.done >= g.of ? 'bg-green' : tone}`} style={{ width: `${Math.round((g.done / g.of) * 100)}%` }} />
             </span>
+            {g.note && <span className={`font-mono text-[10px] leading-[1.45] uppercase break-words ${g.done >= g.of ? 'text-ink-3' : 'text-gold-2'}`}>{g.note}</span>}
           </Link>
         ))}
       </div>

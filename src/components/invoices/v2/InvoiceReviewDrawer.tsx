@@ -8,6 +8,7 @@ import {
 import { X, Check, Loader2, AlertTriangle, ChevronUp, ChevronDown, ChevronLeft, Search, Plus, Eye } from 'lucide-react'
 import { DrawerContext, type DrawerContextValue } from './context'
 import { LineItemCard } from './card'
+import { ReceivingFoodSafety } from './food-safety'
 import { type InventorySearchResult, matchPatchFromResult, TieOutStrip, type HeaderMoneyPatch } from './composites'
 import { ActButton, IssueBadge, TOUCH_TARGET } from './atoms'
 import { ImpactStrip, ReviewProgress, SectionDivider, type ImpactMetric, type ReviewSegment } from './chrome'
@@ -2230,6 +2231,21 @@ export function InvoiceReviewDrawer({
 
                   {reviewSegment !== 'paper' && sections.attention.length === 0 && sections.matched.length === 0 && sections.charges.length === 0 && (
                     <div className="flex items-center justify-center h-32 text-[13px] text-ink-4">No line items.</div>
+                  )}
+
+                  {/* Food safety on receiving: shellfish tags + did it arrive cold. Never blocks approve. */}
+                  {(reviewSegment === 'all' || reviewSegment === 'paper') && role !== null && atLeast(role, 'LEAD') && (
+                    <ReceivingFoodSafety
+                      session={session}
+                      onSession={(patch, lines) => setSession(s => {
+                        if (!s) return s
+                        const byId = new Map((lines ?? []).map(l => [l.id, l.patch]))
+                        return {
+                          ...s, ...patch,
+                          scanItems: byId.size ? s.scanItems.map(i => (byId.has(i.id) ? { ...i, ...byId.get(i.id) } : i)) : s.scanItems,
+                        }
+                      })}
+                    />
                   )}
 
                   {/* The scanner missed a line: add it, with the same card as the rest. */}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
+import { loadCloseFoodSafety } from '@/lib/food-safety/ties-server'
 import { closeBusinessDate, computeTempsReady, computeProgress, loadStationsClosed, retryOnUniqueRace } from '@/lib/eod-close'
 
 export const dynamic = 'force-dynamic'
@@ -19,11 +20,12 @@ export async function POST(req: NextRequest) {
       select: { id: true },
     }))
     // The gate: temps ready AND every station's closing run signed off.
-    const [stations, temps] = await Promise.all([
+    const [stations, temps, fs] = await Promise.all([
       loadStationsClosed(rcId),
       computeTempsReady(rcId, date),
+      loadCloseFoodSafety(rcId, date),
     ])
-    const progress = computeProgress(stations, temps)
+    const progress = computeProgress(stations, temps, fs)
     if (!progress.ready) return NextResponse.json({ error: 'Not ready to close', progress }, { status: 409 })
 
     const dayStart = new Date(`${date}T00:00:00.000Z`)
@@ -46,6 +48,7 @@ export async function POST(req: NextRequest) {
       checklist: { done: progress.done, total: progress.total },
       stations: { signed: progress.stationsSigned, total: progress.stationsTotal },
       tempsReady: progress.tempsReady,
+      foodSafety: progress.foodSafety ? { ok: progress.foodSafety.ok, line: progress.foodSafety.line } : null,
       signedOffByName: user.name ?? user.email ?? null,
       signedOffAt: signedOffAt.toISOString(),
     }

@@ -5,6 +5,7 @@ import type { Phase } from './rules'
 import { snapshotLines } from './snapshot'
 import { sharedState } from './links'
 import { topUpLineChecks } from '@/lib/line-check/snapshot'
+import { CHEMICALS, chemicalOf, limitLabel, pointLimit, stripValues, type PointKind } from '@/lib/food-safety/points'
 
 /** The station's Prep list for a run. A failure is logged, never thrown: the checklist must load. */
 async function lineListSafely(runId: string): Promise<void> {
@@ -46,7 +47,10 @@ export async function ensureRun(
       items: {
         orderBy: { sortOrder: 'asc' },
         // A TEMP item's safe range comes from its Temps unit (the item stores none).
-        include: { tempUnit: { select: { safeMin: true, safeMax: true } } },
+        include: {
+          tempUnit: { select: { safeMin: true, safeMax: true } },
+          fsPoint: { select: { kind: true, targetMin: true, targetMax: true, config: true } },
+        },
       },
     },
   })
@@ -121,6 +125,10 @@ export type LineView = {
   safeMin: number | null
   safeMax: number | null
   tempUnitId: string | null
+  /** Food safety log (Stage 10): where the answer is filed. null = a plain line (or a TEMP line, see tempUnitId). */
+  fs: LineFs | null
+  /** A dishwasher line's wash temperature, beside `value` (the rinse). */
+  washTemp: number | null
   /** 'HH:MM' or null */
   dueBy: string | null
   /** Same value on every list that carries this job; null = this list only */
@@ -140,6 +148,19 @@ export type LineView = {
   resolvedByName: string | null
   /** ISO string, or null */
   resolvedAt: string | null
+}
+
+/** A food-safety line's hub target, as the cook's line draws it. */
+export type LineFs = {
+  kind: 'SANITIZER' | 'DISHWASHER' | 'PEST'
+  /** The hub log's name: "Bucket · Dish", "Dishwasher", "Daily pest check". */
+  name: string
+  /** Sanitizer: the values printed on the test strip (tap one). */
+  strip: number[] | null
+  /** Dishwasher: wash temperature is asked every time. */
+  needsWash: boolean
+  /** "QUAT · TARGET 200 PPM". */
+  target: string | null
 }
 
 /** One run with its lines (by sortOrder) and crew (by joinedAt). Dates are ISO strings so the JSON is stable. */
@@ -164,7 +185,7 @@ const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() 
 export type RunRow = Prisma.ChecklistRunGetPayload<{ include: { lines: true; crew: true } }>
 
 /** Maps a run row (lines by sortOrder, crew by joinedAt, as the caller ordered them) to the shape the screens read. */
-export function toRunView(run: RunRow): RunView {
+export function toRunView(run: RunRow, fs: Map<string, LineFs> = new Map()): RunView {
   return {
     id: run.id,
     stationId: run.stationId,
@@ -187,6 +208,8 @@ export function toRunView(run: RunRow): RunView {
       safeMin: num(l.safeMin),
       safeMax: num(l.safeMax),
       tempUnitId: l.tempUnitId,
+      fs: l.fsPest ? PEST_FS : l.fsPointId ? fs.get(l.fsPointId) ?? null : null,
+      washTemp: num(l.washTemp),
       dueBy: l.dueBy,
       linkId: l.linkId,
       sortOrder: l.sortOrder,
@@ -215,7 +238,29 @@ export async function loadRunView(runId: string): Promise<RunView> {
     },
   })
   if (!run) throw new Error(`Checklist run ${runId} not found`)
-  return toRunView(run)
+  return toRunView(run, await loadLineFs(run.lines.map(l => l.fsPointId)))
+}
+
+export const PEST_FS: LineFs = { kind: 'PEST', name: 'Daily pest check', strip: null, needsWash: false, target: null }
+
+/** The hub points the lines file into, as the cook's line draws them (strip values, wash, target words). */
+export async function loadLineFs(ids: (string | null)[]): Promise<Map<string, LineFs>> {
+  const want = [...new Set(ids.filter((x): x is string => !!x))]
+  if (want.length === 0) return new Map()
+  const rows = await prisma.fsPoint.findMany({ where: { id: { in: want } }, select: { id: true, kind: true, name: true, chemical: true, config: true, targetMin: true, targetMax: true, checkTimes: true, isActive: true, revenueCenterId: true, sortOrder: true, createdAt: true } })
+  const out = new Map<string, LineFs>()
+  for (const r of rows) {
+    const like = { ...r, kind: r.kind as PointKind, targetMin: r.targetMin == null ? null : Number(r.targetMin), targetMax: r.targetMax == null ? null : Number(r.targetMax) }
+    const chem = chemicalOf(like)
+    out.set(r.id, {
+      kind: r.kind === 'DISHWASHER' ? 'DISHWASHER' : 'SANITIZER',
+      name: r.name,
+      strip: stripValues(like),
+      needsWash: r.kind === 'DISHWASHER',
+      target: [chem ? CHEMICALS[chem].label : null, `target ${limitLabel(pointLimit(like))}`].filter(Boolean).join(' · '),
+    })
+  }
+  return out
 }
 
 /**

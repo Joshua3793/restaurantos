@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
+import { loadCloseFoodSafety } from '@/lib/food-safety/ties-server'
 import { closeBusinessDate, computeTempsReady, computeProgress, loadStationsClosed, retryOnUniqueRace } from '@/lib/eod-close'
 
 export const dynamic = 'force-dynamic'
@@ -12,7 +13,7 @@ export async function GET(req: NextRequest) {
     if (!rcId) return NextResponse.json({ error: 'rcId required' }, { status: 400 })
     const date = closeBusinessDate()
 
-    const [stations, temps, close] = await Promise.all([
+    const [stations, temps, close, fs] = await Promise.all([
       // The gate: every station's closing run signed off (station checklists,
       // at the closing shift's date) AND temps — see computeProgress.
       loadStationsClosed(rcId),
@@ -26,9 +27,10 @@ export async function GET(req: NextRequest) {
           labourCost: true, grossSales: true, compsVoids: true, discounts: true,
         },
       })),
+      loadCloseFoodSafety(rcId, date),
     ])
 
-    const progress = computeProgress(stations, temps)
+    const progress = computeProgress(stations, temps, fs)
 
     return NextResponse.json({
       date,

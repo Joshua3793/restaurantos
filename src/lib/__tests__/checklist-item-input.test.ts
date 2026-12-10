@@ -29,21 +29,21 @@ describe('parseItemInput', () => {
   it('a valid NUMBER item round-trips', () => {
     expect(ok(base)).toEqual({
       title: 'Lowboy temp', howTo: 'Probe the middle shelf', isBlocker: true, answer: 'NUMBER',
-      unit: '°C', safeMin: 0, safeMax: 4, tempUnitId: null, days: 127, dueBy: null, alarm: false, categoryId: 'c1',
+      unit: '°C', safeMin: 0, safeMax: 4, tempUnitId: null, days: 127, dueBy: null, alarm: false, categoryId: 'c1', fsPointId: null, fsPest: false,
     })
   })
 
   it('a valid TICK item round-trips and drops unit, range and Temps unit', () => {
     expect(ok({ ...base, answer: 'TICK', tempUnitId: 't1', isBlocker: false, howTo: '  ' })).toEqual({
       title: 'Lowboy temp', howTo: null, isBlocker: false, answer: 'TICK',
-      unit: null, safeMin: null, safeMax: null, tempUnitId: null, days: 127, dueBy: null, alarm: false, categoryId: 'c1',
+      unit: null, safeMin: null, safeMax: null, tempUnitId: null, days: 127, dueBy: null, alarm: false, categoryId: 'c1', fsPointId: null, fsPest: false,
     })
   })
 
   it('a valid TEMP item round-trips; unit and range come from the Temps unit', () => {
     expect(ok({ ...base, answer: 'TEMP', tempUnitId: 't1', unit: '°F', safeMin: 3, safeMax: 1 })).toEqual({
       title: 'Lowboy temp', howTo: 'Probe the middle shelf', isBlocker: true, answer: 'TEMP',
-      unit: null, safeMin: null, safeMax: null, tempUnitId: 't1', days: 127, dueBy: null, alarm: false, categoryId: 'c1',
+      unit: null, safeMin: null, safeMax: null, tempUnitId: 't1', days: 127, dueBy: null, alarm: false, categoryId: 'c1', fsPointId: null, fsPest: false,
     })
   })
 

@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireSession } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { parseItemInput } from '@/lib/checklists/item-input'
-import { ITEM_SELECT, caught, fail, notFound, readBody, tempUnitAllowed, toEditItem } from '@/lib/checklists/edit-server'
+import { ITEM_SELECT, caught, fail, notFound, readBody, tempUnitAllowed, fsPointAllowed, toEditItem } from '@/lib/checklists/edit-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -54,6 +54,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
     }
 
     if (d.tempUnitId && !(await tempUnitAllowed(d.tempUnitId, rcId))) return fail(400, 'Pick a fridge or unit')
+    if (d.fsPointId && !(await fsPointAllowed(d.fsPointId, rcId))) return fail(400, 'Pick a sanitizer or dishwasher point')
 
     // One job on several lists: every copy takes the same job fields; each keeps its own category and place.
     const { categoryId: _c, ...job } = d

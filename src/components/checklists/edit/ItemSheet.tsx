@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { parseItemInput, TITLE_MAX, HOW_TO_MAX, type Answer, type ItemData } from '@/lib/checklists/item-input'
 import {
   ALL_DAYS, DAY_LETTERS, DAY_NAMES, daysToToggles, togglesToDays,
-  type CategoryTree, type EditItem, type EditTempUnit,
+  type CategoryTree, type EditItem, type EditTempUnit, type EditFsPoint,
 } from '@/lib/checklists/edit-format'
 import type { Phase } from '@/lib/checklists/rules'
 import { rangeText } from '@/components/checklists/LineRow'
@@ -35,6 +35,8 @@ type ItemFormProps = {
   /** This station's categories for this phase. */
   categories: CategoryTree[]
   tempUnits: EditTempUnit[]
+  /** Hub Sanitizer / Dishwasher points a line can file into (Stage 10). */
+  fsPoints?: EditFsPoint[]
   phase: Phase
   /** "GRILL · OPENING" */
   meta: string
@@ -67,6 +69,7 @@ export function ItemForm({
   categoryId,
   categories,
   tempUnits,
+  fsPoints = [],
   phase,
   meta,
   onClose,
@@ -87,6 +90,17 @@ export function ItemForm({
   const [safeMin, setSafeMin] = useState(item?.answer === 'NUMBER' ? asText(item.safeMin) : '')
   const [safeMax, setSafeMax] = useState(item?.answer === 'NUMBER' ? asText(item.safeMax) : '')
   const [tempUnitId, setTempUnitId] = useState(item?.tempUnitId ?? '')
+  // Food safety log (Stage 10): '' none · 'TEMP' a Temps unit · 'pt:<id>' a hub point · 'PEST' the daily pest check.
+  const [fsLog, setFsLog] = useState<string>(item?.fsPointId ? `pt:${item.fsPointId}` : item?.fsPest ? 'PEST' : item?.answer === 'TEMP' ? 'TEMP' : '')
+  const fsPointId = fsLog.startsWith('pt:') ? fsLog.slice(3) : null
+  const fsPoint = fsPoints.find(p => p.id === fsPointId) ?? null
+  const pickFsLog = (v: string) => {
+    setFsLog(v)
+    if (v === 'TEMP') setAnswer('TEMP')
+    else if (v === 'PEST') setAnswer('TICK')
+    else if (v.startsWith('pt:')) setAnswer('NUMBER')
+    else if (answer === 'TEMP') setAnswer('TICK')
+  }
   const [days, setDays] = useState<boolean[]>(() => daysToToggles(item?.days ?? ALL_DAYS))
   const [dueBy, setDueBy] = useState(item?.dueBy ?? '')
   const [alarm, setAlarm] = useState(item?.alarm ?? false)
@@ -104,7 +118,8 @@ export function ItemForm({
     if (busy) return
     const parsed = parseItemInput({
       title, howTo, isBlocker, answer, unit, safeMin, safeMax,
-      tempUnitId: tempUnitId || null, days: togglesToDays(days), dueBy, alarm, categoryId: catId,
+      tempUnitId: tempUnitId || null, fsPointId, fsPest: fsLog === 'PEST',
+      days: togglesToDays(days), dueBy, alarm, categoryId: catId,
     })
     if (!parsed.ok) { setError(parsed.error); return }
     setError(null)
@@ -182,6 +197,27 @@ export function ItemForm({
           </button>
         </div>
 
+        <div className="flex flex-col gap-1.5 rounded-[10px] p-3.5 shadow-[inset_0_0_0_2px_#d97706]">
+          <label htmlFor="fs-log" className="text-[14px] font-semibold text-ink">Food safety log</label>
+          <select id="fs-log" value={fsLog} onChange={e => pickFsLog(e.target.value)} className={INPUT}>
+            <option value="">None (plain checklist line)</option>
+            <option value="TEMP">Temperature → pick a unit</option>
+            {fsPoints.filter(p => p.kind === 'DISHWASHER').map(p => <option key={p.id} value={`pt:${p.id}`}>Dishwasher → {p.name} · AM / PM check</option>)}
+            {fsPoints.filter(p => p.kind === 'SANITIZER').map(p => <option key={p.id} value={`pt:${p.id}`}>Sanitizer → {p.name}</option>)}
+            <option value="PEST">Pest check → the daily walk</option>
+          </select>
+          <span className="font-mono text-[10.5px] leading-[1.5] text-ink-3">
+            {fsPoint
+              ? <>THE ANSWER IS SAVED INTO FOOD SAFETY › {fsPoint.kind === 'DISHWASHER' ? 'DISHWASHER' : 'SANITIZER'} WITH THE COOK’S NAME AND THE TIME. THE TARGET ({fsPoint.target.toUpperCase()}) COMES FROM THE HUB, NOT FROM THIS LINE.</>
+              : fsLog === 'PEST'
+              ? <>THE COOK DOES THE SIX-LINE PEST CHECK IN FOOD SAFETY, THEN TICKS THIS LINE. THE TICK IS REFUSED UNTIL TODAY’S CHECK IS DONE.</>
+              : fsLog === 'TEMP'
+              ? <>THE READING IS SAVED INTO FOOD SAFETY › TEMPERATURES WITH THE COOK’S NAME AND THE TIME.</>
+              : <>PICK A LOG AND THE COOK’S ANSWER IS FILED IN THE FOOD SAFETY HUB. THE LINE LOOKS THE SAME TO THE COOK.</>}
+          </span>
+        </div>
+
+        {!fsPointId && fsLog !== 'PEST' && (
         <fieldset className="border-0 m-0 p-0 flex flex-col gap-2">
           <legend className={`${FIELD_LABEL} p-0 mb-2`}>THE COOK ANSWERS WITH</legend>
           <div className="grid grid-cols-3 gap-1.5">
@@ -190,7 +226,7 @@ export function ItemForm({
                 key={a.key}
                 type="button"
                 aria-pressed={answer === a.key}
-                onClick={() => setAnswer(a.key)}
+                onClick={() => { setAnswer(a.key); setFsLog(a.key === 'TEMP' ? 'TEMP' : '') }}
                 className={`min-h-[44px] rounded-[9px] text-[13px] ${answer === a.key ? 'border-[1.5px] border-ink bg-ink text-paper font-medium' : 'border border-line-2 bg-paper text-ink-2'}`}
               >
                 {a.label}
@@ -239,6 +275,7 @@ export function ItemForm({
             </>
           )}
         </fieldset>
+        )}
 
         <fieldset className="border-0 m-0 p-0 flex flex-col gap-2">
           <legend className={`${FIELD_LABEL} p-0 mb-2`}>WHICH DAYS</legend>

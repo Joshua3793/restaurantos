@@ -152,7 +152,7 @@ describe('ensureRun', () => {
     await ensureRun('s1', 'OPEN', '2026-10-28')
 
     expect(categoryFindMany.mock.calls[0][0].include.items.include)
-      .toEqual({ tempUnit: { select: { safeMin: true, safeMax: true } } })
+      .toMatchObject({ tempUnit: { select: { safeMin: true, safeMax: true } } })
     expect(lineCreateMany.mock.calls[0][0].data[0])
       .toMatchObject({ answer: 'TEMP', unit: '°C', safeMin: '0', safeMax: '4', tempUnitId: 't1' })
   })

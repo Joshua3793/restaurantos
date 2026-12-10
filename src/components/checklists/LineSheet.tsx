@@ -9,6 +9,7 @@ import { lastTimeLabel } from '@/lib/checklists/format'
 import type { LastReading } from '@/lib/checklists/history-types'
 import { Pill, firstName, fmtReading, rangeText, unitOf, type RowLine } from './LineRow'
 import { PhotoField } from '@/components/photos/PhotoField'
+import Link from 'next/link'
 
 // "Log a number or flag a problem" for one job: LineEditor holds the controls;
 // LineSheet is the phone's bottom sheet around it, and the desktop job panel
@@ -68,6 +69,11 @@ export function LineEditor({
   const tickDone = isTick && line.status === 'DONE'
 
   const [raw, setRaw] = useState(reading && line.value != null ? String(line.value) : '')
+  // Stage 10: a food-safety line files its answer in the hub. A dishwasher asks for the wash temperature too.
+  const fs = line.fs
+  const [washRaw, setWashRaw] = useState(reading && line.washTemp != null ? String(line.washTemp) : '')
+  const wash = fs?.needsWash ? parseReading(washRaw) : null
+  const needsWash = !!fs?.needsWash && wash == null
   const [reason, setReason] = useState<Reason | null>(
     manualFlag && line.flagReason && line.flagReason !== 'OUT_OF_RANGE' ? line.flagReason : null,
   )
@@ -105,6 +111,7 @@ export function LineEditor({
   }
 
   const value = parseReading(raw)
+  const valueAction = (): LineAction => (fs?.needsWash ? { action: 'value', raw, washRaw } : { action: 'value', raw })
   const range = rangeText(line.safeMin, line.safeMax, unit)
   const ok = value != null && inRange(value, line.safeMin, line.safeMax)
   let hint: { text: string; tone: string } | null = null
@@ -145,7 +152,7 @@ export function LineEditor({
                   data-reading-input
                   value={raw}
                   onChange={e => setRaw(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter' && value != null) run({ action: 'value', raw }) }}
+                  onKeyDown={e => { if (e.key === 'Enter' && value != null && !needsWash) run(valueAction()) }}
                   aria-label={unit ? `Reading in ${unit}` : 'Reading'}
                   className="flex-1 min-w-0 border-0 outline-none bg-transparent font-mono text-[30px] font-semibold tracking-[-0.04em] text-ink"
                 />
@@ -164,17 +171,69 @@ export function LineEditor({
               </span>
               {hint && <span className={`font-mono text-[11px] ${hint.tone}`}>{hint.text}</span>}
             </label>
+            {fs?.strip && (
+              <div className="flex flex-col gap-2">
+                <span className="font-mono text-[10px] font-medium tracking-[0.08em] text-ink-3">TAP THE STRIP COLOUR</span>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Test strip value">
+                  {fs.strip.map(v => {
+                    const on = value === v
+                    return (
+                      <button
+                        key={v}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setRaw(String(v))}
+                        className={`min-h-[44px] min-w-[64px] px-3 rounded-[10px] border font-mono text-[14px] font-semibold ${on ? 'border-ink bg-ink text-paper' : 'border-line-2 bg-paper text-ink-2'}`}
+                      >
+                        {v}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+            {fs?.needsWash && (
+              <label className="flex flex-col gap-2">
+                <span className="font-mono text-[10px] font-medium tracking-[0.08em] text-ink-3">WASH TEMPERATURE</span>
+                <span className="flex items-center gap-2.5 border border-line-2 rounded-xl px-4 h-14">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={washRaw}
+                    onChange={e => setWashRaw(e.target.value)}
+                    aria-label="Wash temperature in °C"
+                    className="flex-1 min-w-0 border-0 outline-none bg-transparent font-mono text-[22px] font-semibold tracking-[-0.03em] text-ink"
+                  />
+                  <span className="font-mono text-[16px] text-ink-3">°C</span>
+                </span>
+              </label>
+            )}
+            {fs && (
+              <span className="font-mono text-[10.5px] leading-[1.45] text-ink-3">
+                SAVED INTO FOOD SAFETY › {fs.kind === 'DISHWASHER' ? 'DISHWASHER' : 'SANITIZER'} · {fs.name.toUpperCase()} · WITH YOUR NAME AND THE TIME
+              </span>
+            )}
             <button
               type="button"
-              disabled={value == null || busy}
-              onClick={() => run({ action: 'value', raw })}
+              disabled={value == null || needsWash || busy}
+              onClick={() => run(valueAction())}
               className="h-[50px] rounded-xl bg-ink text-paper text-[14px] font-medium inline-flex items-center justify-center gap-1.5 disabled:bg-bg-2 disabled:text-ink-3"
             >
               {value == null
                 ? 'Enter a reading'
+                : needsWash
+                ? 'Enter the wash temperature'
                 : <>Save {fmtReading(value, unit)} {ok ? 'and tick' : 'as a problem'} <Check size={16} strokeWidth={3} className="text-gold" aria-hidden /></>}
             </button>
           </>
+        )}
+
+        {fs?.kind === 'PEST' && !tickDone && (
+          <div className="flex flex-col gap-1.5 bg-bg-2 rounded-[10px] px-3 py-2.5">
+            <span className="text-[13px] leading-[1.45] text-ink-2">This line is the daily pest check. Do the six-line walk in Food safety; then tick it here.</span>
+            <Link href="/food-safety/pest/check" className="self-start min-h-[44px] inline-flex items-center font-mono text-[12px] font-semibold text-gold-2">Open the pest check →</Link>
+          </div>
         )}
 
         {isTick && !tickDone && (

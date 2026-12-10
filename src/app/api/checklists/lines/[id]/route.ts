@@ -11,6 +11,9 @@ import { whoOf } from '@/lib/checklists/who'
 import { answeredAt } from '@/lib/checklists/answered-at'
 import { ensureInboxSeeded } from '@/lib/inbox/tags'
 import { syncFlagItem } from '@/lib/inbox/flags'
+import { parseCheckTimes } from '@/lib/alarms/rules'
+import { cleanReading, machineOf, pointLimit, type PointLike } from '@/lib/food-safety/points'
+import { pointEntryFlags } from '@/lib/food-safety/point-stamp'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,11 +68,39 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
       }
     }
     const now = answeredAt(rawTakenAt, new Date())
+
+    // ── Food safety log (Stage 10): a sanitizer / dishwasher line reads against the hub point. ──
+    const point = line.fsPointId ? await prisma.fsPoint.findUnique({ where: { id: line.fsPointId } }) : null
+    const like: PointLike | null = point
+      ? { kind: point.kind, chemical: point.chemical, targetMin: point.targetMin == null ? null : Number(point.targetMin), targetMax: point.targetMax == null ? null : Number(point.targetMax), config: point.config }
+      : null
+    const action = (body as { action?: unknown } | null)?.action
+    let washTemp: number | null = null
+    if (point && like && action === 'value') {
+      if (!point.isActive) return NextResponse.json({ error: 'That check point is switched off in Food safety' }, { status: 409 })
+      if (point.kind === 'DISHWASHER' && !machineOf(like)) return NextResponse.json({ error: 'A manager must pick the machine type in Food safety first' }, { status: 409 })
+      const raw = (body as { raw?: unknown }).raw
+      const c = cleanReading(like, { value: typeof raw === 'string' ? raw.trim().replace(',', '.') : raw, washTemp: (body as { washRaw?: unknown }).washRaw })
+      if (!c.ok) return NextResponse.json({ error: c.error }, { status: 400 })
+      washTemp = c.data.washTemp
+    }
+    // The pest line: ticked only once today's pest check is finished in Food safety (a tick never writes pest lines).
+    let pestCheckId: string | null = null
+    if (line.fsPest && action === 'tick') {
+      const rcId = line.run.station.revenueCenterId
+      const check = rcId
+        ? await prisma.pestCheck.findFirst({ where: { revenueCenterId: rcId, logDate: line.run.businessDate, voidedAt: null }, select: { id: true } })
+        : null
+      if (!check) return NextResponse.json({ error: 'Do today’s pest check in Food safety first', code: 'PEST_FIRST', href: '/food-safety/pest/check' }, { status: 409 })
+      pestCheckId = check.id
+    }
+
+    const pointRange = like ? pointLimit(like) : null
     const result = applyLine(
       {
         answer: line.answer,
-        safeMin: line.safeMin == null ? null : Number(line.safeMin),
-        safeMax: line.safeMax == null ? null : Number(line.safeMax),
+        safeMin: pointRange ? pointRange.min : line.safeMin == null ? null : Number(line.safeMin),
+        safeMax: pointRange ? pointRange.max : line.safeMax == null ? null : Number(line.safeMax),
       },
       body as LineAction,
       who,
@@ -77,7 +108,11 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
     )
     if ('error' in result) return NextResponse.json({ error: result.error }, { status: result.status })
 
-    const { data } = result
+    const data = {
+      ...result.data,
+      ...(point ? { washTemp } : {}),
+      ...(line.fsPest ? { pestCheckId: result.data.status === 'DONE' ? pestCheckId : null } : {}),
+    }
     // One job on several lists: the other open copies today take the same answer.
     const siblings = line.linkId
       ? await prisma.checklistRunLine.findMany({
@@ -85,7 +120,7 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
             linkId: line.linkId, NOT: { id: line.id },
             run: { businessDate: line.run.businessDate, phase: line.run.phase, status: 'OPEN' },
           },
-          select: { id: true, title: true, isBlocker: true, unit: true, tempReadingId: true },
+          select: { id: true, title: true, isBlocker: true, unit: true, tempReadingId: true, fsPointReadingId: true },
         })
       : []
     const logsTemp = line.answer === 'TEMP' && !!line.tempUnitId
@@ -111,6 +146,24 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
       ? await entryFlags(prisma, { unitId: line.tempUnitId!, logDate: line.run.businessDate, takenMs: now.getTime(), receivedMs: Date.now() })
       : null
 
+    // The same keep-the-original rules for a hub check point reading.
+    const oldPointReadingId = line.fsPointReadingId ?? siblings.find(s => s.fsPointReadingId)?.fsPointReadingId ?? null
+    const siblingHeldPointReading = siblings.some(s => s.fsPointReadingId)
+    const oldPointReading = oldPointReadingId
+      ? await prisma.fsPointReading.findUnique({ where: { id: oldPointReadingId }, select: { id: true, value: true, washTemp: true, voidedAt: true } })
+      : null
+    const liveOldPoint = oldPointReading && !oldPointReading.voidedAt ? oldPointReading : null
+    const newPointReading = !!point && data.value != null
+    const pointReadingId = newPointReading
+      ? liveOldPoint?.id ?? (typeof rawTakenAt === 'string' && !Number.isNaN(takenMs) ? replayReadingId(`fs:${line.id}`, rawTakenAt) : randomUUID())
+      : null
+    const pointStamp = point && like && pointReadingId && !liveOldPoint
+      ? await pointEntryFlags(prisma, {
+          point: { id: point.id, name: point.name, checkTimes: parseCheckTimes(point.checkTimes) ?? [], min: pointRange!.min, max: pointRange!.max },
+          logDate: line.run.businessDate, takenMs: now.getTime(), receivedMs: Date.now(), newMix: false,
+        })
+      : null
+
     // Tags + flag routes must exist before the transaction opens (it seeds them on first use).
     await ensureInboxSeeded()
 
@@ -119,14 +172,18 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
         // Guarded on the run still being OPEN, so a sign-off that lands meanwhile wins.
         const upd = await tx.checklistRunLine.updateMany({
           where: { id: line.id, run: { status: 'OPEN' } },
-          data: { ...data, ...(logsTemp || oldReadingId ? { tempReadingId: readingId } : {}) },
+          data: {
+            ...data,
+            ...(logsTemp || oldReadingId ? { tempReadingId: readingId } : {}),
+            ...(point || oldPointReadingId ? { fsPointReadingId: pointReadingId } : {}),
+          },
         })
         if (upd.count === 0) throw new RunLockedError()
 
         if (siblings.length) {
           await tx.checklistRunLine.updateMany({
             where: { id: { in: siblings.map(s => s.id) }, run: { status: 'OPEN' } },
-            data: { ...data, ...(siblingHeldReading ? { tempReadingId: null } : {}) },
+            data: { ...data, ...(siblingHeldReading ? { tempReadingId: null } : {}), ...(siblingHeldPointReading ? { fsPointReadingId: null } : {}) },
           })
         }
 
@@ -161,6 +218,51 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
         } else if (liveOld) {
           await tx.tempReading.update({
             where: { id: liveOld.id },
+            data: {
+              voidedAt: new Date(), voidedById: who.id, voidedByName: who.name,
+              voidReason: data.status === 'FLAGGED' ? 'Checklist line flagged without a reading' : 'Checklist line unticked',
+            },
+          })
+        }
+
+        // The hub check point reading: edit keeps the original, untick voids, never deleted.
+        if (pointReadingId && liveOldPoint) {
+          const edits: { field: string; oldValue: string; newValue: string }[] = []
+          if (Number(liveOldPoint.value) !== data.value) edits.push({ field: 'value', oldValue: String(Number(liveOldPoint.value)), newValue: String(data.value) })
+          const oldWash = liveOldPoint.washTemp == null ? null : Number(liveOldPoint.washTemp)
+          if (washTemp != null && oldWash !== washTemp) edits.push({ field: 'washTemp', oldValue: oldWash == null ? '' : String(oldWash), newValue: String(washTemp) })
+          if (edits.length) {
+            await tx.fsPointReading.update({ where: { id: liveOldPoint.id }, data: { value: data.value!, ...(washTemp != null ? { washTemp } : {}) } })
+            for (const e of edits) {
+              await tx.fsPointReadingEdit.create({
+                data: { readingId: liveOldPoint.id, ...e, reason: 'Re-answered on the checklist', editedById: who.id, editedByName: who.name },
+              })
+            }
+          }
+        } else if (pointReadingId && point && pointRange) {
+          await tx.fsPointReading.upsert({
+            where: { id: pointReadingId },
+            create: {
+              id: pointReadingId,
+              pointId: point.id,
+              logDate: line.run.businessDate,
+              time: pacificHHMM(now),
+              value: data.value!,
+              washTemp,
+              newMix: false,
+              unit: pointRange.unit,
+              limitMin: pointRange.min,
+              limitMax: pointRange.max,
+              machine: machineOf(like!),
+              recordedBy: who.name,
+              takenAt: typeof rawTakenAt === 'string' && !Number.isNaN(takenMs) ? now : null,
+              ...(pointStamp ?? {}),
+            },
+            update: {},
+          })
+        } else if (liveOldPoint) {
+          await tx.fsPointReading.update({
+            where: { id: liveOldPoint.id },
             data: {
               voidedAt: new Date(), voidedById: who.id, voidedByName: who.name,
               voidReason: data.status === 'FLAGGED' ? 'Checklist line flagged without a reading' : 'Checklist line unticked',

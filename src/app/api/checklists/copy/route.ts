@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
             orderBy: { sortOrder: 'asc' },
             select: {
               title: true, howTo: true, isBlocker: true, answer: true, unit: true,
-              safeMin: true, safeMax: true, tempUnitId: true, days: true,
+              safeMin: true, safeMax: true, tempUnitId: true, fsPointId: true, fsPest: true, days: true,
             },
           },
         },
