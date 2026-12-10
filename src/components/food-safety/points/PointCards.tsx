@@ -114,7 +114,9 @@ function Chips({ chips }: { chips: PointChip[] }) {
   )
 }
 
-export function PointCards({ store, today, nowMs, canManage, canRemove }: {
+export function PointCards({ store, today, nowMs, canManage, canRemove, openLogId }: {
+  /** A point id from the address (?log=): its log sheet opens once the point is loaded. */
+  openLogId?: string | null
   store: PointsStore
   today: string
   nowMs: number
@@ -122,7 +124,7 @@ export function PointCards({ store, today, nowMs, canManage, canRemove }: {
   /** LEAD+: void a reading. */
   canRemove: boolean
 }) {
-  const [open, setOpen] = useState<Open | null>(null)
+  const [open, setOpen] = useState<Open | null>(openLogId ? { mode: 'log', pointId: openLogId } : null)
   const rows: Row[] = store.rows
   const of = (kind: FsPointView['kind']) => rows.filter(r => r.point.kind === kind)
   const dish = of('DISHWASHER')
