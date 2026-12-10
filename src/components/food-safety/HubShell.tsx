@@ -9,7 +9,7 @@ import { pacificDate } from '@/lib/checklists/rules'
 import { dayLabel } from '@/lib/food-safety/temps-view'
 
 /** 'records' is the day sheet: it has no tab of its own until Records & export is built (Stage 9). */
-export type HubSection = 'today' | 'temps' | 'records'
+export type HubSection = 'today' | 'temps' | 'ph' | 'pest' | 'docs' | 'records'
 
 /**
  * The hub's sections that EXIST, in their agreed order. A section is added
@@ -19,6 +19,9 @@ export type HubSection = 'today' | 'temps' | 'records'
 export const HUB_TABS: { key: HubSection; label: string; href: string }[] = [
   { key: 'today', label: 'Today', href: '/food-safety' },
   { key: 'temps', label: 'Temperatures', href: '/food-safety/temps' },
+  { key: 'ph', label: 'pH', href: '/food-safety/ph' },
+  { key: 'pest', label: 'Pest control', href: '/food-safety/pest' },
+  { key: 'docs', label: 'Documents', href: '/food-safety/documents' },
 ]
 
 const TAB =

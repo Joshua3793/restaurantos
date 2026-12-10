@@ -34,6 +34,8 @@ import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { usePrepToast } from '@/components/prep/PrepToast'
 import { computeShiftSummary, computePriority } from '@/lib/prep-utils'
 import { applyStepToItem, cookSequence, cursorOf } from '@/lib/prep-steps'
+import { phHoldOnMove, phHoldOnFinish } from '@/lib/food-safety/ph-prep'
+import { PrepPhSheet, type PrepPhTarget } from '@/components/prep/PrepPhSheet'
 import { applyStatusToItem, stageFieldsForStatus, withPipeline, defaultDraftQty, longLeadQty, mustStartToday, planDayContext, effectivePriority, undoDraftFlag, isResolvedPrepStatus } from '@/lib/prep-plan'
 import { parseProgress, EMPTY_PROGRESS, type PrepProgress } from '@/lib/prep-progress'
 import { resolveStages, parseStageHistory, STAGE_DONE_KEY } from '@/lib/prep-stages'
@@ -111,6 +113,8 @@ export default function PrepPage() {
   // The item whose yield is being logged (+ the drawer's cook-along yield when it
   // came from a drawer). One sheet serves the rows and both drawers.
   const [yieldTarget, setYieldTarget] = useState<YieldTarget | null>(null)
+  // Food safety: the recipe "Test pH" step a cook is logging (PrepPhSheet).
+  const [phTarget, setPhTarget] = useState<PrepPhTarget | null>(null)
   const [drawerDetail, setDrawerDetail] = useState<PrepItemDetail | null>(null)
   // The fused drawer's cook-along data (steps + cost, fetched alongside the prep detail).
   const [drawerRecipe, setDrawerRecipe] = useState<RecipeStepsData | null>(null)
@@ -830,6 +834,9 @@ export default function PrepPage() {
       setActionError('Select a revenue center (not "All") to record prep.')
       return
     }
+    // A "Test pH" step holds the job until its reading is logged: open the pH sheet instead.
+    const phHeld = phHoldOnMove(item.linkedRecipe?.method, item.todayLog, stepKey)
+    if (phHeld) { setPhTarget({ item, stepKey: phHeld }); return }
     // Where this screen showed the job when the button was tapped — the server
     // refuses the move if another screen has already moved it on.
     const seqNow = cookSequence(item.linkedRecipe?.method)
@@ -1812,11 +1819,13 @@ export default function PrepPage() {
   // closure (items === []) and every completion would silently no-op.
   const onYieldLogged = (item: PrepItemRich, qty: number, status: YieldStatus) => {
     handleStatusChange(item.id, status, qty)
-    toast(`${status === 'DONE' ? 'Done' : 'Partial'} · ${qty} ${item.unit} made`)
     setYieldTarget(null)
     if (drawerItem?.id === item.id) closeDrawer()
     // A recipe that cools after cooking asks for a cooling log once the batch is Done.
+    // That sheet already says "Done · 2 kg made" in its header, so no toast: the
+    // toast sat on top of its Start cooling button for its first few seconds.
     if (status === 'DONE' && item.linkedRecipe?.coolsAfterCooking) setCoolingAsk({ item, qty })
+    else toast(`${status === 'DONE' ? 'Done' : 'Partial'} · ${qty} ${item.unit} made`)
   }
   // The batch's saved log id, read when the cook answers the cooling prompt.
   const savedLogId = (itemId: string) => {
@@ -1825,8 +1834,26 @@ export default function PrepPage() {
   }
   // Both drawers' Done buttons land here: the drawer's cook-along yield (the
   // upscale slider, persisted on the live log) is the sheet's prefill.
-  const onDrawerLogYield = (item: PrepItemRich) =>
+  const onDrawerLogYield = (item: PrepItemRich) => {
+    const phHeld = phHoldOnFinish(item.linkedRecipe?.method, item.todayLog)
+    if (phHeld) { setPhTarget({ item, stepKey: phHeld }); return }
     setYieldTarget({ item, cookAlongQty: drawerProgress?.makeQty ?? null })
+  }
+  // The run sheet's Log yield (job card, alarm banner) — same pH hold.
+  const onCardLog = (item: PrepItemRich) => {
+    const phHeld = phHoldOnFinish(item.linkedRecipe?.method, item.todayLog)
+    if (phHeld) { setPhTarget({ item, stepKey: phHeld }); return }
+    setYieldTarget({ item, cookAlongQty: null })
+  }
+  // A pH reading for a recipe step is on the server: the job may move past it.
+  const onPhLogged = (itemId: string, batchId: string, stepKey: string) => {
+    mutationSeq.current++
+    setItems(prev => prev.map(i => {
+      if (i.id !== itemId || !i.todayLog) return i
+      const logged = Array.from(new Set([...(i.todayLog.ph?.logged ?? []), stepKey]))
+      return { ...i, todayLog: { ...i.todayLog, ph: { batchId, logged } } }
+    }))
+  }
 
   // Keep the open drawer's item in sync across the auto-refresh poll
   useEffect(() => {
@@ -2112,13 +2139,13 @@ export default function PrepPage() {
               onOpenRecipe={openDrawer}
               onStart={(item) => onRowStatusChange(item, 'IN_PROGRESS')}
               onReopen={(item) => onRowStatusChange(item, 'IN_PROGRESS')}
-              onLog={(item) => setYieldTarget({ item, cookAlongQty: null })}
+              onLog={onCardLog}
               onStop={(item) => onRowStatusChange(item, 'NOT_STARTED')}
               onStep={handleStepChange}
               alarmsMuted={alarms.muted}
               onToggleAlarms={alarms.toggleMuted}
               onEnableNotifications={alarms.canAskNotify ? alarms.askNotify : undefined}
-              banner={<AlarmBanner rows={alarms.due} onStep={handleStepChange} onLog={(item) => setYieldTarget({ item, cookAlongQty: null })} onOpenRecipe={openDrawer} />}
+              banner={<AlarmBanner rows={alarms.due} onStep={handleStepChange} onLog={onCardLog} onOpenRecipe={openDrawer} />}
               onClaim={handleClaim}
               onRemove={canPlan ? (item) => handleRemoveFromToDo(item) : undefined}
               cooling={prepCooling.chips}
@@ -2204,13 +2231,13 @@ export default function PrepPage() {
                 onOpenRecipe={openDrawer}
                 onStart={(item) => onRowStatusChange(item, 'IN_PROGRESS')}
                 onReopen={(item) => onRowStatusChange(item, 'IN_PROGRESS')}
-                onLog={(item) => setYieldTarget({ item, cookAlongQty: null })}
+                onLog={onCardLog}
                 onStop={(item) => onRowStatusChange(item, 'NOT_STARTED')}
                 onStep={handleStepChange}
                 alarmsMuted={alarms.muted}
                 onToggleAlarms={alarms.toggleMuted}
                 onEnableNotifications={alarms.canAskNotify ? alarms.askNotify : undefined}
-                banner={<AlarmBanner rows={alarms.due} onStep={handleStepChange} onLog={(item) => setYieldTarget({ item, cookAlongQty: null })} onOpenRecipe={openDrawer} />}
+                banner={<AlarmBanner rows={alarms.due} onStep={handleStepChange} onLog={onCardLog} onOpenRecipe={openDrawer} />}
                 onClaim={handleClaim}
                 onRemove={canPlan ? (item) => handleRemoveFromToDo(item) : undefined}
                 cooling={prepCooling.chips}
@@ -2432,6 +2459,15 @@ export default function PrepPage() {
         onClose={() => setYieldTarget(null)}
         onConfirm={onYieldLogged}
       />
+      {/* z-[95]: the Sheet is z-60 on its own; this lifts it above BOTH drawers (desktop .pb-drawer z-81). */}
+      <div className="relative z-[95]">
+        <PrepPhSheet
+          target={phTarget}
+          onClose={() => setPhTarget(null)}
+          onLogged={onPhLogged}
+          toast={msg => toast(msg)}
+        />
+      </div>
       <CoolingPrompt
         ask={coolingAsk}
         userName={user?.name || user?.email || null}

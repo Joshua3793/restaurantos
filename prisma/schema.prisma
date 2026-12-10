@@ -32,16 +32,16 @@ enum Dimension {
 // the "UserScope_user_node_unique" index below, just applied a different
 // way — via migration SQL here, vs. out-of-band via a script there.)
 model User {
-  id                String             @id
-  email             String             @unique
-  name              String?
-  role              Role               @default(STAFF)
-  isActive          Boolean            @default(true)
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
-  chatConversations ChatConversation[]
-  scopes            UserScope[]
-  cook              Cook?
+  id                  String             @id
+  email               String             @unique
+  name                String?
+  role                Role               @default(STAFF)
+  isActive            Boolean            @default(true)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  chatConversations   ChatConversation[]
+  scopes              UserScope[]
+  cook                Cook?
   auditEventsActed    AccessAuditEvent[] @relation("AuditActor")
   auditEventsReceived AccessAuditEvent[] @relation("AuditTarget")
 }
@@ -52,7 +52,7 @@ model User {
 model AccessAuditEvent {
   id           String   @id @default(cuid())
   actorId      String?
-  actor        User?    @relation("AuditActor",  fields: [actorId],      references: [id], onDelete: SetNull)
+  actor        User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
   actorEmail   String
   actorName    String?
   targetUserId String?
@@ -132,69 +132,69 @@ model ItemSupplierAlias {
 }
 
 model InventoryItem {
-  id                 String                   @id @default(cuid())
-  itemName           String
-  category           String                   @default("DRY")
-  supplierId         String? // DEPRECATED (Stage 1d, 2026-10-03): not read or written by the app — dropped by Stage 1e
-  storageAreaId      String?
-  purchasePrice      Decimal                  @default(0) // DEPRECATED (Stage 1d, 2026-10-03): not read or written by the app — dropped by Stage 1e
-  baseUnit           String                   @default("each")
-  needsReview        Boolean                  @default(false) // DEPRECATED (Stage 1d, 2026-10-03): not read or written by the app — dropped by Stage 1e
+  id                String                   @id @default(cuid())
+  itemName          String
+  category          String                   @default("DRY")
+  supplierId        String? // DEPRECATED (Stage 1d, 2026-10-03): not read or written by the app — dropped by Stage 1e
+  storageAreaId     String?
+  purchasePrice     Decimal                  @default(0) // DEPRECATED (Stage 1d, 2026-10-03): not read or written by the app — dropped by Stage 1e
+  baseUnit          String                   @default("each")
+  needsReview       Boolean                  @default(false) // DEPRECATED (Stage 1d, 2026-10-03): not read or written by the app — dropped by Stage 1e
   // REMOVED (computed on-read / replaced by the pack chain):
   //   pricePerBaseUnit, conversionFactor — derived from packChain/pricing
   //   purchaseUnit, qtyPerPurchaseUnit, packSize, packUOM, qtyUOM, innerQty,
   //   priceType, countUOM — replaced by dimension/packChain/pricing/countUnit
   // ── Pack-chain item model (the single source of truth) ──────────────────────
-  dimension          Dimension                @default(COUNT)
-  packChain          Json                     @default("[]")        // PackLink[] outer→inner; leaf.per in baseUnit
-  pricing            Json                     @default("{\"mode\":\"PACK\",\"purchasePrice\":0}")
-  countUnit          String                   @default("each")      // a chain level OR a same-dimension unit
-  stockOnHand        Decimal                  @default(0)
-  createdAt          DateTime                 @default(now())
-  lastUpdated        DateTime                 @default(now()) @updatedAt
-  location           String? // DEPRECATED (Stage 1d, 2026-10-03): not read or written by the app — dropped by Stage 1e
-  isActive           Boolean                  @default(true)
-  isStocked          Boolean                  @default(true) // false = recipe-only utility ingredient (e.g. tap water); excluded from counts/valuation/purchasing/theoretical stock
-  usedOnArrival      Boolean                  @default(false) // true = used up as it arrives (fryer oil): deliveries never build expected stock; counts still value the shelf
-  lastCountDate      DateTime?
-  lastCountQty       Decimal?
-  allergens          String[]                 @default([])
-  barcode            String?
+  dimension         Dimension                @default(COUNT)
+  packChain         Json                     @default("[]") // PackLink[] outer→inner; leaf.per in baseUnit
+  pricing           Json                     @default("{\"mode\":\"PACK\",\"purchasePrice\":0}")
+  countUnit         String                   @default("each") // a chain level OR a same-dimension unit
+  stockOnHand       Decimal                  @default(0)
+  createdAt         DateTime                 @default(now())
+  lastUpdated       DateTime                 @default(now()) @updatedAt
+  location          String? // DEPRECATED (Stage 1d, 2026-10-03): not read or written by the app — dropped by Stage 1e
+  isActive          Boolean                  @default(true)
+  isStocked         Boolean                  @default(true) // false = recipe-only utility ingredient (e.g. tap water); excluded from counts/valuation/purchasing/theoretical stock
+  usedOnArrival     Boolean                  @default(false) // true = used up as it arrives (fryer oil): deliveries never build expected stock; counts still value the shelf
+  lastCountDate     DateTime?
+  lastCountQty      Decimal?
+  allergens         String[]                 @default([])
+  barcode           String?
   // Position on its storage area's shelf walk (count order). Null = not placed yet (sorts after, A–Z).
-  shelfOrder         Int?
+  shelfOrder        Int?
   // Set ⇒ this row is a TOMBSTONE absorbed into another item (src/lib/item-merge.ts).
   // A tombstone is also isActive=false, so every isActive filter already hides it.
-  mergedIntoId       String?
-  mergedInto         InventoryItem?           @relation("ItemMergedInto", fields: [mergedIntoId], references: [id])
-  absorbedItems      InventoryItem[]          @relation("ItemMergedInto")
+  mergedIntoId      String?
+  mergedInto        InventoryItem?           @relation("ItemMergedInto", fields: [mergedIntoId], references: [id])
+  absorbedItems     InventoryItem[]          @relation("ItemMergedInto")
   // ── Count↔weight bridge (COUNT items only) ──────────────────────────────────
   // Canonical measure of ONE base count unit, e.g. 1 each (loaf) = 1100 g.
   // Lets weight-format invoices normalize to count and weight-based recipes cost.
-  eachMeasureQty     Decimal?                 // measure of 1 base unit (e.g. 1100)
-  eachMeasureUnit    String?                  // its unit, base-canonical (g | ml)
+  eachMeasureQty    Decimal? // measure of 1 base unit (e.g. 1100)
+  eachMeasureUnit   String? // its unit, base-canonical (g | ml)
   // ── Weight↔volume density bridge (measured items) ───────────────────────────
   // Grams per millilitre for THIS good. Lets a weight invoice ($/kg) set the
   // spine of a volume-based item (and vice-versa) without the silent density≈1
   // assumption. Null = unknown (callers fall back to 1.0, flagged as estimate).
-  densityGPerMl      Decimal?
-  countLines         CountLine[]
-  storageArea        StorageArea?             @relation(fields: [storageAreaId], references: [id])
-  supplier           Supplier?                @relation(fields: [supplierId], references: [id])
-  snapshots          InventorySnapshot[]
-  supplierPrices     InventorySupplierPrice[] @relation("InventorySupplierPrices")
-  invoiceLineItems   InvoiceLineItem[]
-  matchRules         InvoiceMatchRule[]       @relation("InventoryMatchRules")
-  invoiceMatches     InvoiceScanItem[]        @relation("InventoryInvoiceMatches")
-  prepItems          PrepItem[]               @relation("PrepItemInventory")
-  priceAlerts        PriceAlert[]             @relation("InventoryPriceAlerts")
-  recipe             Recipe?                  @relation("RecipeInventoryItem")
-  recipeIngredients  RecipeIngredient[]       @relation("RecipeIngredientInventory")
-  recipeByproducts   RecipeByproduct[]        @relation("RecipeByproductItem")
-  stockAllocations   StockAllocation[]
-  stockTransfers     StockTransfer[]
-  wastageLogs        WastageLog[]
-  revenueCenters     ItemRevenueCenter[]
-  aliases            ItemSupplierAlias[]
+  densityGPerMl     Decimal?
+  countLines        CountLine[]
+  storageArea       StorageArea?             @relation(fields: [storageAreaId], references: [id])
+  supplier          Supplier?                @relation(fields: [supplierId], references: [id])
+  snapshots         InventorySnapshot[]
+  supplierPrices    InventorySupplierPrice[] @relation("InventorySupplierPrices")
+  invoiceLineItems  InvoiceLineItem[]
+  matchRules        InvoiceMatchRule[]       @relation("InventoryMatchRules")
+  invoiceMatches    InvoiceScanItem[]        @relation("InventoryInvoiceMatches")
+  prepItems         PrepItem[]               @relation("PrepItemInventory")
+  priceAlerts       PriceAlert[]             @relation("InventoryPriceAlerts")
+  recipe            Recipe?                  @relation("RecipeInventoryItem")
+  recipeIngredients RecipeIngredient[]       @relation("RecipeIngredientInventory")
+  recipeByproducts  RecipeByproduct[]        @relation("RecipeByproductItem")
+  stockAllocations  StockAllocation[]
+  stockTransfers    StockTransfer[]
+  wastageLogs       WastageLog[]
+  revenueCenters    ItemRevenueCenter[]
+  aliases           ItemSupplierAlias[]
 }
 
 model Invoice {
@@ -236,48 +236,50 @@ model RecipeCategory {
 }
 
 model Recipe {
-  id              String             @id @default(uuid())
-  name            String
-  type            String
-  categoryId      String
-  inventoryItemId String?            @unique
-  baseYieldQty    Decimal
-  yieldUnit       String
-  portionSize     Decimal?
-  portionUnit     String?
-  menuPrice       Decimal?
-  isActive        Boolean            @default(true)
-  notes            String?
-  steps           String[]           @default([])
-  baseIngredientId String?
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
-  revenueCenterId  String?
+  id                String             @id @default(uuid())
+  name              String
+  type              String
+  categoryId        String
+  inventoryItemId   String?            @unique
+  baseYieldQty      Decimal
+  yieldUnit         String
+  portionSize       Decimal?
+  portionUnit       String?
+  menuPrice         Decimal?
+  isActive          Boolean            @default(true)
+  notes             String?
+  steps             String[]           @default([])
+  baseIngredientId  String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  revenueCenterId   String?
   /// Food Safety: a finished batch is hot food that must be cooled, so Prep asks "Start cooling log?" when it is marked Done.
-  coolsAfterCooking Boolean          @default(false)
-  activeMinutes   Int?
-  passiveMinutes  Int?
-  passiveNote     String?
+  coolsAfterCooking Boolean            @default(false)
+  /// Food Safety: the pH a batch of this recipe must reach (at or below). null = the default 4.6.
+  targetPh          Decimal?
+  activeMinutes     Int?
+  passiveMinutes    Int?
+  passiveNote       String?
   // Staged prep: RecipeStage[] (see src/lib/prep-stages.ts). null = no stages —
   // the item is one implicit hands-on job carrying activeMinutes + passiveMinutes.
   // RETIRING: `method` below supersedes it (and `steps`); read-only fallback for one release.
-  stages          Json?
+  stages            Json?
   // One Method, with waits: MethodStep[] (see src/lib/recipe-method.ts). The
   // run-sheet chain is DERIVED from it (methodToChain). null = no method authored.
-  method          Json?
+  method            Json?
   // Recipe Scan provenance: the scan this recipe was saved from (null = typed in by hand).
-  sourceScanId    String?
-  sourceScan      RecipeScan?        @relation(fields: [sourceScanId], references: [id], onDelete: SetNull)
-  prepItems       PrepItem[]         @relation("PrepItemRecipe")
-  category        RecipeCategory     @relation(fields: [categoryId], references: [id])
-  inventoryItem   InventoryItem?     @relation("RecipeInventoryItem", fields: [inventoryItemId], references: [id])
-  revenueCenter   RevenueCenter?     @relation("MenuRC", fields: [revenueCenterId], references: [id])
-  recipeAlerts    RecipeAlert[]      @relation("RecipeAlerts")
-  byproducts      RecipeByproduct[]  @relation("RecipeByproducts")
-  usedInRecipes   RecipeIngredient[] @relation("RecipeAsIngredient")
-  ingredients     RecipeIngredient[] @relation("RecipeToIngredients")
-  saleLineItems   SaleLineItem[]
-  toastItemMaps   ToastItemMap[]     @relation("ToastItemRecipe") // schema-only (Toast feature paused)
+  sourceScanId      String?
+  sourceScan        RecipeScan?        @relation(fields: [sourceScanId], references: [id], onDelete: SetNull)
+  prepItems         PrepItem[]         @relation("PrepItemRecipe")
+  category          RecipeCategory     @relation(fields: [categoryId], references: [id])
+  inventoryItem     InventoryItem?     @relation("RecipeInventoryItem", fields: [inventoryItemId], references: [id])
+  revenueCenter     RevenueCenter?     @relation("MenuRC", fields: [revenueCenterId], references: [id])
+  recipeAlerts      RecipeAlert[]      @relation("RecipeAlerts")
+  byproducts        RecipeByproduct[]  @relation("RecipeByproducts")
+  usedInRecipes     RecipeIngredient[] @relation("RecipeAsIngredient")
+  ingredients       RecipeIngredient[] @relation("RecipeToIngredients")
+  saleLineItems     SaleLineItem[]
+  toastItemMaps     ToastItemMap[]     @relation("ToastItemRecipe") // schema-only (Toast feature paused)
 }
 
 model RecipeIngredient {
@@ -393,38 +395,38 @@ model CountSession {
 }
 
 model CountLine {
-  id              String        @id @default(uuid())
-  sessionId       String
-  inventoryItemId String
-  expectedQty     Decimal
-  countedQty      Decimal?
-  selectedUom     String
+  id                  String        @id @default(uuid())
+  sessionId           String
+  inventoryItemId     String
+  expectedQty         Decimal
+  countedQty          Decimal?
+  selectedUom         String
   // Optional mixed-unit count: [{ unit, qty }] summed to base. When present it is
   // authoritative; countedQty/selectedUom remain as the single-unit fallback + display.
-  entries         Json?
+  entries             Json?
   // The counted quantity in the item's baseUnit, FROZEN at the moment the count was
   // entered (like InventorySnapshot freezes it at finalize). A unit name's meaning is
   // resolved through the item's CURRENT pack chain, so re-deriving countedQty/selectedUom
   // later silently restates history whenever the chain is edited — 75 historical lines
   // drifted $44k from their own snapshots this way. Null only on legacy lines that
   // predate the column; readers fall back to re-derivation for those.
-  countedQtyBase  Decimal?
-  skipped         Boolean       @default(false)
-  noMovement      Boolean       @default(false)
-  carriedForward  Boolean       @default(false)
+  countedQtyBase      Decimal?
+  skipped             Boolean       @default(false)
+  noMovement          Boolean       @default(false)
+  carriedForward      Boolean       @default(false)
   // Recount (src/lib/count/recount.ts): null = never asked, 'ASKED' = picked for a
   // recount, 'DONE' = recounted. The first number is kept in firstCounted*.
-  recount              String?
-  firstCountedQtyBase  Decimal?
-  firstCountedUom      String?
-  variancePct     Decimal?
-  varianceCost    Decimal?
-  priceAtCount    Decimal
-  notes           String?
-  sortOrder       Int           @default(0)
-  updatedAt       DateTime      @default(now()) @updatedAt
-  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
-  session         CountSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  recount             String?
+  firstCountedQtyBase Decimal?
+  firstCountedUom     String?
+  variancePct         Decimal?
+  varianceCost        Decimal?
+  priceAtCount        Decimal
+  notes               String?
+  sortOrder           Int           @default(0)
+  updatedAt           DateTime      @default(now()) @updatedAt
+  inventoryItem       InventoryItem @relation(fields: [inventoryItemId], references: [id])
+  session             CountSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 }
 
 model InventorySnapshot {
@@ -449,19 +451,19 @@ model InventorySnapshot {
 }
 
 model WastageLog {
-  id              String         @id @default(cuid())
+  id              String        @id @default(cuid())
   inventoryItemId String
-  date            DateTime       @default(now())
+  date            DateTime      @default(now())
   qtyWasted       Decimal
   unit            String
-  reason          String         @default("UNKNOWN")
-  costImpact      Decimal        @default(0)
-  loggedBy        String         @default("System")
+  reason          String        @default("UNKNOWN")
+  costImpact      Decimal       @default(0)
+  loggedBy        String        @default("System")
   notes           String?
-  photoUrl        String?        // optional photo of the waste (UploadThing CDN URL)
+  photoUrl        String? // optional photo of the waste (UploadThing CDN URL)
   revenueCenterId String
-  inventoryItem   InventoryItem  @relation(fields: [inventoryItemId], references: [id])
-  revenueCenter   RevenueCenter  @relation("WastageRC", fields: [revenueCenterId], references: [id])
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
+  revenueCenter   RevenueCenter @relation("WastageRC", fields: [revenueCenterId], references: [id])
 
   // buildWastageMap filters wastage by revenueCenterId + date range.
   @@index([revenueCenterId, date])
@@ -506,15 +508,15 @@ model SaleLineItem {
 }
 
 model InvoiceSession {
-  id              String            @id @default(uuid())
-  status          String            @default("UPLOADING")
+  id              String               @id @default(uuid())
+  status          String               @default("UPLOADING")
   supplierName    String?
   supplierId      String?
   invoiceDate     String?
   invoiceNumber   String?
   poNumber        String?
   subtotal        Decimal?
-  tax             Decimal?          // legacy aggregate — equals gst+hst+pst when those are populated
+  tax             Decimal? // legacy aggregate — equals gst+hst+pst when those are populated
   discount        Decimal?
   fuelSurcharge   Decimal?
   freight         Decimal?
@@ -522,7 +524,7 @@ model InvoiceSession {
   gst             Decimal?
   hst             Decimal?
   pst             Decimal?
-  otherCharges    Json?             // Array<{ label: string; amount: number }>
+  otherCharges    Json? // Array<{ label: string; amount: number }>
   total           Decimal?
   errorMessage    String?
   approvedBy      String?
@@ -532,11 +534,11 @@ model InvoiceSession {
   // ALL purchase-spend reporting windows on this, NOT approvedAt, so a June-dated
   // invoice approved in July still counts toward June. See src/lib/purchase-date.ts.
   purchaseDate    DateTime?
-  createdAt       DateTime          @default(now())
+  createdAt       DateTime             @default(now())
   // Last write to this session. The stale-PROCESSING sweeper keys off this
   // (NOT createdAt) so a session that sat in GROUPING for an hour isn't
   // insta-flagged as timed out the moment its OCR starts.
-  updatedAt       DateTime          @default(now()) @updatedAt
+  updatedAt       DateTime             @default(now()) @updatedAt
   // Bulk-upload sorter draft: the proposed grouping PLUS every user edit
   // ({ v, groups, unassigned, discarded } — see src/lib/invoice-grouping-draft.ts).
   // Written by /peek and PUT /grouping, cleared by /split. Only meaningful
@@ -553,10 +555,10 @@ model InvoiceSession {
   revenueCenterId String?
   files           InvoiceFile[]
   scanItems       InvoiceScanItem[]
-  parent          InvoiceSession?   @relation("SessionClones", fields: [parentSessionId], references: [id])
-  clones          InvoiceSession[]  @relation("SessionClones")
-  revenueCenter   RevenueCenter?    @relation("SessionRC", fields: [revenueCenterId], references: [id])
-  supplier        Supplier?         @relation("SupplierInvoiceSessions", fields: [supplierId], references: [id])
+  parent          InvoiceSession?      @relation("SessionClones", fields: [parentSessionId], references: [id])
+  clones          InvoiceSession[]     @relation("SessionClones")
+  revenueCenter   RevenueCenter?       @relation("SessionRC", fields: [revenueCenterId], references: [id])
+  supplier        Supplier?            @relation("SupplierInvoiceSessions", fields: [supplierId], references: [id])
   priceAlerts     PriceAlert[]
   recipeAlerts    RecipeAlert[]
   approveUndos    InvoiceApproveUndo[]
@@ -588,76 +590,76 @@ model InvoiceApproveUndo {
 }
 
 model InvoiceFile {
-  id         String         @id @default(uuid())
-  sessionId  String
-  fileName   String
-  fileType   String
-  fileUrl    String
-  ocrStatus  String         @default("PENDING")
-  ocrRawJson String?
+  id              String         @id @default(uuid())
+  sessionId       String
+  fileName        String
+  fileType        String
+  fileUrl         String
+  ocrStatus       String         @default("PENDING")
+  ocrRawJson      String?
   // Quick-peek metadata cache: { supplierName, invoiceDate, invoiceNumber, error? }.
   // Written once by /peek (OCR_QUICK_MODEL, see src/lib/ocr-settings.ts); cached so retries never re-pay for a peeked file.
-  peekMeta   Json?
+  peekMeta        Json?
   // Degrees (0/90/180/270) to rotate the stored image CLOCKWISE so its text is
   // upright — the orientation Claude's bbox coordinates are expressed in. The
   // viewer rotates the display by this so highlights trace the rows.
-  displayRotation Int        @default(0)
-  createdAt  DateTime       @default(now())
-  session    InvoiceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  displayRotation Int            @default(0)
+  createdAt       DateTime       @default(now())
+  session         InvoiceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 }
 
 model InvoiceScanItem {
-  id                 String         @id @default(uuid())
-  sessionId          String
-  rawDescription     String
-  rawQty             Decimal?
-  rawUnit            String?
-  rawUnitPrice       Decimal?
-  rawLineTotal       Decimal?
-  matchedItemId      String?
-  matchConfidence    String         @default("NONE")
-  matchScore         Int            @default(0)
-  action             String         @default("PENDING")
-  approved           Boolean        @default(false)
-  isNewItem          Boolean        @default(false)
-  newItemData        String?
-  previousPrice      Decimal?
-  newPrice           Decimal?
-  priceDiffPct       Decimal?
-  sortOrder          Int            @default(0)
-  invoicePackQty     Decimal?
-  invoicePackSize    Decimal?
-  invoicePackUOM     String?
-  totalQty           Decimal?
-  totalQtyUOM        String?
-  revenueCenterId    String?
-  splitToSessionId   String?        // set on a PARENT line moved into an RC clone; null = live/countable
+  id                String         @id @default(uuid())
+  sessionId         String
+  rawDescription    String
+  rawQty            Decimal?
+  rawUnit           String?
+  rawUnitPrice      Decimal?
+  rawLineTotal      Decimal?
+  matchedItemId     String?
+  matchConfidence   String         @default("NONE")
+  matchScore        Int            @default(0)
+  action            String         @default("PENDING")
+  approved          Boolean        @default(false)
+  isNewItem         Boolean        @default(false)
+  newItemData       String?
+  previousPrice     Decimal?
+  newPrice          Decimal?
+  priceDiffPct      Decimal?
+  sortOrder         Int            @default(0)
+  invoicePackQty    Decimal?
+  invoicePackSize   Decimal?
+  invoicePackUOM    String?
+  totalQty          Decimal?
+  totalQtyUOM       String?
+  revenueCenterId   String?
+  splitToSessionId  String? // set on a PARENT line moved into an RC clone; null = live/countable
   // Per-RC quantity split (count UOM): [{ rcId, qty }]. When set, the line's
   // received quantity + cost fan out proportionally across these RCs on approve
   // (overrides revenueCenterId). Sum of qty must equal the line's received qty.
-  rcSplit            Json?
-  ocrConfidence      String?        // 'low' | 'medium' | 'high' — Claude's self-rated confidence in this line
-  ocrNotes           String?        // Optional reason Claude flagged a line as low-confidence
+  rcSplit           Json?
+  ocrConfidence     String? // 'low' | 'medium' | 'high' — Claude's self-rated confidence in this line
+  ocrNotes          String? // Optional reason Claude flagged a line as low-confidence
   // ── Mode-aware OCR fields (from the mode-first OCR schema) ─────────────────
-  pricingMode        String?        // 'per_case' | 'per_weight' | 'unknown'
-  pricingModeSignal  String?        // 'explicit_per_column' | 'price_uom_is_weight' | 'weight_column_present' | 'math_inference' | 'default_case' | 'indeterminate'
-  qtyOrdered         Decimal?
-  qtyOrderedUOM      String?
-  rate               Decimal?       // $/uom for per_weight lines
-  rateUOM            String?
-  isCatchweight      Boolean        @default(false)
-  nominalWeight      Decimal?       // packQty × packSize when packUOM is weight/volume and differs from totalQty
-  lineCategory       String?        // section header ("DAIRY") or column code ("PR", "DS")
-  supplierItemCode   String?        // per-line product code from invoice
-  taxFlag            String?        // row-level tax code ("B", "G", "GP")
-  lineTaxAmount      Decimal?       // inline tax shown on row (Snow Cap style)
-  bbox               Json?          // { page, x, y, w, h } — 0-1 fractions of image dims, for highlight overlay
+  pricingMode       String? // 'per_case' | 'per_weight' | 'unknown'
+  pricingModeSignal String? // 'explicit_per_column' | 'price_uom_is_weight' | 'weight_column_present' | 'math_inference' | 'default_case' | 'indeterminate'
+  qtyOrdered        Decimal?
+  qtyOrderedUOM     String?
+  rate              Decimal? // $/uom for per_weight lines
+  rateUOM           String?
+  isCatchweight     Boolean        @default(false)
+  nominalWeight     Decimal? // packQty × packSize when packUOM is weight/volume and differs from totalQty
+  lineCategory      String? // section header ("DAIRY") or column code ("PR", "DS")
+  supplierItemCode  String? // per-line product code from invoice
+  taxFlag           String? // row-level tax code ("B", "G", "GP")
+  lineTaxAmount     Decimal? // inline tax shown on row (Snow Cap style)
+  bbox              Json? // { page, x, y, w, h } — 0-1 fractions of image dims, for highlight overlay
   // Base units this line RECEIVED, frozen at approve (like CountLine.countedQtyBase).
   // A quantity, not a cost. Null = not yet frozen → readers compute live.
-  receivedQtyBase    Decimal?
-  matchedItem        InventoryItem? @relation("InventoryInvoiceMatches", fields: [matchedItemId], references: [id])
-  revenueCenter      RevenueCenter? @relation("ScanItemRC", fields: [revenueCenterId], references: [id])
-  session            InvoiceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  receivedQtyBase   Decimal?
+  matchedItem       InventoryItem? @relation("InventoryInvoiceMatches", fields: [matchedItemId], references: [id])
+  revenueCenter     RevenueCenter? @relation("ScanItemRC", fields: [revenueCenterId], references: [id])
+  session           InvoiceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([matchedItemId])
   @@index([splitToSessionId])
@@ -672,7 +674,7 @@ model InventorySupplierPrice {
   // pricePerBaseUnit removed — offer ppb derives from packChain/pricing via offerPricePerBase()
   lastUpdated          DateTime      @default(now())
   isPrimary            Boolean       @default(false)
-  supplierItemCode     String?  // this supplier's SKU for the item
+  supplierItemCode     String? // this supplier's SKU for the item
   // RETAINED human pack format ("4 × 3 L") — provenance/display only. The chain
   // (packChain/pricing) is the costing source of truth; these are NOT a divergence
   // risk and are NOT fully derivable from the normalized chain for single-link offers.
@@ -685,7 +687,7 @@ model InventorySupplierPrice {
   // pricePerBaseUnit stay as fallback/provenance.
   packChain            Json?
   pricing              Json?
-  lastInvoiceSessionId String?  // provenance: approval that last set this offer
+  lastInvoiceSessionId String? // provenance: approval that last set this offer
   inventoryItem        InventoryItem @relation("InventorySupplierPrices", fields: [inventoryItemId], references: [id], onDelete: Cascade)
   supplier             Supplier      @relation(fields: [supplierId], references: [id])
 
@@ -740,21 +742,21 @@ model PriceAlert {
 }
 
 model InvoiceMatchRule {
-  id              String        @id @default(cuid())
-  rawDescription  String
-  supplierName    String        @default("")
-  inventoryItemId String
-  useCount        Int           @default(1)
-  lastUsed        DateTime      @default(now())
-  createdAt       DateTime      @default(now())
+  id               String        @id @default(cuid())
+  rawDescription   String
+  supplierName     String        @default("")
+  inventoryItemId  String
+  useCount         Int           @default(1)
+  lastUsed         DateTime      @default(now())
+  createdAt        DateTime      @default(now())
   // RETAINED learned pack-format cache. The matcher re-applies this {qty,size,UOM}
   // triple to new scan lines (buildMatchResult consumes the triple, not a chain).
   // Intentionally NOT migrated to packChain — the triple is the human format, not a cost.
-  invoicePackQty  Decimal?
-  invoicePackSize Decimal?
-  invoicePackUOM  String?
+  invoicePackQty   Decimal?
+  invoicePackSize  Decimal?
+  invoicePackUOM   String?
   supplierItemCode String?
-  inventoryItem   InventoryItem @relation("InventoryMatchRules", fields: [inventoryItemId], references: [id])
+  inventoryItem    InventoryItem @relation("InventoryMatchRules", fields: [inventoryItemId], references: [id])
 
   @@unique([rawDescription, supplierName])
   @@index([supplierName, supplierItemCode])
@@ -805,39 +807,39 @@ model PrepItem {
 }
 
 model PrepLog {
-  id                String   @id @default(uuid())
+  id                String        @id @default(uuid())
   prepItemId        String
   revenueCenterId   String
   logDate           DateTime
-  status            String   @default("NOT_STARTED")
+  status            String        @default("NOT_STARTED")
   requiredQty       Decimal?
   actualPrepQty     Decimal?
   assignedTo        String?
   dueTime           String?
   note              String?
   blockedReason     String?
-  inventoryAdjusted Boolean  @default(false)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  inventoryAdjusted Boolean       @default(false)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
   startedAt         DateTime?
   completedAt       DateTime?
   // ── Smart Prep v2 planner ──
-  listOrder         Int?       // chef's order within a priority bucket (per-day draft)
-  postedAt          DateTime?  // set when the chef posts the list; membership in the kitchen's To Do
+  listOrder         Int? // chef's order within a priority bucket (per-day draft)
+  postedAt          DateTime? // set when the chef posts the list; membership in the kitchen's To Do
   // ── Staged prep (rides the item's ONE live log; never one log per stage) ──
-  stageIndex        Int?       // index into the recipe's resolved stage chain; null when not staged
-  stageEnteredAt    DateTime?  // when the current stage began (epoch instant, not minute-of-day)
-  stageHistory      Json?      // StageEvent[] — [{ index, key, enteredAt, byCookId? }]
+  stageIndex        Int? // index into the recipe's resolved stage chain; null when not staged
+  stageEnteredAt    DateTime? // when the current stage began (epoch instant, not minute-of-day)
+  stageHistory      Json? // StageEvent[] — [{ index, key, enteredAt, byCookId? }]
   // ── Cook-along cursor: a CookItem key (src/lib/prep-steps.ts) — one method step or one wait.
   // Kept on Stop (Start carries on from it), cleared on Done / Partial / Skip / remove.
   stepKey           String?
-  stepEnteredAt     DateTime?  // when the current step or wait began
+  stepEnteredAt     DateTime? // when the current step or wait began
   // ── Cook-along progress (PrepProgress, see src/lib/prep-progress.ts) — the scale,
   // ticked ingredients and ticked method steps a cook has made while the item sits
   // on the To Do. Null once the job completes / is skipped / leaves the list.
   progress          Json?
-  prepItem          PrepItem       @relation(fields: [prepItemId], references: [id], onDelete: Cascade)
-  revenueCenter     RevenueCenter  @relation("PrepLogRC", fields: [revenueCenterId], references: [id])
+  prepItem          PrepItem      @relation(fields: [prepItemId], references: [id], onDelete: Cascade)
+  revenueCenter     RevenueCenter @relation("PrepLogRC", fields: [revenueCenterId], references: [id])
 
   // NOT unique: an item made twice in a day (a second Sourdough dough after the
   // morning one was done) has two rows. At most ONE of them is open — enforced by
@@ -889,7 +891,7 @@ model CountPlan {
   revenueCenterId String        @unique
   hotListDays     Int[]         @default([3, 6]) // weekdays, 0 = Sunday
   hotListSize     Int           @default(20)
-  areaDays        Json          @default("{}")   // { "<weekday>": storageAreaId }
+  areaDays        Json          @default("{}") // { "<weekday>": storageAreaId }
   fullCountRule   String        @default("MONTH_END")
   updatedAt       DateTime      @updatedAt
   revenueCenter   RevenueCenter @relation(fields: [revenueCenterId], references: [id], onDelete: Cascade)
@@ -903,71 +905,77 @@ model PrepSettings {
 }
 
 model Location {
-  id              String          @id @default(cuid())
-  name            String
-  color           String
-  type            String          @default("restaurant") // restaurant | catering | other
-  isDefault       Boolean         @default(false)        // primary business (distinct from RevenueCenter.isDefault)
-  description     String?
-  isActive        Boolean         @default(true)
-  managerName     String?
-  notes           String?
-  schedulingMode  String          @default("FIXED")
-  prepLeadMinutes Int?
-  serviceSchedule Json?
-  createdAt       DateTime        @default(now())
+  id                     String                  @id @default(cuid())
+  name                   String
+  color                  String
+  type                   String                  @default("restaurant") // restaurant | catering | other
+  isDefault              Boolean                 @default(false) // primary business (distinct from RevenueCenter.isDefault)
+  description            String?
+  isActive               Boolean                 @default(true)
+  managerName            String?
+  notes                  String?
+  schedulingMode         String                  @default("FIXED")
+  prepLeadMinutes        Int?
+  serviceSchedule        Json?
+  createdAt              DateTime                @default(now())
   defaultRevenueCenterId String?
-  defaultRevenueCenter   RevenueCenter? @relation("LocationDefaultRC", fields: [defaultRevenueCenterId], references: [id], onDelete: SetNull)
-  revenueCenters  RevenueCenter[]
-  userScopes      UserScope[]
-  toastMaps       ToastRevenueCenterMap[] @relation("ToastLocationMap")
+  defaultRevenueCenter   RevenueCenter?          @relation("LocationDefaultRC", fields: [defaultRevenueCenterId], references: [id], onDelete: SetNull)
+  revenueCenters         RevenueCenter[]
+  userScopes             UserScope[]
+  toastMaps              ToastRevenueCenterMap[] @relation("ToastLocationMap")
 }
 
 model RevenueCenter {
-  id                String            @id @default(cuid())
-  name              String
-  color             String
-  isDefault         Boolean           @default(false)
-  createdAt         DateTime          @default(now())
-  description       String?
-  isActive          Boolean           @default(true)
-  managerName       String?
-  notes             String?
-  targetFoodCostPct Decimal?
-  targetCostPct     Decimal?
-  type              String            @default("FOOD")
-  locationId        String
-  location          Location          @relation(fields: [locationId], references: [id], onDelete: Restrict)
-  prepLeadMinutes   Int?
-  toastGuid         String?           @unique // SUPERSEDED by ToastRevenueCenterMap (many Toast RCs → one app RC); unused, retained until dropped
-  toastRcMaps       ToastRevenueCenterMap[] @relation("ToastRCMap")
-  countSessions     CountSession[]    @relation("CountRC")
-  countPlan         CountPlan?
-  scanItems         InvoiceScanItem[] @relation("ScanItemRC")
-  invoiceSessions   InvoiceSession[]  @relation("SessionRC")
-  menuRecipes       Recipe[]          @relation("MenuRC")
-  menuCategories    RecipeCategory[]  @relation("MenuCategoryRC")
-  salesEntries      SalesEntry[]      @relation("SalesRC")
-  stockAllocations  StockAllocation[]
-  transfersFrom     StockTransfer[]   @relation("TransferFrom")
-  transfersTo       StockTransfer[]   @relation("TransferTo")
-  wastageLog        WastageLog[]      @relation("WastageRC")
-  tempUnits         TempUnit[]        @relation("TempUnitRC")
-  fsPoints          FsPoint[]         @relation("FsPointRC")
-  coolingBatches    CoolingBatch[]    @relation("CoolingBatchRC")
-  fsDaySignoffs     FsDaySignoff[]    @relation("FsDaySignoffRC")
-  prepItems         PrepItem[]        @relation("PrepItemRC")
-  prepLogs          PrepLog[]         @relation("PrepLogRC")
-  prepPosts         PrepPost[]        @relation("PrepPostRC")
-  prepCrewDays      PrepCrewDay[]     @relation("PrepCrewDayRC")
-  itemMemberships   ItemRevenueCenter[]
-  userScopes        UserScope[]
-  defaultForLocations Location[]      @relation("LocationDefaultRC")
-  eodCloses         EodClose[]        @relation("EodCloseRC")
-  services          Service[]         @relation("ServiceRC")
-  tipPeriods        TipPeriod[]       @relation("TipPeriodRC")
-  checklistStations ChecklistStation[] @relation("ChecklistStationRC")
-  inboxItems        InboxItem[]
+  id                  String                  @id @default(cuid())
+  name                String
+  color               String
+  isDefault           Boolean                 @default(false)
+  createdAt           DateTime                @default(now())
+  description         String?
+  isActive            Boolean                 @default(true)
+  managerName         String?
+  notes               String?
+  targetFoodCostPct   Decimal?
+  targetCostPct       Decimal?
+  type                String                  @default("FOOD")
+  locationId          String
+  location            Location                @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  prepLeadMinutes     Int?
+  toastGuid           String?                 @unique // SUPERSEDED by ToastRevenueCenterMap (many Toast RCs → one app RC); unused, retained until dropped
+  toastRcMaps         ToastRevenueCenterMap[] @relation("ToastRCMap")
+  countSessions       CountSession[]          @relation("CountRC")
+  countPlan           CountPlan?
+  scanItems           InvoiceScanItem[]       @relation("ScanItemRC")
+  invoiceSessions     InvoiceSession[]        @relation("SessionRC")
+  menuRecipes         Recipe[]                @relation("MenuRC")
+  menuCategories      RecipeCategory[]        @relation("MenuCategoryRC")
+  salesEntries        SalesEntry[]            @relation("SalesRC")
+  stockAllocations    StockAllocation[]
+  transfersFrom       StockTransfer[]         @relation("TransferFrom")
+  transfersTo         StockTransfer[]         @relation("TransferTo")
+  wastageLog          WastageLog[]            @relation("WastageRC")
+  tempUnits           TempUnit[]              @relation("TempUnitRC")
+  fsPoints            FsPoint[]               @relation("FsPointRC")
+  coolingBatches      CoolingBatch[]          @relation("CoolingBatchRC")
+  fsDaySignoffs       FsDaySignoff[]          @relation("FsDaySignoffRC")
+  phBatches           PhBatch[]               @relation("PhBatchRC")
+  phMeterChecks       PhMeterCheck[]          @relation("PhMeterCheckRC")
+  pestChecks          PestCheck[]             @relation("PestCheckRC")
+  pestSightings       PestSighting[]          @relation("PestSightingRC")
+  pestVisits          PestVisit[]             @relation("PestVisitRC")
+  pesticides          Pesticide[]             @relation("PesticideRC")
+  prepItems           PrepItem[]              @relation("PrepItemRC")
+  prepLogs            PrepLog[]               @relation("PrepLogRC")
+  prepPosts           PrepPost[]              @relation("PrepPostRC")
+  prepCrewDays        PrepCrewDay[]           @relation("PrepCrewDayRC")
+  itemMemberships     ItemRevenueCenter[]
+  userScopes          UserScope[]
+  defaultForLocations Location[]              @relation("LocationDefaultRC")
+  eodCloses           EodClose[]              @relation("EodCloseRC")
+  services            Service[]               @relation("ServiceRC")
+  tipPeriods          TipPeriod[]             @relation("TipPeriodRC")
+  checklistStations   ChecklistStation[]      @relation("ChecklistStationRC")
+  inboxItems          InboxItem[]
 }
 
 model Service {
@@ -981,28 +989,29 @@ model Service {
   sortOrder       Int           @default(0)
   isActive        Boolean       @default(true)
   revenueCenter   RevenueCenter @relation("ServiceRC", fields: [revenueCenterId], references: [id])
+
   @@index([revenueCenterId])
 }
 
 model Cook {
-  id          String  @id @default(cuid())
-  name        String
-  initials    String
-  homeStation String?
-  isActive    Boolean @default(true)
-  sortOrder   Int     @default(0)
+  id             String             @id @default(cuid())
+  name           String
+  initials       String
+  homeStation    String?
+  isActive       Boolean            @default(true)
+  sortOrder      Int                @default(0)
   // ── tip payroll (see TipPeriod) ──
-  lastName    String?
-  clockId     String? @unique // POS employee number; the ONLY key hours match on
-  wage        Decimal?        // reference only — never affects the split
+  lastName       String?
+  clockId        String?            @unique // POS employee number; the ONLY key hours match on
+  wage           Decimal? // reference only — never affects the split
   // Contracted shift length, in hours. Hours clocked ABOVE this on any single
   // day are not paid tips. Assigned per person, not house-wide: some of the
   // crew are on 10 h agreements and some on 8 h. Null = this person is uncapped.
   // Prefilled from TipSettings.defaultDailyHourCap when a roster row is created.
-  dailyHourCap Decimal?
-  tipRoleId   String?
-  onTipPool   Boolean @default(true)
-  posPosition String?         // last Position seen on the clock file
+  dailyHourCap   Decimal?
+  tipRoleId      String?
+  onTipPool      Boolean            @default(true)
+  posPosition    String? // last Position seen on the clock file
   // The app login this roster row belongs to. Nullable because most cooks have
   // no account, and that is normal rather than broken. Unique so one login maps
   // to exactly one roster row — enforced in the DB so a race cannot produce a
@@ -1013,11 +1022,11 @@ model Cook {
   // ALWAYS set deliberately by a manager. Never matched from name or email —
   // this domain already fixed that rule for hours (see clockId above), and
   // money is where a wrong guess is worst.
-  userId      String? @unique
-  user        User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
-  tipRole     TipRole?           @relation(fields: [tipRoleId], references: [id], onDelete: SetNull)
+  userId         String?            @unique
+  user           User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  tipRole        TipRole?           @relation(fields: [tipRoleId], references: [id], onDelete: SetNull)
   tipAdjustments TipDayAdjustment[]
-  pinDevices  PinDevice[]
+  pinDevices     PinDevice[]
 }
 
 model UserScope {
@@ -1025,7 +1034,7 @@ model UserScope {
   userId          String
   locationId      String?
   revenueCenterId String?
-  clearance       Role?          // null = inherit the user's primary clearance
+  clearance       Role? // null = inherit the user's primary clearance
   createdAt       DateTime       @default(now())
   user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   location        Location?      @relation(fields: [locationId], references: [id], onDelete: Cascade)
@@ -1117,14 +1126,14 @@ model ChatMessage {
 // Produced by /api/signals/refresh (rule evaluator); user actions
 // (apply, snooze, dismiss) write back here.
 model Signal {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   // Stable per-instance fingerprint so re-runs don't duplicate rows
   // for the same underlying condition. Format: rule:scope:hash.
-  fingerprint String   @unique
+  fingerprint String    @unique
   // Rule key from src/lib/signals/rules.ts
   rule        String
   // Severity: 'critical' | 'warn' | 'info'
-  severity    String   @default("info")
+  severity    String    @default("info")
   // Human title shown on the card
   title       String
   // One-sentence body
@@ -1134,15 +1143,15 @@ model Signal {
   // Where the CTA points
   verbHref    String
   // Estimated $ impact — used for sort
-  impactValue Decimal? @default(0)
+  impactValue Decimal?  @default(0)
   // Optional related entity IDs for joins later
   itemId      String?
   recipeId    String?
   // State
-  status      String   @default("OPEN") // OPEN | APPLIED | SNOOZED | DISMISSED
+  status      String    @default("OPEN") // OPEN | APPLIED | SNOOZED | DISMISSED
   snoozeUntil DateTime?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@index([status, severity])
   @@index([fingerprint])
@@ -1160,54 +1169,54 @@ enum TempUnitType {
 }
 
 model TempUnit {
-  id              String         @id @default(cuid())
+  id              String          @id @default(cuid())
   name            String
   type            TempUnitType
   safeMin         Decimal? // °C, null = no lower bound
   safeMax         Decimal? // °C, null = no upper bound
   revenueCenterId String? // null = shared across all centers (mirrors Count)
-  isActive        Boolean        @default(true) // soft-delete; readings stay in history
-  sortOrder       Int            @default(0)
+  isActive        Boolean         @default(true) // soft-delete; readings stay in history
+  sortOrder       Int             @default(0)
   // 'HH:MM' Pacific times a cook must check this unit; phones remind + ring. [] = no alarms.
-  checkTimes      Json           @default("[]")
+  checkTimes      Json            @default("[]")
   // Minutes after an out-of-range reading that phones ring for a re-check. null = off.
-  recheckMin      Int?           @default(30)
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  recheckMin      Int?            @default(30)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
   readings        TempReading[]
-  revenueCenter   RevenueCenter? @relation("TempUnitRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+  revenueCenter   RevenueCenter?  @relation("TempUnitRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
   checklistItems  ChecklistItem[]
 
   @@index([revenueCenterId, isActive])
 }
 
 model TempReading {
-  id         String   @id @default(cuid())
-  unitId     String
-  logDate    String // 'YYYY-MM-DD' local day key
-  time       String // 'HH:MM' local clock time of the reading
-  temp       Decimal
-  recordedBy String? // user name/email at log time
+  id           String            @id @default(cuid())
+  unitId       String
+  logDate      String // 'YYYY-MM-DD' local day key
+  time         String // 'HH:MM' local clock time of the reading
+  temp         Decimal
+  recordedBy   String? // user name/email at log time
   /// What the cook did about an out-of-range reading ("Moved food", "Called repair"…).
-  note       String?
+  note         String?
   /// Server receive time. The record's clock: a cook cannot type it.
-  createdAt  DateTime @default(now())
+  createdAt    DateTime          @default(now())
   /// When the cook took it, as their device reported (a phone with no signal sends it later). Null = not sent or not believable.
-  takenAt    DateTime?
+  takenAt      DateTime?
   /// 'HH:MM' of the check this reading answered. Null = no check was open (or the unit has none).
-  slotAt     String?
+  slotAt       String?
   /// Taken more than 15 min after its check time ("Late entry").
-  late       Boolean  @default(false)
+  late         Boolean           @default(false)
   /// Taken on time but received more than 15 min later ("Sent late", offline phone).
-  sentLate   Boolean  @default(false)
+  sentLate     Boolean           @default(false)
   /// A wrong reading is voided, never deleted. Null = a live reading.
   voidedAt     DateTime?
   voidedById   String?
   voidedByName String?
   voidReason   String?
   /// A unit with readings is switched off (isActive), never deleted.
-  unit       TempUnit @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  edits      TempReadingEdit[]
+  unit         TempUnit          @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  edits        TempReadingEdit[]
 
   @@index([unitId, logDate])
   @@index([voidedAt])
@@ -1248,8 +1257,8 @@ model ToastItemMap {
   id            String   @id @default(cuid())
   toastItemGuid String   @unique
   toastName     String
-  toastGroup    String?  // menu-group name from Menus API — drives food/non-food classification (classified on read)
-  toastMenu     String?  // top-level menu name from Menus API — context for the mapping UI
+  toastGroup    String? // menu-group name from Menus API — drives food/non-food classification (classified on read)
+  toastMenu     String? // top-level menu name from Menus API — context for the mapping UI
   recipeId      String?
   lastSeenAt    DateTime @default(now())
   recipe        Recipe?  @relation("ToastItemRecipe", fields: [recipeId], references: [id], onDelete: SetNull)
@@ -1262,7 +1271,7 @@ model ToastItemMap {
 model ToastRevenueCenterMap {
   id              String         @id @default(cuid())
   toastGuid       String         @unique
-  revenueCenterId String?        // null until an admin labels it
+  revenueCenterId String? // null until an admin labels it
   orderCountSeen  Int            @default(0) // last-known volume from discovery (display aid)
   lastSeenAt      DateTime       @default(now())
   locationId      String?
@@ -1282,12 +1291,11 @@ model ToastSyncLog {
   createdAt        DateTime @default(now())
 }
 
-
 model EodClose {
-  id              String          @id @default(uuid())
+  id              String        @id @default(uuid())
   revenueCenterId String
-  businessDate    String          // 'YYYY-MM-DD' local day
-  status          String          @default("DRAFT") // 'DRAFT' | 'CLOSED'
+  businessDate    String // 'YYYY-MM-DD' local day
+  status          String        @default("DRAFT") // 'DRAFT' | 'CLOSED'
   handoverNote    String?
   labourCost      Decimal?
   grossSales      Decimal?
@@ -1297,9 +1305,9 @@ model EodClose {
   signedOffByName String?
   signedOffAt     DateTime?
   snapshot        Json?
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
-  revenueCenter   RevenueCenter   @relation("EodCloseRC", fields: [revenueCenterId], references: [id])
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  revenueCenter   RevenueCenter @relation("EodCloseRC", fields: [revenueCenterId], references: [id])
 
   @@unique([revenueCenterId, businessDate])
   @@index([revenueCenterId, status])
@@ -1449,7 +1457,7 @@ model ChecklistRunLine {
   doneAt         DateTime?
   flagReason     ChecklistFlagReason?
   flagNote       String?
-  flagPhotoUrl   String?              // optional photo when flagged (e.g. broken equipment)
+  flagPhotoUrl   String? // optional photo when flagged (e.g. broken equipment)
   resolvedById   String?
   resolvedByName String?
   resolvedAt     DateTime?
@@ -1491,7 +1499,6 @@ model ChecklistRunCrew {
   @@unique([runId, userId])
   @@index([userId])
 }
-
 
 // ─────────────────────────── STATION LINE LIST ───────────────────────────
 // What a station holds (setup) and its state per run (closing marks, opening
@@ -1599,39 +1606,39 @@ model LineCheck {
 // salesOverride only exists for days the app has no SalesEntry row for.
 
 model TipSettings {
-  id                String   @id @default("singleton")
+  id                  String   @id @default("singleton")
   // What the pool rate is a percentage OF.
   //   'NET_SALES'      → day pool = that day's net sales × rate
   //   'TIPS_COLLECTED' → day pool = the tips customers left that day × rate
   // The second is the direct FOH→BOH tip-out; the first sizes the same
   // withdrawal off sales instead. Both draw from the same FOH pot.
-  poolBasis         String   @default("NET_SALES")
+  poolBasis           String   @default("NET_SALES")
   // Count auto-gratuity (a service charge with gratuity = true) as customer
   // tips. Houses differ: some pay it out with the tip pot, some treat it as
   // revenue. Only affects tipsCollected, never net sales.
-  includeAutoGratuity Boolean @default(true)
-  poolRatePct       Decimal  @default(5)
+  includeAutoGratuity Boolean  @default(true)
+  poolRatePct         Decimal  @default(5)
   // PREFILL ONLY — never a live cap. The cap that actually applies is
   // Cook.dailyHourCap, because it is a contract term per person (some crew are
   // on 10 h agreements, some on 8 h). This value is only copied into a new
   // roster row's cap when one is created; changing it restates nothing.
   defaultDailyHourCap Decimal?
-  rewardTiers       Json     @default("[1.25, 1.5, 2]")
-  roundingStepCents Int      @default(100)
-  periodDays        Int      @default(14)
-  periodStartDow    Int      @default(0) // 0 = Sunday
+  rewardTiers         Json     @default("[1.25, 1.5, 2]")
+  roundingStepCents   Int      @default(100)
+  periodDays          Int      @default(14)
+  periodStartDow      Int      @default(0) // 0 = Sunday
   // Sales basis. mode 'LOCATION' → every active RC under salesLocationId.
   // mode 'RC' → exactly the ids in salesRcIds.
-  salesSourceMode   String   @default("LOCATION")
-  salesLocationId   String?
-  salesRcIds        Json     @default("[]")
+  salesSourceMode     String   @default("LOCATION")
+  salesLocationId     String?
+  salesRcIds          Json     @default("[]")
   // Which RC the pool itself belongs to (the crew side). Used for period keys
   // and access scoping — never for the sales basis.
   poolRevenueCenterId String?
-  denoms            Json     @default("[{\"v\":10000,\"l\":\"$100\",\"on\":false},{\"v\":5000,\"l\":\"$50\",\"on\":true},{\"v\":2000,\"l\":\"$20\",\"on\":true},{\"v\":1000,\"l\":\"$10\",\"on\":true},{\"v\":500,\"l\":\"$5\",\"on\":true},{\"v\":200,\"l\":\"$2\",\"on\":true},{\"v\":100,\"l\":\"$1\",\"on\":true},{\"v\":25,\"l\":\"25¢\",\"on\":true},{\"v\":10,\"l\":\"10¢\",\"on\":true},{\"v\":5,\"l\":\"5¢\",\"on\":true}]")
-  posMap            Json     @default("{}") // clock Position → TipRole.id
-  poolDepartments   Json     @default("[\"Back of House\"]")
-  updatedAt         DateTime @updatedAt
+  denoms              Json     @default("[{\"v\":10000,\"l\":\"$100\",\"on\":false},{\"v\":5000,\"l\":\"$50\",\"on\":true},{\"v\":2000,\"l\":\"$20\",\"on\":true},{\"v\":1000,\"l\":\"$10\",\"on\":true},{\"v\":500,\"l\":\"$5\",\"on\":true},{\"v\":200,\"l\":\"$2\",\"on\":true},{\"v\":100,\"l\":\"$1\",\"on\":true},{\"v\":25,\"l\":\"25¢\",\"on\":true},{\"v\":10,\"l\":\"10¢\",\"on\":true},{\"v\":5,\"l\":\"5¢\",\"on\":true}]")
+  posMap              Json     @default("{}") // clock Position → TipRole.id
+  poolDepartments     Json     @default("[\"Back of House\"]")
+  updatedAt           DateTime @updatedAt
 }
 
 model TipRole {
@@ -1644,31 +1651,31 @@ model TipRole {
 }
 
 model TipPeriod {
-  id                String   @id @default(cuid())
+  id                String             @id @default(cuid())
   revenueCenterId   String
-  startDate         String   // 'YYYY-MM-DD', local business date
-  endDate           String   // 'YYYY-MM-DD', inclusive
-  status            String   @default("DRAFT") // 'DRAFT' | 'PAID'
+  startDate         String // 'YYYY-MM-DD', local business date
+  endDate           String // 'YYYY-MM-DD', inclusive
+  status            String             @default("DRAFT") // 'DRAFT' | 'PAID'
   // Frozen from TipSettings when the period opens, so changing the house rule
   // later never silently restates a period somebody has already been paid for.
-  poolBasis         String   @default("NET_SALES") // 'NET_SALES' | 'TIPS_COLLECTED'
+  poolBasis         String             @default("NET_SALES") // 'NET_SALES' | 'TIPS_COLLECTED'
   poolRatePct       Decimal
   // NO period-wide hour cap. The cap is a per-person contract term and lives on
   // Cook.dailyHourCap; what each person's cap WAS at payment time is preserved
   // in `snapshot`, which stores the resolved cap on every SplitPerson.
-  roundingStepCents Int      @default(100)
-  salesOverride     Json?    // number[] length = day count, or null
-  tipsOverride      Json?    // number[] length = day count, or null
+  roundingStepCents Int                @default(100)
+  salesOverride     Json? // number[] length = day count, or null
+  tipsOverride      Json? // number[] length = day count, or null
   salesFileName     String?
   clockFileName     String?
   salesImportedAt   DateTime?
   clockImportedAt   DateTime?
-  ignoredClockIds   Json     @default("[]")
+  ignoredClockIds   Json               @default("[]")
   paidAt            DateTime?
   paidByName        String?
-  snapshot          Json?    // frozen SplitResult + audit at the moment of payment
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  snapshot          Json? // frozen SplitResult + audit at the moment of payment
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
   revenueCenter     RevenueCenter      @relation("TipPeriodRC", fields: [revenueCenterId], references: [id])
   punches           TipPunch[]
   adjustments       TipDayAdjustment[]
@@ -1700,7 +1707,7 @@ model TipDayAdjustment {
   periodId String
   cookId   String
   dayIndex Int
-  hours    Decimal?  // null = use the clocked hours
+  hours    Decimal? // null = use the clocked hours
   boost    Decimal   @default(1)
   period   TipPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
   cook     Cook      @relation(fields: [cookId], references: [id], onDelete: Cascade)
@@ -1899,7 +1906,7 @@ model FsPoint {
 /// sets the time, late and sent-late are flagged, an edit keeps the original,
 /// a wrong reading is voided and stays on the record.
 model FsPointReading {
-  id           String   @id @default(cuid())
+  id           String               @id @default(cuid())
   pointId      String
   logDate      String // 'YYYY-MM-DD' restaurant day
   time         String // 'HH:MM' restaurant clock
@@ -1908,7 +1915,7 @@ model FsPointReading {
   /// Dishwasher wash temperature °C, recorded every time.
   washTemp     Decimal?
   /// A fresh sanitizer mix logged between checks. Answers no check, never late.
-  newMix       Boolean  @default(false)
+  newMix       Boolean              @default(false)
   /// The limit as it was when this reading was saved: 'C' | 'PPM', and its bounds.
   unit         String
   limitMin     Decimal?
@@ -1919,18 +1926,18 @@ model FsPointReading {
   /// What the cook did about a reading that was off.
   note         String?
   /// Server receive time. The record's clock: a cook cannot type it.
-  createdAt    DateTime @default(now())
+  createdAt    DateTime             @default(now())
   /// When the cook took it, as their device reported (offline phone). Null = not sent or not believable.
   takenAt      DateTime?
   /// 'HH:MM' of the check this reading answered. Null = none (new mix, extra check, calibration).
   slotAt       String?
-  late         Boolean  @default(false)
-  sentLate     Boolean  @default(false)
+  late         Boolean              @default(false)
+  sentLate     Boolean              @default(false)
   voidedAt     DateTime?
   voidedById   String?
   voidedByName String?
   voidReason   String?
-  point        FsPoint  @relation(fields: [pointId], references: [id], onDelete: Restrict)
+  point        FsPoint              @relation(fields: [pointId], references: [id], onDelete: Restrict)
   edits        FsPointReadingEdit[]
 
   @@index([pointId, logDate])
@@ -2094,4 +2101,423 @@ model FsDaySignoff {
   revenueCenter   RevenueCenter @relation("FsDaySignoffRC", fields: [revenueCenterId], references: [id], onDelete: Restrict)
 
   @@unique([date, revenueCenterId])
+
+// ── Food Safety Stage 7: pest control ─────────────────────────────────────────
+
+enum PestResult {
+  OK
+  ISSUE
+}
+
+/// The opener's daily premises check: one live check per kitchen per day
+/// (partial unique index on revenueCenterId + logDate WHERE voidedAt IS NULL,
+/// in the migration SQL). Sent in one go when the cook taps Finish.
+model PestCheck {
+  id              String          @id @default(cuid())
+  revenueCenterId String
+  logDate         String // 'YYYY-MM-DD' restaurant day
+  time            String // 'HH:MM' restaurant clock, set by the server
+  doneById        String?
+  doneByName      String?
+  /// Server receive time. The record's clock.
+  createdAt       DateTime        @default(now())
+  /// When the cook tapped Finish, as an offline phone reported it.
+  takenAt         DateTime?
+  sentLate        Boolean         @default(false)
+  voidedAt        DateTime?
+  voidedById      String?
+  voidedByName    String?
+  voidReason      String?
+  revenueCenter   RevenueCenter   @relation("PestCheckRC", fields: [revenueCenterId], references: [id], onDelete: Restrict)
+  lines           PestCheckLine[]
+  sightings       PestSighting[]
+
+  @@index([revenueCenterId, logDate])
+}
+
+/// One of the six lines, with the name it had when it was answered.
+model PestCheckLine {
+  id       String     @id @default(cuid())
+  checkId  String
+  /// 'DROPPINGS' | 'GNAW' | 'INSECTS' | 'DOOR' | 'TRAPS' | 'GARBAGE'
+  lineKey  String
+  label    String
+  result   PestResult
+  /// What was seen and where (Issue only).
+  note     String?
+  /// What was done about it (Issue only).
+  action   String?
+  photoUrl String?
+  check    PestCheck  @relation(fields: [checkId], references: [id], onDelete: Restrict)
+
+  @@unique([checkId, lineKey])
+}
+
+/// Anything seen, any time, by anyone. An Issue on the daily check makes one too (checkId + lineKey).
+model PestSighting {
+  id              String           @id @default(cuid())
+  revenueCenterId String?
+  what            String
+  where           String
+  action          String?
+  photoUrl        String?
+  logDate         String
+  time            String
+  recordedById    String?
+  recordedBy      String?
+  createdAt       DateTime         @default(now())
+  takenAt         DateTime?
+  sentLate        Boolean          @default(false)
+  checkId         String?
+  lineKey         String?
+  voidedAt        DateTime?
+  voidedById      String?
+  voidedByName    String?
+  voidReason      String?
+  revenueCenter   RevenueCenter?   @relation("PestSightingRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+  check           PestCheck?       @relation(fields: [checkId], references: [id], onDelete: Restrict)
+  edits           PestRecordEdit[]
+
+  @@index([revenueCenterId, logDate])
+  @@index([checkId])
+}
+
+/// A pest contractor's service visit, typed in by a manager after it happened.
+model PestVisit {
+  id              String           @id @default(cuid())
+  revenueCenterId String?
+  visitDate       String // 'YYYY-MM-DD'
+  company         String
+  technician      String?
+  findings        String?
+  productsUsed    String?
+  reportUrl       String?
+  reportName      String?
+  recordedById    String?
+  recordedBy      String?
+  createdAt       DateTime         @default(now())
+  voidedAt        DateTime?
+  voidedById      String?
+  voidedByName    String?
+  voidReason      String?
+  revenueCenter   RevenueCenter?   @relation("PestVisitRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+  edits           PestRecordEdit[]
+
+  @@index([visitDate])
+}
+
+/// A pesticide kept on site. Switched off, never deleted.
+model Pesticide {
+  id              String         @id @default(cuid())
+  revenueCenterId String?
+  product         String
+  form            String?
+  storedWhere     String
+  sdsUrl          String?
+  sdsName         String?
+  isActive        Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  revenueCenter   RevenueCenter? @relation("PesticideRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+}
+
+/// One row (id = 'singleton'): the next contractor visit and the managers' names for the six lines.
+model PestSettings {
+  id                 String    @id @default("singleton")
+  nextVisitDate      String?
+  nextVisitSetByName String?
+  nextVisitSetAt     DateTime?
+  /// { DROPPINGS?: string, … } — a rename per line key.
+  lineNames          Json      @default("{}")
+  updatedAt          DateTime  @updatedAt
+}
+
+/// Every change to a saved sighting or visit: the old value, the new one, who, when and why.
+model PestRecordEdit {
+  id           String        @id @default(cuid())
+  sightingId   String?
+  visitId      String?
+  field        String
+  oldValue     String?
+  newValue     String?
+  /// Null only for the first action added to a sighting (a follow-up, not a correction).
+  reason       String?
+  editedById   String?
+  editedByName String
+  editedAt     DateTime      @default(now())
+  sighting     PestSighting? @relation(fields: [sightingId], references: [id], onDelete: Restrict)
+  visit        PestVisit?    @relation(fields: [visitId], references: [id], onDelete: Restrict)
+
+  @@index([sightingId])
+  @@index([visitId])
+}
+
+// ── Food Safety Stage 8: Documents ──────────────────────────────────────────
+// The written plans, SOPs, permits, staff certificates and safety data sheets.
+// A document is never deleted (archived with a reason). Its files are
+// versions: a new upload adds a version and keeps every older one read-only.
+// Rules: src/lib/food-safety/docs.ts.
+
+enum FsDocKind {
+  FOOD_SAFETY_PLAN
+  SANITATION_PLAN
+  SOP
+  PERMIT
+  CERTIFICATE
+  SDS
+}
+
+model FsDocument {
+  id             String              @id @default(cuid())
+  kind           FsDocKind
+  title          String
+  /// Permit / licence / certificate number.
+  number         String?
+  /// Who issued it (health authority, city, supplier of an SDS).
+  issuer         String?
+  /// CERTIFICATE only: the crew member (Cook.id) it belongs to, and which one.
+  cookId         String?
+  certType       String?
+  /// Months between reviews (12 = yearly). Null = no review.
+  reviewMonths   Int?
+  needsSignature Boolean             @default(false)
+  ownerName      String?
+  createdAt      DateTime            @default(now())
+  createdById    String?
+  createdByName  String?
+  updatedAt      DateTime            @updatedAt
+  archivedAt     DateTime?
+  archivedById   String?
+  archivedByName String?
+  archiveReason  String?
+  versions       FsDocumentVersion[]
+  reviews        FsDocumentReview[]
+  edits          FsDocumentEdit[]
+
+  @@index([kind])
+  @@index([cookId])
+}
+
+/// One file (or in-app text) of a document. Never changed once saved, apart
+/// from its dates through FsDocumentEdit with a reason.
+model FsDocumentVersion {
+  id             String              @id @default(cuid())
+  documentId     String
+  versionNo      Int
+  fileUrl        String?
+  fileName       String?
+  pageCount      Int?
+  /// Written in the app instead of a file.
+  body           String?
+  /// 'YYYY-MM-DD'
+  effectiveOn    String
+  expiresOn      String?
+  changeNotes    String?
+  uploadedAt     DateTime            @default(now())
+  uploadedById   String?
+  uploadedByName String?
+  document       FsDocument          @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  acks           FsAcknowledgement[]
+
+  @@unique([documentId, versionNo])
+}
+
+/// A crew member's read-and-sign of one version, confirmed with their clock-in PIN.
+model FsAcknowledgement {
+  id         String            @id @default(cuid())
+  versionId  String
+  cookId     String
+  cookName   String
+  signedAt   DateTime          @default(now())
+  byUserId   String?
+  byUserName String?
+  version    FsDocumentVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+
+  @@unique([versionId, cookId])
+}
+
+/// "Reviewed, no changes": a manager signs that the current version still holds.
+model FsDocumentReview {
+  id         String     @id @default(cuid())
+  documentId String
+  versionId  String
+  reviewedAt DateTime   @default(now())
+  byId       String?
+  byName     String?
+  note       String?
+  document   FsDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
+}
+
+/// Every change to a saved document or version: old value, new value, who, when and why.
+model FsDocumentEdit {
+  id         String     @id @default(cuid())
+  documentId String
+  versionId  String?
+  field      String
+  oldValue   String?
+  newValue   String?
+  reason     String
+  byId       String?
+  byName     String?
+  at         DateTime   @default(now())
+  document   FsDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  @@index([documentId])
+}
+
+/// Inspection mode: who opened it, when, and when it was closed with the exit code.
+model FsInspectionSession {
+  id            String    @id @default(cuid())
+  tokenHash     String    @unique
+  codeHash      String
+  startedAt     DateTime  @default(now())
+  startedById   String?
+  startedByName String?
+  endedAt       DateTime?
+  endedByName   String?
+}
+
+// ── Food Safety Stage 6: pH ──────────────────────────────────────────────────
+
+enum PhBatchType {
+  PRESERVE
+  FERMENT
+  ACIDIFIED_SAUCE
+  SUSHI_RICE
+  OTHER
+}
+
+enum PhTool {
+  METER
+  STRIPS
+}
+
+/// What a cook did about a reading above target after the batch had reached it.
+enum PhAction {
+  HOLD
+  REACIDIFY
+  DISCARD
+}
+
+/// A batch of a preserve, ferment, acidified sauce or sushi rice whose pH is
+/// checked to its own plan (src/lib/food-safety/ph.ts).
+model PhBatch {
+  id              String         @id @default(cuid())
+  name            String
+  /// The recipe it was made from, when there is one. Plain id (provenance), no foreign key.
+  recipeId        String?
+  /// Opened by the prep To Do when a job whose recipe has a "Test pH" step was started.
+  /// Plain ids (provenance), no foreign key — same as CoolingBatch.
+  prepItemId      String?
+  /// One batch per prep job (unique when set).
+  prepLogId       String?        @unique
+  type            PhBatchType
+  /// 'YYYY-MM-DD' restaurant day it was made (day 0).
+  madeOn          String
+  /// Free text: "12 kg", "6 L".
+  quantity        String?
+  container       String?
+  place           String?
+  /// The pH it must reach (at or below), copied from the recipe or the default when made.
+  targetPh        Decimal        @default(4.6)
+  /// 'DAILY_THEN_WEEKLY' (day 0, daily to target, then weekly) | 'ONCE' (one reading).
+  checkPlan       String         @default("DAILY_THEN_WEEKLY")
+  revenueCenterId String?
+  createdById     String?
+  createdByName   String?
+  /// Set when it was used up or discarded. Finished batches are kept and searchable.
+  finishedAt      DateTime?
+  /// 'USED_UP' | 'DISCARDED'
+  finishedReason  String?
+  finishedById    String?
+  finishedByName  String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  readings        PhReading[]
+  revenueCenter   RevenueCenter? @relation("PhBatchRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+
+  @@index([revenueCenterId, finishedAt])
+  @@index([madeOn])
+}
+
+/// One pH a person entered for a batch. Same honesty rules as every other
+/// food-safety reading: the server sets the time, sent-late is flagged, an
+/// edit keeps the original, a wrong reading is voided and stays.
+model PhReading {
+  id           String          @id @default(cuid())
+  batchId      String
+  /// The recipe Method step ("Test pH") this reading answered on the prep To Do; null otherwise.
+  stepKey      String?
+  ph           Decimal
+  /// The target as it was when this reading was saved.
+  targetPh     Decimal
+  tool         PhTool
+  /// Required when the reading was off target (above it after the batch had reached it).
+  action       PhAction?
+  /// The cook's note, or the corrective action in words.
+  note         String?
+  /// The moment the reading counts as taken (takenAt when believed, else server time).
+  readAt       DateTime
+  logDate      String // 'YYYY-MM-DD' restaurant day of readAt
+  time         String // 'HH:MM' restaurant clock of readAt
+  recordedById String?
+  recordedBy   String?
+  /// Server receive time. The record's clock: a cook cannot type it.
+  createdAt    DateTime        @default(now())
+  takenAt      DateTime?
+  late         Boolean         @default(false)
+  sentLate     Boolean         @default(false)
+  voidedAt     DateTime?
+  voidedById   String?
+  voidedByName String?
+  voidReason   String?
+  batch        PhBatch         @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  edits        PhReadingEdit[]
+
+  @@index([batchId])
+  @@index([logDate])
+}
+
+model PhReadingEdit {
+  id           String    @id @default(cuid())
+  readingId    String
+  /// 'ph' | 'note'
+  field        String
+  oldValue     String?
+  newValue     String?
+  reason       String
+  editedById   String?
+  editedByName String
+  editedAt     DateTime  @default(now())
+  reading      PhReading @relation(fields: [readingId], references: [id], onDelete: Restrict)
+
+  @@index([readingId])
+}
+
+/// The weekly pH-meter calibration: the meter in buffer 4 and buffer 7.
+/// Same honesty columns as a reading; voided, never deleted.
+model PhMeterCheck {
+  id              String         @id @default(cuid())
+  revenueCenterId String?
+  buffer4         Decimal
+  buffer7         Decimal
+  /// How far from 4.00 / 7.00 still passes, as it was when saved.
+  tolerance       Decimal        @default(0.1)
+  /// What was done when it did not pass (recalibrated, new meter…).
+  note            String?
+  readAt          DateTime
+  logDate         String
+  time            String
+  recordedById    String?
+  recordedBy      String?
+  createdAt       DateTime       @default(now())
+  takenAt         DateTime?
+  sentLate        Boolean        @default(false)
+  voidedAt        DateTime?
+  voidedById      String?
+  voidedByName    String?
+  voidReason      String?
+  revenueCenter   RevenueCenter? @relation("PhMeterCheckRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
+
+  @@index([revenueCenterId, logDate])
 }

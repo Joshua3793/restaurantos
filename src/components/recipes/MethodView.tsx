@@ -24,6 +24,7 @@ export function MethodView({ method, compact = false }: { method: MethodStep[]; 
               <span className={`flex-1 min-w-0 ${compact ? 'text-[13px]' : 'text-sm'} text-ink-2 leading-relaxed whitespace-pre-wrap`}>
                 {s.text}
                 {s.minutes ? <span className="font-mono text-[10.5px] text-ink-4 ml-2 whitespace-nowrap">{fmtMins(s.minutes)} hands-on</span> : null}
+                {s.ph ? <span className="font-mono text-[10px] font-bold leading-none px-1 py-[2px] rounded-[4px] bg-gold text-paper ml-2 whitespace-nowrap align-middle">pH test</span> : null}
               </span>
             </div>
             {s.wait && (

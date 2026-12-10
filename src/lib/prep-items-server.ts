@@ -10,6 +10,8 @@ import { NEWEST_LOG } from '@/lib/prep-plan-server'
 import { isLiveLog, pipelineOf, effectiveUrgency, cappedSuggestedQty, stationLabel } from '@/lib/prep-plan'
 import { resolveStages } from '@/lib/prep-stages'
 import { parseMethod } from '@/lib/recipe-method'
+import { hasPhSteps } from '@/lib/food-safety/ph-prep'
+import { prepPhByLog } from '@/lib/food-safety/ph-server'
 import { cadenceStats, CADENCE_WINDOW_DAYS } from '@/lib/prep-cadence'
 
 // The prep list with every computed field (on hand, priority, suggestion,
@@ -137,6 +139,13 @@ export async function loadPrepItems(opts: {
       theoreticalMaps.set(rc, map)
     })
   )
+
+  // Food safety: the pH batch + logged "Test pH" steps of every live job whose
+  // recipe tests pH — the To Do holds those jobs on each test until it is logged.
+  const phLogIds = items
+    .filter(i => i.logs[0] && hasPhSteps(parseMethod(i.linkedRecipe?.method)))
+    .map(i => i.logs[0].id)
+  const phByLog = await prepPhByLog(phLogIds)
 
   const enriched = items.map(item => {
     // Resolve onHand from theoretical stock (same engine as inventory list page),
@@ -306,6 +315,7 @@ export async function loadPrepItems(opts: {
       todayLog: liveLog
         ? {
             ...liveLog,
+            ph: phByLog.get(liveLog.id) ?? null,
             requiredQty:   liveLog.requiredQty   == null ? null : Number(liveLog.requiredQty),
             actualPrepQty: liveLog.actualPrepQty == null ? null : Number(liveLog.actualPrepQty),
           }
