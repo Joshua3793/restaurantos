@@ -6,7 +6,7 @@ import { cleanPhotoUrl } from '@/lib/photo-url'
 import { cleanReason } from './honest'
 import { initials } from './temps-view'
 
-export const DOC_KINDS = ['FOOD_SAFETY_PLAN', 'SANITATION_PLAN', 'SOP', 'PERMIT', 'CERTIFICATE', 'SDS'] as const
+export const DOC_KINDS = ['FOOD_SAFETY_PLAN', 'SANITATION_PLAN', 'SOP', 'PERMIT', 'CERTIFICATE', 'SDS', 'PAPER_LOG'] as const
 export type DocKind = (typeof DOC_KINDS)[number]
 export const isDocKind = (k: unknown): k is DocKind => typeof k === 'string' && (DOC_KINDS as readonly string[]).includes(k)
 
@@ -18,6 +18,9 @@ export const KIND_CARD: Record<DocKind, string> = {
   PERMIT: 'Permits & licences',
   CERTIFICATE: 'Certificates',
   SDS: 'Safety Data Sheets',
+  // Joshua, 2026-12-10: old paper/spreadsheet logs kept as files to open and
+  // print. Only a file: never turned into readings, never reviewed or signed.
+  PAPER_LOG: 'Paper logs',
 }
 /** What one of a kind is called in a form ("Add a permit or licence"). */
 export const KIND_ONE: Record<DocKind, string> = {
@@ -27,8 +30,9 @@ export const KIND_ONE: Record<DocKind, string> = {
   PERMIT: 'Permit or licence',
   CERTIFICATE: 'Certificate',
   SDS: 'Safety data sheet',
+  PAPER_LOG: 'Paper log',
 }
-export const LEFT_KINDS: DocKind[] = ['FOOD_SAFETY_PLAN', 'SANITATION_PLAN', 'SOP']
+export const LEFT_KINDS: DocKind[] = ['FOOD_SAFETY_PLAN', 'SANITATION_PLAN', 'SOP', 'PAPER_LOG']
 export const RIGHT_KINDS: DocKind[] = ['PERMIT', 'CERTIFICATE', 'SDS']
 
 export const CERT_TYPES = { FOODSAFE_1: 'FOODSAFE Level 1', FOODSAFE_2: 'FOODSAFE Level 2', SERVING_IT_RIGHT: 'Serving It Right' } as const
@@ -184,7 +188,7 @@ export function docTag(d: DocView, ctx: { today: string; crewCount: number }): D
   let worst: DocTag | null = null
   for (const t of tags) if (!worst || RANK[t.tone] > RANK[worst.tone]) worst = t
   if (worst) return worst
-  const word = d.kind === 'SDS' ? 'On file' : EXPIRING_KINDS.includes(d.kind) ? 'Valid' : 'Current'
+  const word = d.kind === 'SDS' || d.kind === 'PAPER_LOG' ? 'On file' : EXPIRING_KINDS.includes(d.kind) ? 'Valid' : 'Current'
   return { tone: 'done', label: word }
 }
 
@@ -203,6 +207,7 @@ export function fileKind(v: Pick<VersionView, 'fileUrl' | 'fileName' | 'pageCoun
   const name = (v.fileName ?? v.fileUrl ?? '').toLowerCase()
   if (/\.pdf($|\?)/.test(name)) return !short && v.pageCount ? `PDF, ${plural(v.pageCount, 'page')}` : 'PDF'
   if (/\.(png|jpe?g|webp|heic|gif)($|\?)/.test(name)) return 'Photo'
+  if (/\.xlsx($|\?)/.test(name)) return 'Excel sheet'
   return 'File'
 }
 
@@ -295,7 +300,7 @@ const SUMMARY_TEXT: Record<DocReason, (n: number, kind: DocKind) => string> = {
 const REASON_ORDER: DocReason[] = ['review-overdue', 'expired', 'missing', 'nofile', 'review-due', 'expiring', 'signing']
 const ALL_GOOD: Record<DocKind, string> = {
   FOOD_SAFETY_PLAN: 'all current', SANITATION_PLAN: 'all current', SOP: 'all current',
-  PERMIT: 'all valid', CERTIFICATE: 'all valid', SDS: 'all on file',
+  PERMIT: 'all valid', CERTIFICATE: 'all valid', SDS: 'all on file', PAPER_LOG: 'all on file',
 }
 
 /** "1 missing · 1 expiring" — or all current / all valid / all on file. */
@@ -320,6 +325,7 @@ const HINT_COUNT: Record<DocKind, (n: number) => string> = {
   PERMIT: n => String(n),
   CERTIFICATE: () => 'FOODSAFE + Serving It Right · per person',
   SDS: n => plural(n, 'sheet'),
+  PAPER_LOG: n => plural(n, 'file'),
 }
 
 /** Every card of the library, in its fixed place. `pesticides` = products on Pest control's list. */
@@ -350,10 +356,10 @@ export function libraryCards(i: { docs: DocView[]; crew: CrewView[]; today: stri
 }
 
 const FOLD_NOUN: Record<DocKind, string> = {
-  FOOD_SAFETY_PLAN: 'documents', SANITATION_PLAN: 'documents', SOP: 'SOPs', PERMIT: 'permits', CERTIFICATE: 'certificates', SDS: 'sheets',
+  FOOD_SAFETY_PLAN: 'documents', SANITATION_PLAN: 'documents', SOP: 'SOPs', PERMIT: 'permits', CERTIFICATE: 'certificates', SDS: 'sheets', PAPER_LOG: 'logs',
 }
 const FOLD_WORD: Record<DocKind, string> = {
-  FOOD_SAFETY_PLAN: 'current', SANITATION_PLAN: 'current', SOP: 'current', PERMIT: 'valid', CERTIFICATE: 'valid', SDS: 'on file',
+  FOOD_SAFETY_PLAN: 'current', SANITATION_PLAN: 'current', SOP: 'current', PERMIT: 'valid', CERTIFICATE: 'valid', SDS: 'on file', PAPER_LOG: 'on file',
 }
 
 /**

@@ -52,11 +52,13 @@ export function ReasonBox({ value, onChange, label = 'Why? (needed)' }: { value:
 export const reasonOk = (r: string) => r.trim().length >= REASON_MIN
 
 /** Uploads one PDF or photo (a service report, a safety data sheet). Managers only. */
-export function FileField({ url, name, onChange, label }: {
+export function FileField({ url, name, onChange, label, accept = 'application/pdf,image/*' }: {
   url: string | null
   name: string | null
   onChange: (f: { url: string; name: string } | null) => void
   label: string
+  /** The file picker's types; Paper logs add Excel sheets. */
+  accept?: string
 }) {
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
@@ -77,7 +79,7 @@ export function FileField({ url, name, onChange, label }: {
   }
   return (
     <div className="mt-1.5">
-      <input ref={input} type="file" accept="application/pdf,image/*" className="hidden" onChange={e => { void pick(e.target.files?.[0]); e.target.value = '' }} />
+      <input ref={input} type="file" accept={accept} className="hidden" onChange={e => { void pick(e.target.files?.[0]); e.target.value = '' }} />
       {url ? (
         <div className="flex items-center gap-2">
           <a href={url} target="_blank" rel="noopener noreferrer" className="flex-1 min-w-0 inline-flex items-center gap-2 min-h-[44px] px-3 rounded-[9px] border border-line bg-bg-2 text-[13px] text-ink no-underline">

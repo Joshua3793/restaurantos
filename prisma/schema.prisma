@@ -2268,6 +2268,7 @@ enum FsDocKind {
   PERMIT
   CERTIFICATE
   SDS
+  PAPER_LOG
 }
 
 model FsDocument {
