@@ -2101,6 +2101,7 @@ model FsDaySignoff {
   revenueCenter   RevenueCenter @relation("FsDaySignoffRC", fields: [revenueCenterId], references: [id], onDelete: Restrict)
 
   @@unique([date, revenueCenterId])
+}
 
 // ── Food Safety Stage 7: pest control ─────────────────────────────────────────
 
