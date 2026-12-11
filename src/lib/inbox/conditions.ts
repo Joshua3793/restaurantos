@@ -29,6 +29,8 @@ export type Condition = {
 export const FAMILIES = [
   'temp-bad', 'temp-missing', 'station-open', 'noclose', 'close-unsigned', 'prep',
   'price', 'invoices', 'count-stale', 'phone',
+  // Food safety hub (Stage 10): any log out of range with no action / a check overdue.
+  'fs-out', 'fs-due',
 ] as const
 export type Family = (typeof FAMILIES)[number]
 
@@ -106,13 +108,34 @@ export type ConditionsInput = {
   /** days null = never counted. */
   count?: { days: number | null }
   phones?: PhoneIn[]
+  /** The kitchen's food-safety day (src/lib/food-safety/ties.ts fsAlerts). It replaces temp-bad / temp-missing. */
+  foodSafety?: { out: FsAlertIn[]; due: FsAlertIn[] }
 }
+
+export type FsAlertIn = { sourceKey: string; title: string; body: string; place: string | null }
 
 // ── Collectors, one per source ──────────────────────────────────────────────
 
 const TEMP_BAD_ID = 'temp-bad-'
 
+function fsConditions(rcId: string, fs: NonNullable<ConditionsInput['foodSafety']>): Condition[] {
+  return [
+    ...fs.out.map(a => ({
+      sourceKey: a.sourceKey, tagBuiltIn: 'FOOD_SAFETY' as const, severity: 'NOW' as const, title: a.title, body: a.body,
+      place: a.place, href: '/food-safety', managerOnly: false, revenueCenterId: rcId,
+    })),
+    ...fs.due.map(a => ({
+      sourceKey: a.sourceKey, tagBuiltIn: 'FOOD_SAFETY' as const, severity: 'TODAY' as const, title: a.title, body: a.body,
+      place: a.place, href: '/food-safety', managerOnly: false, revenueCenterId: rcId,
+    })),
+  ]
+}
+
 function tempConditions(input: ConditionsInput, units: TempUnitIn[]): Condition[] {
+  // Stage 10: when the hub's day loaded, its fs-out / fs-due families cover every
+  // log, fridges included, so the fridge-only alerts are not raised (temps are
+  // still read, so open ones clear). If the hub's load failed, these stand in.
+  if (input.foodSafety && input.rcId) return []
   const out: Condition[] = []
   const byId = new Map(units.map(u => [u.id, u]))
   for (const need of tempNeeds(units)) {
@@ -299,6 +322,7 @@ export function collectConditions(input: ConditionsInput): Condition[] {
   if (input.rcId && input.invoices) all.push(...invoiceConditions(input.rcId, input.invoices.awaiting))
   if (input.rcId && input.count) all.push(...countConditions(input.rcId, input.count.days))
   if (input.phones) all.push(...phoneConditions(input.now, input.phones))
+  if (input.rcId && input.foodSafety) all.push(...fsConditions(input.rcId, input.foodSafety))
   const seen = new Set<string>()
   return all.filter(c => (seen.has(c.sourceKey) ? false : (seen.add(c.sourceKey), true)))
 }
@@ -321,6 +345,7 @@ export function loadedFamilies(input: ConditionsInput): Set<Family> {
   if (input.invoices && input.rcId) f.add('invoices')
   if (input.count && input.rcId) f.add('count-stale')
   if (input.phones) f.add('phone')
+  if (input.foodSafety && input.rcId) { f.add('fs-out'); f.add('fs-due') }
   return f
 }
 

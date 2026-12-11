@@ -71,8 +71,14 @@ describe('computeProgress (the end-of-day gate)', () => {
     const p = computeProgress(gate(1, 2), { total: 3, ready: true })
     expect(p).toEqual({
       done: 2, total: 3, blockers: 1, ready: false, tempsReady: true, hasTempUnits: true,
-      stationsSigned: 1, stationsTotal: 2, sharedBlockersLeft: 0,
+      stationsSigned: 1, stationsTotal: 2, sharedBlockersLeft: 0, foodSafety: null,
     })
+  })
+
+  it('food safety is one more gate line: all checks done or explained', () => {
+    const fs = (ok: boolean) => ({ ok, line: ok ? '17 of 17 done' : '16 of 17 done · not recorded: Sanitizer · 4:00 pm', open: [], date: '2026-12-08' }) as never
+    expect(computeProgress(gate(2, 2), { total: 3, ready: true }, fs(false))).toMatchObject({ total: 4, blockers: 1, ready: false })
+    expect(computeProgress(gate(2, 2), { total: 3, ready: true }, fs(true))).toMatchObject({ total: 4, blockers: 0, ready: true })
   })
 
   it('blocks on temps even when every station is signed', () => {

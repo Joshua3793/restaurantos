@@ -5,6 +5,7 @@ import { pacificDate } from '@/lib/checklists/rules'
 import { isDayKey } from '@/lib/food-safety/day'
 import { loadDay, loadSignoff } from '@/lib/food-safety/day-server'
 import { beforeStart, RECORDS_START, startLine } from '@/lib/food-safety/records'
+import { loadExplained, loadReceiving } from '@/lib/food-safety/ties-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,8 +27,14 @@ export async function GET(req: NextRequest) {
     const rcId = sp.get('rcId')
     const locationId = sp.get('locationId')
     const rcIds = locationId ? await resolveLocationRcIds(user, locationId) : rcId ? [rcId] : null
-    const [day, signoff] = await Promise.all([loadDay(rcIds, date, today), rcId ? loadSignoff(date, rcId) : Promise.resolve(null)])
-    return NextResponse.json({ ...day, revenueCenterId: rcId, signoff }, { headers: { 'Cache-Control': 'no-store' } })
+    const [day, signoff, explained, receiving] = await Promise.all([
+      loadDay(rcIds, date, today),
+      rcId ? loadSignoff(date, rcId) : Promise.resolve(null),
+      // Stage 10: explanations of missed checks and the day's receiving answers ride on the day.
+      rcIds ? loadExplained(date, rcIds) : Promise.resolve([]),
+      loadReceiving(date, rcIds),
+    ])
+    return NextResponse.json({ ...day, explained, receiving, revenueCenterId: rcId, signoff }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('[food-safety/day GET]', err)

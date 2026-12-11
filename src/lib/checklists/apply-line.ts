@@ -6,7 +6,8 @@ import { cleanPhotoUrl } from '@/lib/photo-url'
 export type LineAction =
   | { action: 'tick' }
   | { action: 'untick' }
-  | { action: 'value'; raw: string }
+  /** `washRaw`: a dishwasher line's wash temperature (Stage 10), beside the rinse in `raw`. */
+  | { action: 'value'; raw: string; washRaw?: string }
   /** `photoUrl`: an already-uploaded photo of the problem (UploadThing link), optional. */
   | { action: 'flag'; reason: 'BROKEN' | 'RAN_OUT' | 'OTHER'; note?: string; photoUrl?: string | null }
 

@@ -308,3 +308,18 @@ describe('collectConditions — no one closed a station last night', () => {
     expect(ownsItem({ sourceKey: 'noclose:s1:2026-10-29', revenueCenterId: 'rcA' }, 'rcA', loadedFamilies(base()))).toBe(false)
   })
 })
+
+describe('collectConditions — food safety hub (Stage 10)', () => {
+  const fs = {
+    out: [{ sourceKey: 'fs-out:rcA:t:x:2026-10-30', title: 'Walk-in 6 °C at 8:00 am, no action yet', body: 'Food safety · add what you did in the hub', place: null }],
+    due: [{ sourceKey: 'fs-due:rcA:gap:p1:16:00:2026-10-30', title: 'Sanitizer · 4:00 pm overdue', body: 'Food safety · 25 min past', place: 'Sanitizer' }],
+  }
+  it('raises fs-out NOW and fs-due TODAY into the hub, and the old fridge alerts step aside', () => {
+    const conds = collectConditions(base({ temps: [unit({ readings: [{ time: '08:00', temp: 6.5 }] })], foodSafety: fs }))
+    expect(conds.map(c => [c.sourceKey.split(':')[0], c.severity, c.href])).toEqual([
+      ['fs-out', 'NOW', '/food-safety'],
+      ['fs-due', 'TODAY', '/food-safety'],
+    ])
+    expect([...loadedFamilies(base({ temps: [], foodSafety: fs }))]).toEqual(expect.arrayContaining(['temp-bad', 'fs-out', 'fs-due']))
+  })
+})

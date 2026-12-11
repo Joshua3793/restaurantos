@@ -108,6 +108,10 @@ export interface ScanItem {
   bbox?: { page: number; x: number; y: number; w: number; h: number } | null
   /** The last APPROVED line for this item from the same supplier (session GET, REVIEW only). */
   lastSupplierLine?: LastSupplierLine | null
+  /** Food safety (Stage 10): a photo of a shellfish line's harvest tag. */
+  shellfishTagUrl?: string | null
+  shellfishTagAt?: string | null
+  shellfishTagByName?: string | null
 }
 
 // Full session — returned by GET /api/invoices/sessions/[id]
@@ -167,6 +171,13 @@ export interface Session {
   errorMessage?: string | null
   /** The reviewer's saved decisions (REVIEW only; null when none or not available). */
   reviewState?: ReviewState | null
+  /** Food safety on receiving (Stage 10). Optional; never blocks approving. */
+  coldChainOk?: boolean | null
+  coldChainTemp?: string | number | null
+  coldChainAction?: string | null
+  coldChainNote?: string | null
+  coldChainByName?: string | null
+  coldChainAt?: string | null
 }
 
 // Summary — returned by GET /api/invoices/sessions (uses _count, not full arrays)

@@ -4,7 +4,8 @@ import { requireSession } from '@/lib/auth'
 import { assertRcWritable, isRcInScope } from '@/lib/rc-scope'
 import { seedStationsIfEmpty } from '@/lib/checklists/seed'
 import { DEFAULT_STATION_COLOR, isPaletteColor, parseName } from '@/lib/checklists/item-input'
-import type { CategoryTree, EditStation, EditView } from '@/lib/checklists/edit-format'
+import type { CategoryTree, EditFsPoint, EditStation, EditView } from '@/lib/checklists/edit-format'
+import { loadLineFs } from '@/lib/checklists/runs'
 import { ITEM_SELECT, caught, fail, readBody, toEditItem } from '@/lib/checklists/edit-server'
 
 export const dynamic = 'force-dynamic'
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
 
     await seedStationsIfEmpty(rcId)
 
-    const [rows, units, lineCounts, cooks] = await Promise.all([
+    const [rows, units, fsRows, lineCounts, cooks] = await Promise.all([
       prisma.checklistStation.findMany({
         where: { revenueCenterId: rcId, isActive: true },
         orderBy: { sortOrder: 'asc' },
@@ -43,6 +44,12 @@ export async function GET(req: NextRequest) {
         where: { isActive: true, OR: [{ revenueCenterId: rcId }, { revenueCenterId: null }] },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
         select: { id: true, name: true, safeMin: true, safeMax: true },
+      }),
+      // Stage 10: the hub points a line can file its answer into.
+      prisma.fsPoint.findMany({
+        where: { isActive: true, kind: { in: ['SANITIZER', 'DISHWASHER'] }, OR: [{ revenueCenterId: rcId }, { revenueCenterId: null }] },
+        orderBy: [{ kind: 'asc' }, { sortOrder: 'asc' }, { name: 'asc' }],
+        select: { id: true },
       }),
       // Prep list size per station, for the rail and the tab count.
       prisma.lineGroup.findMany({
@@ -75,7 +82,12 @@ export async function GET(req: NextRequest) {
       safeMin: u.safeMin == null ? null : Number(u.safeMin),
       safeMax: u.safeMax == null ? null : Number(u.safeMax),
     }))
-    const body: EditView = { stations, tempUnits }
+    const fsMap = await loadLineFs(fsRows.map(p => p.id))
+    const fsPoints: EditFsPoint[] = fsRows.flatMap(p => {
+      const f = fsMap.get(p.id)
+      return f && f.kind !== 'PEST' ? [{ id: p.id, name: f.name, kind: f.kind, target: f.target ?? '' }] : []
+    })
+    const body: EditView = { stations, tempUnits, fsPoints }
     return NextResponse.json(body)
   } catch (e) {
     return caught(e, 'GET /api/checklists/stations', 'Failed to load the lists')

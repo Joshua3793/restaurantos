@@ -14,6 +14,10 @@ export type ItemData = {
   safeMin: number | null
   safeMax: number | null
   tempUnitId: string | null
+  /** Food safety log: a Sanitizer or Dishwasher point the answer is filed in (answer NUMBER; the hub owns the target). */
+  fsPointId: string | null
+  /** Food safety log: the kitchen's daily pest check (answer TICK, ticked once the check is finished). */
+  fsPest: boolean
   days: number
   /** 'HH:MM' (24h, Pacific) or null for no time. */
   dueBy: string | null
@@ -92,6 +96,18 @@ export function parseItemInput(body: unknown): ItemInputResult {
   let safeMin: number | null = null
   let safeMax: number | null = null
   let tempUnitId: string | null = null
+  const fsPointId = typeof b.fsPointId === 'string' && b.fsPointId ? b.fsPointId : null
+  const fsPest = b.fsPest === true
+
+  if (fsPointId) {
+    // The reading and its target come from the hub point, not from this line.
+    if (answer !== 'NUMBER') return { ok: false, error: 'A sanitizer or dishwasher line takes a reading' }
+    return {
+      ok: true,
+      data: { title, howTo, isBlocker: b.isBlocker === true, answer, unit: null, safeMin: null, safeMax: null, tempUnitId: null, fsPointId, fsPest: false, days, dueBy, alarm: dueBy != null && b.alarm === true, categoryId },
+    }
+  }
+  if (fsPest && answer !== 'TICK') return { ok: false, error: 'The pest check line is a tick' }
 
   if (answer === 'NUMBER') {
     unit = typeof b.unit === 'string' ? b.unit.trim() : ''
@@ -109,6 +125,6 @@ export function parseItemInput(body: unknown): ItemInputResult {
 
   return {
     ok: true,
-    data: { title, howTo, isBlocker: b.isBlocker === true, answer, unit, safeMin, safeMax, tempUnitId, days, dueBy, alarm: dueBy != null && b.alarm === true, categoryId },
+    data: { title, howTo, isBlocker: b.isBlocker === true, answer, unit, safeMin, safeMax, tempUnitId, fsPointId: null, fsPest: answer === 'TICK' && fsPest, days, dueBy, alarm: dueBy != null && b.alarm === true, categoryId },
   }
 }

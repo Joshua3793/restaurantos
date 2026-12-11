@@ -18,6 +18,10 @@ export type ItemTemplate = {
   tempUnitId: string | null
   /** The linked Temps unit. A TEMP item's range lives here, not on the item. */
   tempUnit?: { safeMin: Dec; safeMax: Dec } | null
+  /** Food safety log (Stage 10): a Sanitizer / Dishwasher point; its target is the line's range. */
+  fsPointId?: string | null
+  fsPoint?: { kind: string; targetMin: Dec; targetMax: Dec; config: unknown } | null
+  fsPest?: boolean
   days: number
   dueBy?: string | null
   linkId?: string | null
@@ -45,9 +49,17 @@ export type LineCreate = {
   safeMin: Dec
   safeMax: Dec
   tempUnitId: string | null
+  fsPointId: string | null
+  fsPest: boolean
   dueBy: string | null
   linkId: string | null
   sortOrder: number
+}
+
+/** The unit a point reads in: °C for a high-temp dishwasher, ppm otherwise (src/lib/food-safety/points.ts MACHINES). */
+function pointUnit(p: { kind: string; config: unknown }): string {
+  const machine = p.config && typeof p.config === 'object' ? (p.config as { machine?: unknown }).machine : null
+  return p.kind === 'DISHWASHER' && machine !== 'CHEMICAL' ? '°C' : 'ppm'
 }
 
 /**
@@ -70,6 +82,8 @@ export function snapshotLines(
       .sort((a, b) => a.sortOrder - b.sortOrder)
     for (const i of items) {
       const temp = i.answer === 'TEMP'
+      // A food-safety line reads against the hub point's target, frozen for this run like a TEMP line's range.
+      const point = i.fsPointId && i.fsPoint ? i.fsPoint : null
       out.push({
         runId,
         itemId: i.id,
@@ -78,10 +92,12 @@ export function snapshotLines(
         howTo: i.howTo,
         isBlocker: i.isBlocker,
         answer: i.answer,
-        unit: temp ? '°C' : i.unit,
-        safeMin: temp ? (i.tempUnit?.safeMin ?? null) : i.safeMin,
-        safeMax: temp ? (i.tempUnit?.safeMax ?? null) : i.safeMax,
+        unit: temp ? '°C' : point ? pointUnit(point) : i.unit,
+        safeMin: temp ? (i.tempUnit?.safeMin ?? null) : point ? point.targetMin : i.safeMin,
+        safeMax: temp ? (i.tempUnit?.safeMax ?? null) : point ? point.targetMax : i.safeMax,
         tempUnitId: i.tempUnitId,
+        fsPointId: point ? i.fsPointId! : null,
+        fsPest: i.answer === 'TICK' && !!i.fsPest,
         dueBy: i.dueBy ?? null,
         linkId: i.linkId ?? null,
         sortOrder: out.length,

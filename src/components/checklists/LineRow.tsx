@@ -52,7 +52,11 @@ export function subLine(line: LineView): string {
   const who = firstName(line.doneByName)
   const time = hhmm(line.doneAt)
   if (line.status === 'DONE') {
-    return [line.value != null ? fmtReading(line.value, unit) : '', who, time].filter(Boolean).join(' · ')
+    return [
+      line.value != null ? fmtReading(line.value, unit) : '',
+      line.washTemp != null ? `wash ${line.washTemp} °C` : '',
+      who, time,
+    ].filter(Boolean).join(' · ')
   }
   if (line.status === 'FLAGGED') {
     const parts = [
@@ -66,6 +70,9 @@ export function subLine(line: LineView): string {
     if (line.resolvedAt) parts.push(`fixed by ${firstName(line.resolvedByName) || 'a lead'}`)
     return parts.filter(Boolean).join(' · ')
   }
+  // A food-safety line reads its target from the hub (Stage 10).
+  if (line.fs?.kind === 'PEST') return 'Do the pest check in Food safety, then tick'
+  if (line.fs?.target) return line.fs.target
   const range = line.answer !== 'TICK' ? rangeText(line.safeMin, line.safeMax, unit) : ''
   return [range ? `Safe ${range}` : '', line.howTo?.split('\n')[0] ?? ''].filter(Boolean).join(' · ')
 }

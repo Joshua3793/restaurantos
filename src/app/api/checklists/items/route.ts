@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireSession } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { parseItemInput } from '@/lib/checklists/item-input'
-import { ITEM_SELECT, caught, fail, notFound, readBody, tempUnitAllowed, toEditItem } from '@/lib/checklists/edit-server'
+import { ITEM_SELECT, caught, fail, notFound, readBody, tempUnitAllowed, fsPointAllowed, toEditItem } from '@/lib/checklists/edit-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,6 +24,7 @@ export async function POST(req: NextRequest) {
     await assertRcWritable(user, rcId)
 
     if (d.tempUnitId && !(await tempUnitAllowed(d.tempUnitId, rcId))) return fail(400, 'Pick a fridge or unit')
+    if (d.fsPointId && !(await fsPointAllowed(d.fsPointId, rcId))) return fail(400, 'Pick a sanitizer or dishwasher point')
 
     const max = await prisma.checklistItem.aggregate({ where: { categoryId: cat.id }, _max: { sortOrder: true } })
     const row = await prisma.checklistItem.create({

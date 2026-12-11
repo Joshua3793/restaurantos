@@ -90,6 +90,7 @@ function locate(station: EditStation, itemId: string): { cat: CategoryTree; phas
 const asData = (it: EditItem, categoryId: string): ItemData => ({
   title: it.title, howTo: it.howTo, isBlocker: it.isBlocker, answer: it.answer, unit: it.unit,
   safeMin: it.safeMin, safeMax: it.safeMax, tempUnitId: it.tempUnitId, days: it.days, dueBy: it.dueBy, alarm: it.alarm ?? false, categoryId,
+  fsPointId: it.fsPointId ?? null, fsPest: it.fsPest ?? false,
 })
 
 function useWide(): boolean {
@@ -350,6 +351,7 @@ export default function ChecklistEditPage() {
     categoryId: itemSheet.categoryId,
     categories: station.phases[itemPhase],
     tempUnits: view.tempUnits,
+    fsPoints: view.fsPoints ?? [],
     phase: itemPhase,
     meta: metaFor(itemPhase),
     draftTitle: itemSheet.draft,

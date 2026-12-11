@@ -54,6 +54,7 @@ vi.mock('@/lib/prisma', () => ({
       create: pass(m.itemCreate), createMany: pass(m.itemCreateMany), update: pass(m.itemUpdate),
     },
     tempUnit: { findFirst: pass(m.tempFindFirst), findMany: pass(m.tempFindMany) },
+    fsPoint: { findMany: vi.fn(async () => [] as unknown[]), findFirst: vi.fn(async () => null) },
     lineGroup: { findMany: pass(m.lineGroupFindMany) },
     cook: { findMany: pass(m.cookFindMany) },
     $transaction: pass(m.transaction as (...a: unknown[]) => unknown),

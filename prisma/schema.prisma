@@ -534,6 +534,17 @@ model InvoiceSession {
   // ALL purchase-spend reporting windows on this, NOT approvedAt, so a June-dated
   // invoice approved in July still counts toward June. See src/lib/purchase-date.ts.
   purchaseDate    DateTime?
+  /// Food safety, receiving (Stage 10). Optional; never blocks approving. true = cold chain OK, false = a problem, null = not answered.
+  coldChainOk     Boolean?
+  /// Delivery temperature °C, as the receiver read it.
+  coldChainTemp   Decimal?
+  /// On a problem, what was done: 'REJECTED' | 'ACCEPTED_PART' | 'TOLD_SUPPLIER'.
+  coldChainAction String?
+  coldChainNote   String?
+  coldChainById   String?
+  coldChainByName String?
+  /// Server time of the answer. The record's clock: nobody types it.
+  coldChainAt     DateTime?
   createdAt       DateTime             @default(now())
   // Last write to this session. The stale-PROCESSING sweeper keys off this
   // (NOT createdAt) so a session that sat in GROUPING for an hour isn't
@@ -634,6 +645,10 @@ model InvoiceScanItem {
   totalQtyUOM       String?
   revenueCenterId   String?
   splitToSessionId  String? // set on a PARENT line moved into an RC clone; null = live/countable
+  /// Food safety (Stage 10): a photo of a shellfish line's harvest tag, kept with the invoice.
+  shellfishTagUrl    String?
+  shellfishTagAt     DateTime?
+  shellfishTagByName String?
   // Per-RC quantity split (count UOM): [{ rcId, qty }]. When set, the line's
   // received quantity + cost fan out proportionally across these RCs on approve
   // (overrides revenueCenterId). Sum of qty must equal the line's received qty.
@@ -960,6 +975,7 @@ model RevenueCenter {
   fsPoints            FsPoint[]               @relation("FsPointRC")
   coolingBatches      CoolingBatch[]          @relation("CoolingBatchRC")
   fsDaySignoffs       FsDaySignoff[]          @relation("FsDaySignoffRC")
+  fsMissedChecks      FsMissedCheck[]         @relation("FsMissedCheckRC")
   phBatches           PhBatch[]               @relation("PhBatchRC")
   phMeterChecks       PhMeterCheck[]          @relation("PhMeterCheckRC")
   pestChecks          PestCheck[]             @relation("PestCheckRC")
@@ -1393,6 +1409,10 @@ model ChecklistItem {
   safeMin    Decimal?
   safeMax    Decimal?
   tempUnitId String?
+  /// Food safety log (Stage 10): a Sanitizer or Dishwasher point this line's answer is filed in.
+  fsPointId  String?
+  /// Food safety log (Stage 10): this line is the kitchen's daily pest check (ticked once the check is finished).
+  fsPest     Boolean            @default(false)
   days       Int                @default(127)
   // 'HH:MM' Pacific: when the job should be done by. null = no time.
   dueBy      String?
@@ -1406,6 +1426,7 @@ model ChecklistItem {
   updatedAt  DateTime           @updatedAt
   category   ChecklistCategory  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   tempUnit   TempUnit?          @relation(fields: [tempUnitId], references: [id], onDelete: SetNull)
+  fsPoint    FsPoint?           @relation(fields: [fsPointId], references: [id], onDelete: SetNull)
   runLines   ChecklistRunLine[]
 
   @@index([categoryId, isActive])
@@ -1448,6 +1469,11 @@ model ChecklistRunLine {
   safeMax        Decimal?
   tempUnitId     String? // plain column, no relation (history survives unit deletion)
   tempReadingId  String? // plain column, no relation: the Temps-log row this answer wrote, so a re-answer or untick keeps the log true
+  fsPointId        String? // snapshot of ChecklistItem.fsPointId (plain column, history survives)
+  fsPointReadingId String? // the FsPointReading this answer wrote (plain column), like tempReadingId
+  fsPest           Boolean  @default(false) // snapshot of ChecklistItem.fsPest
+  pestCheckId      String? // the PestCheck that let this line be ticked (plain column)
+  washTemp         Decimal? // a dishwasher line's wash temperature, beside value (the rinse)
   dueBy          String? // snapshot of ChecklistItem.dueBy
   linkId         String? // snapshot of ChecklistItem.linkId: lines with the same linkId on the same day + phase are one job
   sortOrder      Int
@@ -1899,6 +1925,7 @@ model FsPoint {
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
   readings        FsPointReading[]
+  checklistItems  ChecklistItem[]
   revenueCenter   RevenueCenter?   @relation("FsPointRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
 
   @@index([revenueCenterId, isActive])
@@ -2564,4 +2591,26 @@ model FsExportLog {
   revenueCenter   RevenueCenter? @relation("FsExportLogRC", fields: [revenueCenterId], references: [id], onDelete: SetNull)
 
   @@index([at])
+}
+
+/// A manager's explanation of a check that was due and never recorded (Stage 10).
+/// It never answers the check: the slot stays "Not recorded", with these words beside it.
+/// One per check per day per kitchen; never edited or deleted.
+model FsMissedCheck {
+  id              String        @id @default(cuid())
+  /// 'YYYY-MM-DD' restaurant day.
+  date            String
+  revenueCenterId String
+  /// The day sheet's gap key: 'gap:<unitId>:<HH:MM>', 'gap:<pointId>:<HH:MM>', 'gap:<pointId>' (calibration), 'pest', 'cool:<batchId>:<stage>'.
+  checkKey        String
+  /// What the check was, in words, as it read when explained.
+  label           String
+  reason          String
+  byId            String
+  byName          String
+  /// Server time. The record's clock.
+  createdAt       DateTime      @default(now())
+  revenueCenter   RevenueCenter @relation("FsMissedCheckRC", fields: [revenueCenterId], references: [id], onDelete: Restrict)
+
+  @@unique([date, revenueCenterId, checkKey])
 }

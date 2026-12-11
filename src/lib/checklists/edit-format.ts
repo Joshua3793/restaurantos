@@ -14,6 +14,9 @@ export type EditItem = {
   safeMin: number | null
   safeMax: number | null
   tempUnitId: string | null
+  /** Food safety log (Stage 10): Sanitizer / Dishwasher point, or the daily pest check. */
+  fsPointId?: string | null
+  fsPest?: boolean
   days: number
   /** 'HH:MM' or null. */
   dueBy: string | null
@@ -51,7 +54,10 @@ export function stationMeta(s: Pick<EditStation, 'phases' | 'lineItems' | 'isSha
 
 export type EditTempUnit = { id: string; name: string; safeMin: number | null; safeMax: number | null }
 
-export type EditView = { stations: EditStation[]; tempUnits: EditTempUnit[] }
+/** A hub Sanitizer / Dishwasher point a line can file into (Stage 10). */
+export type EditFsPoint = { id: string; name: string; kind: 'SANITIZER' | 'DISHWASHER'; target: string }
+
+export type EditView = { stations: EditStation[]; tempUnits: EditTempUnit[]; fsPoints?: EditFsPoint[] }
 
 export type PillTone = 'red' | 'blue' | 'gold' | 'grey'
 export type ItemPill = { label: string; tone: PillTone }

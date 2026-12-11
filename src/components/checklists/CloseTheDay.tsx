@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast } from '@/components/Toast'
 import { pacificHHMM } from '@/lib/checklists/rules'
 import type { EodProgress } from '@/lib/eod-close'
+import { PIN_MAX, PIN_MIN } from '@/components/pin/Keypad'
 
 // "Close the day" — the last card on the closing board (it replaced the
 // End-of-day page). Shows what still holds the day open, the ONE kitchen
@@ -56,6 +57,10 @@ export function CloseTheDay({ rcId, tick, canManage, flagsOpen }: {
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  // Stage 10: one PIN, two signatures (MANAGER+): close the day and sign the food-safety day sheet.
+  const [alsoSign, setAlsoSign] = useState(true)
+  const [pin, setPin] = useState('')
+  const [explaining, setExplaining] = useState(false)
   // The note box is the cook's while they type: a reload must not paint over it.
   const dirty = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -101,7 +106,7 @@ export function CloseTheDay({ rcId, tick, canManage, flagsOpen }: {
     }, SAVE_MS)
   }
 
-  const post = async (url: string) => {
+  const post = async (url: string, signSheet = false) => {
     setBusy(true)
     try {
       // A note typed in the last moment goes in before the day closes.
@@ -114,6 +119,20 @@ export function CloseTheDay({ rcId, tick, canManage, flagsOpen }: {
           body: JSON.stringify({ rcId, handoverNote: note }),
         })
         dirty.current = false
+      }
+      if (signSheet && state) {
+        const fs = await fetch('/api/food-safety/day/signoff', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ date: state.date, revenueCenterId: rcId, pin }),
+        })
+        const fsData = await fs.json().catch(() => null)
+        // Already signed is fine: the day still closes.
+        if (!fs.ok && fsData?.code !== 'SIGNED') {
+          toast.show({ type: 'error', title: (fsData && fsData.error) || 'The day sheet was not signed — try again.' })
+          return
+        }
+        setPin('')
       }
       const res = await fetch(url, {
         method: 'POST',
@@ -145,6 +164,11 @@ export function CloseTheDay({ rcId, tick, canManage, flagsOpen }: {
     { ok: p.sharedBlockersLeft === 0, label: 'Whole-kitchen must-dos', value: p.sharedBlockersLeft === 0 ? 'done' : `${p.sharedBlockersLeft} left`, href: '/checklist?phase=CLOSE' },
     ...(p.hasTempUnits ? [{ ok: p.tempsReady, label: 'Fridge temps logged, in range', value: p.tempsReady ? 'done' : 'check', href: '/food-safety/temps' }] : []),
   ]
+  const fs = p.foodSafety
+  if (fs) gates.push({ ok: fs.ok, label: 'Food safety: all checks done or explained', value: fs.ok ? 'done' : `${fs.open.length + fs.noAction.length} open` })
+  const sheetHref = `/food-safety/records/day/${state.date}`
+  const pinOk = pin.length >= PIN_MIN
+  const signBoth = canManage && !!fs && alsoSign
   const readyCount = gates.filter(g => g.ok).length
 
   return (
@@ -164,6 +188,32 @@ export function CloseTheDay({ rcId, tick, canManage, flagsOpen }: {
         <ul className="m-0 p-0 list-none">
           {gates.map(g => <Gate key={g.label} {...g} />)}
         </ul>
+        {fs && (
+          <div className="py-2.5 border-t border-bg-2 flex flex-col gap-2">
+            <p className={`m-0 font-mono text-[10.5px] leading-[1.5] uppercase break-words ${fs.ok ? 'text-ink-3' : 'text-red-text'}`}>{fs.line}</p>
+            {fs.noAction.length > 0 && (
+              <p className="m-0 font-mono text-[10.5px] leading-[1.5] text-ink-3">
+                ADD WHAT WAS DONE IN THE HUB: {fs.noAction.join(' · ').toUpperCase()}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {canManage && fs.open.length > 0 && !closed && (
+                <button type="button" onClick={() => setExplaining(true)} className="min-h-[44px] px-3.5 rounded-[10px] border border-line-2 bg-paper text-[13px] font-medium text-ink">
+                  Explain the missed check…
+                </button>
+              )}
+              <Link href={sheetHref} className="min-h-[44px] px-3.5 rounded-[10px] border border-line-2 bg-paper text-[13px] text-ink-2 inline-flex items-center">
+                Day sheet →
+              </Link>
+            </div>
+            {!fs.ok && !canManage && fs.open.length > 0 && (
+              <p className="m-0 font-mono text-[10.5px] leading-[1.5] text-ink-3">A MANAGER EXPLAINS A MISSED CHECK. IT CAN NOT BE FILLED IN AFTER THE FACT.</p>
+            )}
+            <p className="m-0 font-mono text-[10px] leading-[1.5] text-ink-3">
+              A MISSED CHECK STAYS “NOT RECORDED”, WITH THE MANAGER’S EXPLANATION BESIDE IT.
+            </p>
+          </div>
+        )}
         {flagsOpen > 0 && (
           <p className="m-0 py-2.5 border-t border-bg-2 font-mono text-[10.5px] text-ink-3">
             {flagsOpen} flagged {flagsOpen === 1 ? 'problem' : 'problems'} still open — they don’t hold the close; they stay in the Inbox.
@@ -207,15 +257,131 @@ export function CloseTheDay({ rcId, tick, canManage, flagsOpen }: {
           <p className="m-0 text-center font-mono text-[11px] text-green-text">DAY CLOSED · ASK A MANAGER TO REOPEN</p>
         )
       ) : (
-        <button
-          type="button"
-          disabled={busy || !p.ready}
-          onClick={() => post('/api/eod/close/signoff')}
-          className="h-[50px] rounded-[12px] text-[14px] font-semibold disabled:bg-line disabled:text-ink-3 bg-ink text-paper"
-        >
-          {p.ready ? 'Close the day' : `Close the day · ${p.blockers} ${p.blockers === 1 ? 'thing' : 'things'} left`}
-        </button>
+        <div className="flex flex-col gap-2.5">
+          {canManage && fs && (
+            <div className="bg-paper border border-line rounded-[14px] px-4 py-3.5 flex flex-col gap-3">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input type="checkbox" checked={alsoSign} onChange={e => setAlsoSign(e.target.checked)} className="mt-0.5 w-5 h-5 flex-none accent-[#09090b]" />
+                <span className="flex flex-col gap-0.5 min-w-0">
+                  <span className="text-[14px] font-semibold text-ink">Also sign off today’s food-safety day sheet</span>
+                  <span className="font-mono text-[10.5px] leading-[1.5] text-ink-3">ONE PIN, TWO SIGNATURES · BOTH SHOW YOUR NAME AND THE TIME</span>
+                </span>
+              </label>
+              {alsoSign && (
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-mono text-[10px] font-medium tracking-[0.08em] text-ink-3">YOUR PIN (CLOCK-IN NUMBER)</span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={PIN_MAX}
+                    value={pin}
+                    onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, PIN_MAX))}
+                    aria-label="Your PIN"
+                    className="h-12 max-w-[180px] border border-line-2 rounded-[9px] px-3 font-mono text-[18px] tracking-[0.3em] text-ink bg-paper"
+                  />
+                </label>
+              )}
+              <span className="font-mono text-[10px] leading-[1.5] text-ink-3">
+                UNTICK TO CLOSE THE DAY NOW AND SIGN THE DAY SHEET LATER FROM THE HUB. THE SAME “NO ACTION, NO SIGN” RULE APPLIES EITHER WAY.
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={busy || !p.ready || (signBoth && !pinOk)}
+            onClick={() => post('/api/eod/close/signoff', signBoth)}
+            className="h-[50px] rounded-[12px] text-[14px] font-semibold disabled:bg-line disabled:text-ink-3 bg-ink text-paper"
+          >
+            {!p.ready
+              ? `Close the day · ${p.blockers} ${p.blockers === 1 ? 'thing' : 'things'} left`
+              : signBoth ? 'Sign and close the day' : 'Close the day'}
+          </button>
+          {fs && !fs.ok && (
+            <p className="m-0 text-center font-mono text-[10.5px] text-red-text">
+              {fs.open.length + fs.noAction.length === 1 ? '1 FOOD-SAFETY CHECK IS' : `${fs.open.length + fs.noAction.length} FOOD-SAFETY CHECKS ARE`} NOT DONE OR EXPLAINED.
+            </p>
+          )}
+        </div>
+      )}
+      {explaining && fs && (
+        <ExplainSheet
+          date={state.date}
+          rcId={rcId}
+          open={fs.open}
+          onClose={() => setExplaining(false)}
+          onSaved={() => { setExplaining(false); load() }}
+        />
       )}
     </section>
+  )
+}
+
+/** A manager explains one missed check. It never answers it: the check stays "Not recorded". */
+function ExplainSheet({ date, rcId, open, onClose, onSaved }: {
+  date: string
+  rcId: string
+  open: { key: string; label: string; state: string }[]
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const toast = useToast()
+  const [key, setKey] = useState(open[0]?.key ?? '')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const ok = reason.trim().length >= 3 && reason.trim().length <= 200 && !!key
+  const save = async () => {
+    if (!ok || busy) return
+    setBusy(true)
+    try {
+      const res = await fetch('/api/food-safety/day/missed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date, revenueCenterId: rcId, key, reason: reason.trim() }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) { toast.show({ type: 'error', title: (data && data.error) || 'Not saved — try again.' }); return }
+      onSaved()
+    } catch {
+      toast.show({ type: 'error', title: 'No connection — try again.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Explain a missed check" className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <div className="relative w-full sm:max-w-[480px] bg-paper rounded-t-2xl sm:rounded-2xl p-5 flex flex-col gap-3.5 max-h-[90vh] overflow-y-auto">
+        <div className="flex flex-col gap-1">
+          <span className="text-[18px] font-semibold tracking-[-0.02em]">Explain the missed check</span>
+          <span className="text-[13px] leading-[1.45] text-ink-3">It stays “Not recorded” on the day sheet. Your words sit beside it, with your name and the time.</span>
+        </div>
+        <fieldset className="border-0 m-0 p-0 flex flex-col gap-1.5">
+          <legend className="font-mono text-[10px] font-medium tracking-[0.08em] text-ink-3 p-0 mb-1.5">WHICH CHECK</legend>
+          {open.map(c => (
+            <label key={c.key} className={`flex items-center gap-2.5 min-h-[44px] px-3 rounded-[10px] border cursor-pointer ${key === c.key ? 'border-ink' : 'border-line-2'}`}>
+              <input type="radio" name="missed" checked={key === c.key} onChange={() => setKey(c.key)} className="accent-[#09090b]" />
+              <span className="flex-1 min-w-0 text-[14px] text-ink break-words">{c.label}</span>
+              <span className="flex-none font-mono text-[10px] uppercase text-ink-3">{c.state === 'missed' ? 'not recorded' : 'due now'}</span>
+            </label>
+          ))}
+        </fieldset>
+        <label className="flex flex-col gap-1.5">
+          <span className="font-mono text-[10px] font-medium tracking-[0.08em] text-ink-3">WHY WAS IT MISSED?</span>
+          <textarea
+            rows={3}
+            maxLength={200}
+            value={reason}
+            onChange={e => setReason(e.target.value)}
+            placeholder="e.g. Sanitizer bucket was not set up on the line tonight; the line was closed early."
+            className="border border-line-2 rounded-[9px] px-3 py-2.5 text-[14px] leading-[1.45] text-ink resize-none"
+          />
+        </label>
+        <div className="flex gap-2">
+          <button type="button" onClick={onClose} className="flex-1 h-[48px] rounded-[12px] border border-line-2 bg-paper text-[14px] text-ink-2">Cancel</button>
+          <button type="button" disabled={!ok || busy} onClick={save} className="flex-1 h-[48px] rounded-[12px] bg-ink text-paper text-[14px] font-semibold disabled:bg-line disabled:text-ink-3">Save explanation</button>
+        </div>
+      </div>
+    </div>
   )
 }

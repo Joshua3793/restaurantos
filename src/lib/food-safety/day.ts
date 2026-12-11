@@ -95,6 +95,26 @@ export interface DayInput {
   points: DayPoint[]
   /** Batches that started, were read or were due that day, or are still cooling. Voided readings included. */
   batches: CoolingBatchView[]
+  /** Stage 10: a manager's words on a check that was never recorded, by the day sheet's gap key. Never answers it. */
+  explained?: Explained[]
+  /** Stage 10: deliveries received this day with a cold-chain answer (invoice review). */
+  receiving?: Receiving[]
+}
+
+/** A missed check's explanation (FsMissedCheck). */
+export interface Explained { key: string; reason: string; byName: string; at: string }
+
+/** One delivery's cold-chain answer, as the invoice review saved it. */
+export interface Receiving {
+  id: string
+  supplier: string
+  ok: boolean
+  temp: number | null
+  /** On a problem: 'REJECTED' | 'ACCEPTED_PART' | 'TOLD_SUPPLIER'. */
+  action: string | null
+  note: string | null
+  byName: string | null
+  at: string
 }
 
 // ── categories ───────────────────────────────────────────────────────────────
@@ -103,7 +123,7 @@ export interface DayInput {
  * Every category the hub will ever have. pH, Pest control and Documents are
  * built in Stages 6–8: each adds one entry to DAY_CATEGORIES and one builder.
  */
-export type CategoryKey = 'FRIDGES' | 'HOT' | 'COOLING' | 'DISHWASHER' | 'SANITIZER' | 'CALIBRATION' | 'PH' | 'PEST' | 'DOCUMENTS'
+export type CategoryKey = 'FRIDGES' | 'HOT' | 'COOLING' | 'DISHWASHER' | 'SANITIZER' | 'CALIBRATION' | 'PH' | 'PEST' | 'DOCUMENTS' | 'RECEIVING'
 
 /** The built categories, in the agreed order, with the desktop column each sits in. */
 export const DAY_CATEGORIES: { key: CategoryKey; title: string; column: 'left' | 'right' }[] = [
@@ -113,6 +133,8 @@ export const DAY_CATEGORIES: { key: CategoryKey; title: string; column: 'left' |
   { key: 'DISHWASHER', title: 'Dishwasher', column: 'left' },
   { key: 'SANITIZER', title: 'Sanitizer', column: 'right' },
   { key: 'CALIBRATION', title: 'Calibration', column: 'left' },
+  // Day sheet only (Stage 10), and only on a day with a delivery answered.
+  { key: 'RECEIVING', title: 'Receiving', column: 'right' },
 ]
 
 const unitCategory = (type: string): CategoryKey => (type === 'HOT' ? 'HOT' : 'FRIDGES')
@@ -150,10 +172,10 @@ export function pointDueOn(p: DayPoint, date: string, nowMs: number): UnitDue {
 }
 
 /** A batch's state; voided readings never count (likeOf marks them). */
-const batchStateOf = (b: CoolingBatchView, nowMs: number): BatchState => batchState(likeOf(b), nowMs)
+export const batchStateOf = (b: CoolingBatchView, nowMs: number): BatchState => batchState(likeOf(b), nowMs)
 
 /** A batch touches this day: it started, was read, or had a check due that day. */
-function batchOnDay(b: CoolingBatchView, st: BatchState, date: string): boolean {
+export function batchOnDay(b: CoolingBatchView, st: BatchState, date: string): boolean {
   if (pacificDate(new Date(b.startedAt)) === date) return true
   if (b.readings.some(r => r.logDate === date)) return true
   return CHECK_ORDER.some(s => pacificDate(new Date(st.steps[s].dueMs)) === date && st.steps[s].state !== 'skipped' && st.steps[s].state !== 'waiting')
@@ -385,7 +407,7 @@ function coolingRow(b: CoolingBatchView, st: BatchState, nowMs: number): TodayRo
   }
 }
 
-function pointName(p: Pick<DayPoint, 'kind' | 'name'>, r: Pick<DayPointReading, 'slotAt' | 'newMix'>): string {
+export function pointName(p: Pick<DayPoint, 'kind' | 'name'>, r: Pick<DayPointReading, 'slotAt' | 'newMix'>): string {
   if (p.kind === 'DISHWASHER') return r.slotAt ? `Dishwasher ${checkLabel(r.slotAt)}` : 'Dishwasher extra check'
   return r.newMix ? `${p.name} (new mix)` : p.name
 }
@@ -558,8 +580,23 @@ function okRow(key: string, n: number, others: boolean, words: string, who: (str
   }
 }
 
-function gapRow(key: string, name: string, at: string): SheetRow {
-  return { key, name: at ? `${name} · ${clock12(at)}` : name, meta: 'due, no reading', pills: [{ tone: 'good', label: 'Not recorded' }] }
+/**
+ * A check shows as "Not recorded" once the next check has come round — or
+ * sooner, when a manager has already explained it at the close (Stage 10).
+ */
+function isGap(state: string, key: string, explained?: Explained[]): boolean {
+  return state === 'missed' || (state === 'due' && !!explained?.some(e => e.key === key))
+}
+
+function gapRow(key: string, name: string, at: string, explained?: Explained[]): SheetRow {
+  const e = explained?.find(x => x.key === key)
+  return {
+    key,
+    name: at ? `${name} · ${clock12(at)}` : name,
+    meta: e ? `due, no reading · explained by ${initials(e.byName)} at ${clockAt(Date.parse(e.at))}` : 'due, no reading',
+    ...(e ? { action: { text: e.reason, missing: false } } : {}),
+    pills: [{ tone: 'good', label: 'Not recorded' }],
+  }
 }
 
 export interface DaySheet {
@@ -599,7 +636,7 @@ export function daySheet(i: DayInput): DaySheet {
           href: HISTORY_HREF,
         })
       }
-      for (const s of due.slots) if (s.state === 'missed') rows.push(gapRow(`gap:${u.id}:${s.at}`, u.name, s.at))
+      for (const s of due.slots) if (isGap(s.state, `gap:${u.id}:${s.at}`, i.explained)) rows.push(gapRow(`gap:${u.id}:${s.at}`, u.name, s.at, i.explained))
     }
     const o = okRow(key, ok.length, rows.length > 0, 'all in range', ok.map(r => r.recordedBy), HISTORY_HREF)
     if (o) rows.unshift(o)
@@ -671,10 +708,10 @@ export function daySheet(i: DayInput): DaySheet {
         })
       }
       if (kind === 'CALIBRATION') {
-        if (calibrationMissedOn(p, i.date, i.today)) rows.push(gapRow(`gap:${p.id}`, `${p.name} · weekly check`, ''))
+        if (calibrationMissedOn(p, i.date, i.today)) rows.push(gapRow(`gap:${p.id}`, `${p.name} · weekly check`, '', i.explained))
       } else {
         for (const s of pointDueOn(p, i.date, i.nowMs).slots) {
-          if (s.state === 'missed') rows.push(gapRow(`gap:${p.id}:${s.at}`, kind === 'DISHWASHER' ? `Dishwasher ${checkLabel(s.at)}` : p.name, s.at))
+          if (isGap(s.state, `gap:${p.id}:${s.at}`, i.explained)) rows.push(gapRow(`gap:${p.id}:${s.at}`, kind === 'DISHWASHER' ? `Dishwasher ${checkLabel(s.at)}` : p.name, s.at, i.explained))
         }
       }
     }
@@ -684,10 +721,38 @@ export function daySheet(i: DayInput): DaySheet {
     push(kind, kind === 'SANITIZER' ? plural(points.length, 'point') : kind === 'DISHWASHER' ? 'wash + rinse' : 'weekly', rows)
   }
 
+  // Receiving (Stage 10): only a day with a delivery answered on the invoice review.
+  if ((i.receiving ?? []).length > 0) {
+    const rows: SheetRow[] = i.receiving!.map(r => receivingRow(r))
+    const c = DAY_CATEGORIES.find(x => x.key === 'RECEIVING')!
+    cats.push({ key: 'RECEIVING', title: c.title, column: c.column, hint: plural(rows.length, 'delivery', 'deliveries'), summary: sheetSummary(rows), rows })
+  }
+
   const order = DAY_CATEGORIES.map(c => c.key)
   cats.sort((a, z) => order.indexOf(a.key) - order.indexOf(z.key))
   const tally = tallyDay(i)
   return { categories: cats, totals: tally.t, blockers: tally.blockers, empty: i.units.length === 0 && i.points.length === 0 }
+}
+
+export const RECEIVING_ACTIONS: Record<string, string> = {
+  REJECTED: 'Rejected',
+  ACCEPTED_PART: 'Accepted part',
+  TOLD_SUPPLIER: 'Told the supplier',
+}
+
+/** One delivery on the day sheet: OK folds to a plain row, a problem says what was done. */
+function receivingRow(r: Receiving): SheetRow {
+  const what = [r.action ? RECEIVING_ACTIONS[r.action] ?? r.action : null, r.note?.trim() || null].filter(Boolean).join('. ')
+  return {
+    key: `rcv:${r.id}`,
+    name: `${r.supplier} · ${clockAt(Date.parse(r.at))}`,
+    ...(r.temp != null ? { value: { text: `${deg(r.temp)} °C`, bad: !r.ok } } : {}),
+    meta: [r.ok ? 'cold chain OK' : 'cold chain problem', initials(r.byName)].filter(x => x && x !== '—').join(' · '),
+    ...(r.ok ? {} : { action: what ? { text: what, missing: false } : { text: 'No action recorded', missing: true } }),
+    pills: [r.ok ? { tone: 'done', label: 'OK' } : { tone: 'out', label: what ? 'Out · actioned' : 'Out · no action' }],
+    ...(r.ok ? {} : { tint: 'out' as const }),
+    href: `/invoices?session=${encodeURIComponent(r.id)}`,
+  }
 }
 
 // ── words for the strip and the sheet ────────────────────────────────────────

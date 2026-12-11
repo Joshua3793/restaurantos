@@ -20,6 +20,8 @@ import { countInvoicesAwaiting, invoiceRcWhere } from '@/lib/invoice-awaiting'
 import { daysSinceCount } from '@/lib/start-page'
 import { pinBlocked } from '@/lib/pin/crew-status'
 import { PENDING_MAX_AGE_MS, pairCode, pinFullName } from '@/lib/pin/rules'
+import { loadKitchenDay } from '@/lib/food-safety/ties-server'
+import { fsAlerts } from '@/lib/food-safety/ties'
 
 export const SYNC_EVERY_MS = 60_000
 const GLOBAL_SYNC_KEY = '__global__'
@@ -292,6 +294,11 @@ function loaders(rcId: string | null, now: Date): Loaders {
         ? [{ status: latest.status, finalizedAt: latest.finalizedAt?.toISOString() ?? null }]
         : []
       return { days: daysSinceCount(sessions, now.getTime()) }
+    },
+    // Stage 10: the hub's day for this kitchen, every log (fridges, hot, dishwasher, sanitizer, cooling, pest).
+    foodSafety: async () => {
+      const k = await loadKitchenDay(rcId, date, now)
+      return fsAlerts(k.day, k.checks, rcId)
     },
   }
 }

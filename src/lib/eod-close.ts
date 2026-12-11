@@ -179,6 +179,19 @@ export interface EodProgress {
   stationsSigned: number
   stationsTotal: number
   sharedBlockersLeft: number
+  /** Stage 10: "Food safety: all checks done or explained" — null when the kitchen keeps no food-safety logs. */
+  foodSafety: CloseFoodSafety | null
+}
+
+/** The close's food-safety gate line, from src/lib/food-safety/ties.ts fsGate. */
+export interface CloseFoodSafety {
+  ok: boolean
+  /** "16 of 17 done · not recorded: Sanitizer · 4:00 pm". */
+  line: string
+  /** Checks a manager may explain (due or missed, no reading, not explained). */
+  open: { key: string; label: string; state: string }[]
+  /** Out-of-range readings with no corrective action, in words (fixed in the hub, never here). */
+  noAction: string[]
 }
 
 /**
@@ -190,15 +203,18 @@ export interface EodProgress {
 export function computeProgress(
   gate: CloseGate,
   temps: { total: number; ready: boolean },
+  foodSafety: CloseFoodSafety | null = null,
 ): EodProgress {
   const hasTempUnits = temps.total > 0
   const tempsOk = hasTempUnits && temps.ready ? 1 : 0
-  const done = gate.signed + (gate.sharedBlockersTotal - gate.sharedBlockersLeft) + tempsOk
-  const total = gate.total + gate.sharedBlockersTotal + (hasTempUnits ? 1 : 0)
-  const blockers = (gate.total - gate.signed) + gate.sharedBlockersLeft + (hasTempUnits && !temps.ready ? 1 : 0)
-  const ready = gate.ready && gate.sharedBlockersLeft === 0 && temps.ready
+  const fsOk = foodSafety?.ok ? 1 : 0
+  const done = gate.signed + (gate.sharedBlockersTotal - gate.sharedBlockersLeft) + tempsOk + fsOk
+  const total = gate.total + gate.sharedBlockersTotal + (hasTempUnits ? 1 : 0) + (foodSafety ? 1 : 0)
+  const blockers = (gate.total - gate.signed) + gate.sharedBlockersLeft + (hasTempUnits && !temps.ready ? 1 : 0) + (foodSafety && !foodSafety.ok ? 1 : 0)
+  const ready = gate.ready && gate.sharedBlockersLeft === 0 && temps.ready && (foodSafety?.ok ?? true)
   return {
     done, total, blockers, ready, tempsReady: temps.ready, hasTempUnits,
     stationsSigned: gate.signed, stationsTotal: gate.total, sharedBlockersLeft: gate.sharedBlockersLeft,
+    foodSafety,
   }
 }

@@ -65,6 +65,16 @@ const GROUPS: Record<string, GroupSpec> = {
     href: '/checklist/today?phase=CLOSE',
     short: t => t.replace(/\s+closing wasn't signed off$/, ''),
   },
+  'fs-out': {
+    title: n => `${n} readings out of range, no action yet`,
+    href: '/food-safety',
+    short: t => t.replace(/, no action yet$/, ''),
+  },
+  'fs-due': {
+    title: n => `${n} food-safety checks overdue`,
+    href: '/food-safety',
+    short: t => t.replace(/ overdue$/, ''),
+  },
   'temp-bad': {
     title: n => `${n} fridges out of range`,
     href: '/food-safety/temps',
@@ -210,6 +220,7 @@ const SHORT_CTA: Array<[string, string]> = [
   ['/food-safety/temps', 'Check it'],
   // Alerts raised before Temps moved into Food Safety keep the old address; the middleware redirects it.
   ['/temps', 'Check it'],
+  ['/food-safety', 'Open'],
   ['/prep', 'Prep'],
   ['/invoices', 'Invoices'],
   ['/count', 'Count'],
@@ -291,7 +302,7 @@ export function stationsDone(stations: PassStation[]): { done: number; of: numbe
 
 // ── Ready for doors (it replaced the Pre-shift page) ───────────────────────
 
-export type ReadyGauge = { key: 'stations' | 'mustdos' | 'prep'; label: string; done: number; of: number }
+export type ReadyGauge = { key: 'stations' | 'mustdos' | 'prep' | 'fs'; label: string; done: number; of: number; /** Food safety: what is still to do, in words. */ note?: string }
 export type ReadyForDoors = { gauges: ReadyGauge[]; pct: number }
 
 const PREP_DONE = new Set(['DONE', 'PARTIAL'])
@@ -309,6 +320,8 @@ const PREP_DONE = new Set(['DONE', 'PARTIAL'])
 export function readyForDoors(
   stations: Array<{ isShared: boolean; status: { label: string }; lines: Array<{ isBlocker: boolean; status: string }> }>,
   prep: Array<{ priority: string; todayLog?: { status: string } | null }>,
+  /** Stage 10: the opening food-safety checks (src/lib/food-safety/ties.ts openingChecks). */
+  fs?: { done: number; of: number; covers: string; missing: string[] } | null,
 ): ReadyForDoors {
   const live = stations.filter(s => !s.isShared && s.status.label !== 'NOTHING TODAY')
   const blockers = stations.flatMap(s => s.lines.filter(l => l.isBlocker))
@@ -317,6 +330,12 @@ export function readyForDoors(
     { key: 'stations' as const, label: 'Stations open', done: live.filter(s => s.status.label !== 'NOT STARTED').length, of: live.length },
     { key: 'mustdos' as const, label: 'Must-dos done', done: blockers.filter(l => l.status !== 'TODO').length, of: blockers.length },
     { key: 'prep' as const, label: '911 prep done', done: critical.filter(p => !!p.todayLog && PREP_DONE.has(p.todayLog.status)).length, of: critical.length },
+    ...(fs
+      ? [{
+          key: 'fs' as const, label: 'Opening food-safety checks', done: fs.done, of: fs.of,
+          note: fs.missing.length ? `missing: ${fs.missing.join(', ')}` : fs.covers,
+        }]
+      : []),
   ].filter(g => g.of > 0)
   const done = gauges.reduce((n, g) => n + g.done, 0)
   const of = gauges.reduce((n, g) => n + g.of, 0)
