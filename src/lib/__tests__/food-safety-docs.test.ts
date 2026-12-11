@@ -140,8 +140,17 @@ describe('cards', () => {
   const cards = libraryCards({ docs, crew, today: TODAY, pesticides: 2 })
   const card = (k: string) => cards.find(c => c.kind === k)!
 
-  it('six cards in the fixed order', () => {
-    expect(cards.map(c => c.title)).toEqual(['Food Safety Plan', 'Sanitation Plan', 'SOPs', 'Permits & licences', 'Certificates', 'Safety Data Sheets'])
+  it('seven cards in the fixed order (Paper logs under SOPs)', () => {
+    expect(cards.map(c => c.title)).toEqual(['Food Safety Plan', 'Sanitation Plan', 'SOPs', 'Paper logs', 'Permits & licences', 'Certificates', 'Safety Data Sheets'])
+  })
+  it('a paper log is a file on record: no review, no signing, no text in the app', () => {
+    expect(card('PAPER_LOG').summary).toEqual({ tone: 'plain', text: 'none yet' })
+    expect(fileKind({ fileUrl: 'https://x.ufs.sh/f/a', fileName: 'July 2026.xlsx', pageCount: null, hasBody: false })).toBe('Excel sheet')
+    const doc = cleanDocument({ kind: 'PAPER_LOG', title: 'Food safety logs · July 2026', reviewMonths: 12, needsSignature: true,
+      version: { fileUrl: 'https://x.ufs.sh/f/abc', fileName: 'July 2026.xlsx', effectiveOn: '2026-07-01' } })
+    expect(doc.ok && doc.value.reviewMonths).toBe(null)
+    expect(doc.ok && doc.value.needsSignature).toBe(false)
+    expect(cleanDocument({ kind: 'PAPER_LOG', title: 'x', version: { body: 'typed', effectiveOn: '2026-07-01' } })).toEqual({ ok: false, error: 'Add the file' })
   })
   it('hints and summaries', () => {
     expect(card('FOOD_SAFETY_PLAN').hint).toBe('2 documents · reviewed yearly')

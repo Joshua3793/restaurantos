@@ -55,11 +55,11 @@ function Content({ kind, file, setFile, body, setBody, writing, setWriting }: {
   const canWrite = REVIEWED_KINDS.includes(kind)
   return (
     <>
-      <div className={LABEL}>{writing ? 'The text' : 'The file (PDF or photo)'}</div>
+      <div className={LABEL}>{writing ? 'The text' : kind === 'PAPER_LOG' ? 'The file (PDF, photo or Excel)' : 'The file (PDF or photo)'}</div>
       {writing ? (
         <textarea value={body} onChange={e => setBody(e.target.value)} rows={8} className={`${INPUT} leading-[1.5]`} placeholder="Write the steps, one per line." />
       ) : (
-        <FileField url={file?.url ?? null} name={file?.name ?? null} onChange={setFile} label="Add the file" />
+        <FileField url={file?.url ?? null} name={file?.name ?? null} onChange={setFile} label="Add the file" accept={kind === 'PAPER_LOG' ? 'application/pdf,image/*,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : undefined} />
       )}
       {canWrite && (
         <button type="button" className="text-[13px] font-semibold underline underline-offset-2 min-h-[44px] inline-flex items-center text-ink-2" onClick={() => setWriting(!writing)}>
@@ -138,7 +138,7 @@ export function AddDocForm({ today, crew, kind: preset, cookId: presetCook, onDo
         </>
       ) : (
         <>
-          <Field id="doc-title" label="Name" value={f.title} onChange={set('title')} placeholder={kind === 'PERMIT' ? 'Health permit' : kind === 'SDS' ? 'Quat sanitizer concentrate' : 'Cooling and reheating procedure'} />
+          <Field id="doc-title" label="Name" value={f.title} onChange={set('title')} placeholder={kind === 'PERMIT' ? 'Health permit' : kind === 'SDS' ? 'Quat sanitizer concentrate' : kind === 'PAPER_LOG' ? 'Food safety logs · July 2026' : 'Cooling and reheating procedure'} />
           {kind === 'PERMIT' && (
             <>
               <Field id="doc-number" label="Number" value={f.number} onChange={set('number')} />
@@ -149,7 +149,7 @@ export function AddDocForm({ today, crew, kind: preset, cookId: presetCook, onDo
           {reviewed && <Field id="doc-owner" label="Owner (who keeps it up to date)" value={f.ownerName} onChange={set('ownerName')} />}
         </>
       )}
-      <Field id="doc-eff" type="date" label={expires ? 'Issued on' : 'Effective from'} value={f.effectiveOn} onChange={set('effectiveOn')} />
+      <Field id="doc-eff" type="date" label={expires ? 'Issued on' : kind === 'PAPER_LOG' ? 'First day it covers' : 'Effective from'} value={f.effectiveOn} onChange={set('effectiveOn')} />
       {expires && <Field id="doc-exp" type="date" label="Expires on" value={f.expiresOn} onChange={set('expiresOn')} />}
       {reviewed && (
         <>
@@ -197,7 +197,7 @@ export function VersionForm({ doc, today, onDone }: { doc: DocView; today: strin
         Version {doc.current?.versionNo ?? 0} is kept, read-only.{doc.needsSignature ? ' Staff are asked to sign again.' : ''}
       </p>
       <Content kind={doc.kind} file={file} setFile={setFile} body={body} setBody={setBody} writing={writing} setWriting={setWriting} />
-      <Field id="v-eff" type="date" label={expires ? 'Issued on' : 'Effective from'} value={effectiveOn} onChange={setEff} />
+      <Field id="v-eff" type="date" label={expires ? 'Issued on' : doc.kind === 'PAPER_LOG' ? 'First day it covers' : 'Effective from'} value={effectiveOn} onChange={setEff} />
       {expires && <Field id="v-exp" type="date" label="Expires on" value={expiresOn} onChange={setExp} />}
       <label htmlFor="v-notes" className={LABEL}>What changed</label>
       <textarea id="v-notes" value={notes} onChange={e => setNotes(e.target.value)} rows={3} className={INPUT} />

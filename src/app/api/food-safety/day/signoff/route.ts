@@ -9,6 +9,7 @@ import { PinError } from '@/lib/pin/errors'
 import { PIN_FORMAT } from '@/lib/pin/http'
 import { cleanSignoff, dayTotals, signBlockers } from '@/lib/food-safety/day'
 import { loadDay, loadSignoff, serializeSignoff } from '@/lib/food-safety/day-server'
+import { beforeStart, RECORDS_START, startLine } from '@/lib/food-safety/records'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,6 +33,7 @@ export async function POST(req: NextRequest) {
     const c = cleanSignoff(body, today)
     if (!c.ok) return NextResponse.json({ error: c.error }, { status: 400 })
     const { date, revenueCenterId, override, note } = c.value
+    if (beforeStart(date)) return NextResponse.json({ error: startLine(RECORDS_START!), code: 'BEFORE_START' }, { status: 400 })
     await assertRcWritable(user, revenueCenterId)
 
     // ── the PIN ──

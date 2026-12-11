@@ -58,10 +58,12 @@ export const ourFileRouter = {
     .onUploadComplete(async ({ file }) => ({ url: file.ufsUrl })),
 
   // Food Safety files a manager keeps on record: a pest contractor's service
-  // report, a pesticide's safety data sheet. A PDF or a photo, managers only.
+  // report, a pesticide's safety data sheet. A PDF or a photo, managers only;
+  // an Excel sheet too, for Documents › Paper logs (old logs kept to print).
   fsFileUploader: f({
     image:              { maxFileSize: '16MB', maxFileCount: 1 },
     'application/pdf':  { maxFileSize: '16MB', maxFileCount: 1 },
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { maxFileSize: '16MB', maxFileCount: 1 },
   })
     .middleware(async () => {
       try { await requireSession('MANAGER') }

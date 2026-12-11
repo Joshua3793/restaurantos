@@ -11,6 +11,10 @@ import { Sheet } from '@/components/temps/Sheet'
 import { BIG_DARK, Err, INPUT, LABEL } from '@/components/food-safety/pest/PestForms'
 import { api, InspectionStartForm } from './DocForms'
 import { DocReader } from './DocReader'
+import { useRc } from '@/contexts/RevenueCenterContext'
+import { pacificDate } from '@/lib/checklists/rules'
+import { addDays } from '@/lib/food-safety/points'
+import { clampFrom, PACK_DAYS } from '@/lib/food-safety/records'
 
 type Brief = { id: string; kind: string; title: string; number: string | null; versionNo: number | null; effectiveOn: string | null; expiresOn: string | null }
 interface InspectionData {
@@ -58,9 +62,25 @@ function Row({ title, meta, onClick, tag }: { title: string; meta?: string; onCl
   return onClick ? <button type="button" onClick={onClick} className={ROW}>{inner}</button> : <div className={ROW}>{inner}</div>
 }
 
+/** Stage 9: the logs an inspector can open here, each a PDF of the last 90 days. */
+const PACK_LOGS: { title: string; parts: string[] }[] = [
+  { title: 'Fridges, freezers, hot holding', parts: ['FRIDGES', 'HOT'] },
+  { title: 'Cooling', parts: ['COOLING'] },
+  { title: 'Dishwasher and sanitizer', parts: ['DISHWASHER', 'SANITIZER'] },
+  { title: 'pH batches', parts: ['PH'] },
+  { title: 'Pest control', parts: ['PEST'] },
+]
+function logsHref(parts: string[], rcId: string | null): string {
+  const to = pacificDate(new Date())
+  const q = new URLSearchParams({ kind: 'PRINT', parts: parts.join(','), from: clampFrom(addDays(to, -(PACK_DAYS - 1))), to, ...(rcId ? { rcId } : {}) })
+  return `/api/food-safety/records/pdf?${q.toString()}`
+}
+
 const effMeta = (b: Brief) => [b.versionNo ? `V${b.versionNo}` : null, b.effectiveOn ? `effective ${longDate(b.effectiveOn)}` : null].filter(Boolean).join(' · ')
 
 export function InspectionScreen() {
+  const { activeKind, activeRcId, activeLocation, revenueCenters } = useRc()
+  const rcId = activeKind === 'rc' ? activeRcId : (activeLocation?.revenueCenters[0] ?? revenueCenters[0])?.id ?? null
   const [data, setData] = useState<InspectionData | null>(null)
   const [error, setError] = useState(false)
   const [view, setView] = useState<{ kind: 'doc'; id: string } | { kind: 'list'; which: 'sops' | 'certs' | 'sds' | 'permits' } | null>(null)
@@ -180,8 +200,16 @@ export function InspectionScreen() {
                   />
                   {data.sds.length > 0 && <Row title="Safety Data Sheets" meta={`${data.sds.length} sheet${data.sds.length === 1 ? '' : 's'}`} onClick={() => setView({ kind: 'list', which: 'sds' })} />}
                 </Group>
+                <Group label="Logs · last 90 days">
+                  {PACK_LOGS.map(l => (
+                    <a key={l.title} href={logsHref(l.parts, rcId)} target="_blank" rel="noopener" className={ROW}>
+                      <b className="text-[14.5px] tracking-[-0.015em] font-semibold [overflow-wrap:anywhere]">{l.title}</b>
+                      <span aria-hidden className="flex-none">→</span>
+                    </a>
+                  ))}
+                </Group>
                 <div className={`${META} text-center`}>
-                  The rest of the app is locked while this is open, so the phone or tablet can be handed over. Logs for the last 90 days come with Records.
+                  The rest of the app is locked while this is open, so the phone or tablet can be handed over. Gaps and missed limits show exactly as recorded.
                 </div>
               </>
             )}
