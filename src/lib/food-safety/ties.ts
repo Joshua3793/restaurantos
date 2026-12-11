@@ -169,12 +169,19 @@ export function fsGate(i: DayInput, checks: FsCheck[]): FsGate {
   }
 }
 
+/** How many open checks the gate line names before "and N more" (the Explain sheet lists them all). */
+const GATE_NAMES = 3
+
 /** "16 of 17 done · not recorded: Sanitizer · 4:00 pm". */
 export function gateLine(g: FsGate): string {
   const parts = [`${g.handled} of ${g.of} done`]
   // Past its time with no reading: at the close that is "not recorded", whether
   // or not the next check has come round yet.
-  if (g.open.length) parts.push(`not recorded: ${g.open.map(c => c.label).join(', ')}`)
+  if (g.open.length) {
+    const names = g.open.slice(0, GATE_NAMES).map(c => c.label).join(', ')
+    const more = g.open.length - GATE_NAMES
+    parts.push(`not recorded: ${names}${more > 0 ? ` and ${more} more` : ''}`)
+  }
   if (g.noAction.length) parts.push(`${g.noAction.length} out of range with no action`)
   return parts.join(' · ')
 }

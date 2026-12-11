@@ -7,8 +7,13 @@
 
 /** Live bivalves whose harvest tag must be kept (BC: 90 days; we keep everything, rule 9). */
 const SHELLFISH = /\b(oysters?|mussels?|clams?|scallops?|geoducks?|cockles?|quahogs?)\b/i
-/** Words that make a line plainly not the live animal (a sauce, a stock, a seasoning). */
-const NOT_LIVE = /\b(sauce|juice|nectar|stock|broth|powder|seasoning|chowder|cracker|dip)\b/i
+/**
+ * Words that make a line plainly not a tagged live animal: a sauce or stock,
+ * an oyster MUSHROOM, or frozen / shucked meat (harvest tags go with shellstock
+ * in the shell, not IQF scallops or canned clams). Seen on live invoices:
+ * "MUSHROOM OYSTER WHT #1 FRSH", "SCALLOP CDN 10/20 IQF", "JUICE CLAMATO ORG".
+ */
+const NOT_LIVE = /\b(sauce|juice|nectar|stock|broth|powder|seasoning|chowder|cracker|dip|mushrooms?|iqf|frozen|frz|shucked|meat|canned|smoked|clamato)\b/i
 
 /** Does this invoice line name live shellfish, so its tag must be photographed? */
 export function isShellfish(description: string | null | undefined): boolean {

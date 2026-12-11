@@ -95,6 +95,10 @@ describe('fsGate', () => {
     const fixed = day({ units: [unit({ checkTimes: ['08:00'], readings: [rd('08:05', 7, { note: 'Moved food to walk-in' })] })], nowMs: at('21:30') })
     expect(fsGate(fixed, dayChecks(fixed)).ok).toBe(true)
   })
+  it('the gate line names three open checks, then counts the rest', () => {
+    const i = day({ units: ['a', 'b', 'c', 'd', 'e'].map(id => unit({ id, name: id.toUpperCase(), checkTimes: ['08:00'] })), nowMs: at('21:30') })
+    expect(gateLine(fsGate(i, dayChecks(i)))).toBe('0 of 5 done · not recorded: A · 8:00 am, B · 8:00 am, C · 8:00 am and 2 more')
+  })
   it('checks still to come do not count', () => {
     const i = day({ units: [unit({ readings: [rd('08:05', 3)] })], nowMs: at('12:00') })
     expect(fsGate(i, dayChecks(i))).toMatchObject({ of: 1, handled: 1, ok: true })

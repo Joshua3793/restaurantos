@@ -3,10 +3,10 @@ import { cleanColdChain, isShellfish, tagsNeeded, tempHint } from '@/lib/food-sa
 
 describe('isShellfish', () => {
   it('names live bivalves', () => {
-    for (const d of ['Oysters, Fanny Bay · 10 dozen', 'MUSSELS PEI 2LB', 'Manila clams 5 lb', 'Scallops in shell', 'Geoduck']) expect(isShellfish(d)).toBe(true)
+    for (const d of ['Oysters, Fanny Bay · 10 dozen', 'MUSSELS PEI 2LB', 'Manila clams 5 lb', 'Scallops in shell', 'Geoduck', 'OYSTER N/SHELL ROYAL MIYAGI XSM C']) expect(isShellfish(d)).toBe(true)
   })
   it('not a sauce, a stock or something else', () => {
-    for (const d of ['Oyster sauce 2L', 'Clam juice', 'Salmon fillet', 'Clamshell containers', '', null]) expect(isShellfish(d)).toBe(false)
+    for (const d of ['Oyster sauce 2L', 'Clam juice', 'Salmon fillet', 'Clamshell containers', 'MUSHROOM OYSTER WHT #1 FRSH', 'SCALLOP CDN 10/20 IQF FAS OW MSC 1 bag', 'JUICE CLAMATO ORG', 'Smoked mussels', '', null]) expect(isShellfish(d)).toBe(false)
   })
 })
 
