@@ -122,7 +122,7 @@ export function JobPanel({
             <div className="flex flex-wrap gap-1.5"><Pill tone="green">SIGNED OFF</Pill><Pill>{placeLabel.toUpperCase()}</Pill></div>
             <h2 className="m-0 text-[20px] leading-[1.2] font-semibold tracking-[-0.03em]">{line.title}</h2>
             {line.howTo && <p className="m-0 text-[14px] leading-[1.5] text-ink-2 whitespace-pre-line">{line.howTo}</p>}
-            <p className="m-0 text-[12.5px] text-ink-3">This list is signed off. A lead can reopen it to change anything.</p>
+            <p className="m-0 text-[12.5px] text-ink-3">This list is signed off. Whoever signed it, or a lead, can reopen it to change anything.</p>
           </div>
         ) : (
           // Remount on a new job or a new answer so the reading box and flag chips start fresh.

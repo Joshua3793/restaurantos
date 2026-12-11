@@ -58,17 +58,29 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
     const who = await whoOf(user)
     // Guarded on still being OPEN, so two sign-offs at once cannot both win.
-    const { count } = await prisma.checklistRun.updateMany({
-      where: { id: run.id, status: 'OPEN' },
-      data: {
-        status: 'SIGNED',
-        signedOffById: who.id,
-        signedOffByName: who.name,
-        signedOffAt: new Date(),
-        ...(handoverNote !== undefined ? { handoverNote } : {}),
-      },
+    // The sign-off is also kept as a row: a reopen later clears the run's signer, never this.
+    const signedOffAt = new Date()
+    const won = await prisma.$transaction(async tx => {
+      const { count } = await tx.checklistRun.updateMany({
+        where: { id: run.id, status: 'OPEN' },
+        data: {
+          status: 'SIGNED',
+          signedOffById: who.id,
+          signedOffByName: who.name,
+          signedOffAt,
+          ...(handoverNote !== undefined ? { handoverNote } : {}),
+        },
+      })
+      if (count === 0) return false
+      await tx.checklistRunEvent.create({
+        data: {
+          runId: run.id, kind: 'SIGNED', byId: who.id, byName: who.name, at: signedOffAt,
+          handoverNote: handoverNote !== undefined ? handoverNote : run.handoverNote,
+        },
+      })
+      return true
     })
-    if (count === 0) return NextResponse.json({ error: 'Already signed off' }, { status: 409 })
+    if (!won) return NextResponse.json({ error: 'Already signed off' }, { status: 409 })
     return NextResponse.json({ run: await loadRunView(run.id) })
   } catch (e) {
     if (e instanceof AuthError) return NextResponse.json({ error: e.message }, { status: e.status })
