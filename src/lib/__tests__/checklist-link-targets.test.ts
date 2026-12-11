@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findTarget, hasLog, isLinkKey, linkProgress, linkState, linkTargets, linkRefId } from '@/lib/checklists/link-targets'
+import { findTarget, hasLog, isLinkKey, linkProgress, linkState, linkTargets, linkRefId, linkTree, searchTree } from '@/lib/checklists/link-targets'
 import { parseItemInput } from '@/lib/checklists/item-input'
 import { snapshotLines } from '@/lib/checklists/snapshot'
 import type { FsCheck } from '@/lib/food-safety/ties'
@@ -91,5 +91,41 @@ describe('a Button job in the editor and the snapshot', () => {
       items: [{ id: 'i1', title: 'Pest walk', howTo: null, isBlocker: false, answer: 'TICK', unit: null, safeMin: null, safeMax: null, tempUnitId: null, pageLink: 'fs.pest', days: 127, sortOrder: 0, isActive: true }],
     }], '2026-12-11')
     expect(lines[0].pageLink).toBe('fs.pest')
+  })
+})
+
+describe('the picker tree and search', () => {
+  const t = linkTargets(
+    [{ id: 'u1', name: 'Steam well', type: 'HOT' }, { id: 'u2', name: 'Walk-in', type: 'FRIDGE' }],
+    [{ id: 'p1', name: 'Dish bucket', kind: 'SANITIZER' }],
+  )
+  const rows = linkTree(t)
+  const find = (k: string) => rows.find(r => r.target.key === k)!
+  it('pages first, then sub-pages, then each unit under its page', () => {
+    expect(find('fs.temps').depth).toBe(0)
+    expect(find('fs.hot').depth).toBe(1)
+    expect(find('fs.unit:u1')).toMatchObject({ depth: 2, name: 'Steam well', path: ['Temperatures', 'Hot holding'] })
+    expect(find('fs.unit:u2').path).toEqual(['Temperatures', 'Fridges & freezers'])
+    expect(find('fs.point:p1').path).toEqual(['Temperatures', 'Sanitizer'])
+    expect(find('fs.pest').path).toEqual(['Pest control'])
+    expect(find('fs.temps').hasChildren).toBe(true)
+    // A unit sits straight after its page
+    const i = rows.indexOf(find('fs.hot'))
+    expect(rows[i + 1].target.key).toBe('fs.unit:u1')
+  })
+  it('typing finds loosely, best first', () => {
+    expect(searchTree(rows, 'steam')[0].target.key).toBe('fs.unit:u1')
+    expect(searchTree(rows, 'hot steam')[0].target.key).toBe('fs.unit:u1')
+    expect(searchTree(rows, 'rodent').length).toBe(0)
+    expect(searchTree(rows, 'pest')[0].target.key).toBe('fs.pestHome')
+    expect(searchTree(rows, 'invoice')[0].target.key).toBe('invoices')
+    expect(searchTree(rows, 'htho')[0].target.key).toBe('fs.hot')
+    expect(searchTree(rows, 'sanitiser bucket').map(r => r.target.key)).toContain('fs.point:p1')
+    expect(searchTree(rows, '  ')).toHaveLength(rows.length)
+  })
+  it('the new pages are saveable keys', () => {
+    expect(isLinkKey('fs.temps')).toBe(true)
+    expect(isLinkKey('fs.pestHome')).toBe(true)
+    expect(linkState('fs.temps', [c('gap:u1:11:00', 'HOT', 'done'), c('pest', 'PEST', 'due')])).toBe('done')
   })
 })

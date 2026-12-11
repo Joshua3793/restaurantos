@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { parseItemInput, TITLE_MAX, HOW_TO_MAX, type Answer, type ItemData } from '@/lib/checklists/item-input'
 import {
   ALL_DAYS, DAY_LETTERS, DAY_NAMES, daysToToggles, togglesToDays,
@@ -8,6 +8,7 @@ import {
 import type { Phase } from '@/lib/checklists/rules'
 import { rangeText } from '@/components/checklists/LineRow'
 import { findTarget, linkTargets } from '@/lib/checklists/link-targets'
+import { PagePicker } from './PagePicker'
 import { ConfirmRemove, FIELD_LABEL, INPUT, Sheet, SheetError, SheetHeader } from './EditSheets'
 
 // "Edit item" — one job on a station's opening or closing list. On a phone it is
@@ -110,7 +111,7 @@ export function ItemForm({
   const wasReading = !!item && (item.answer !== 'TICK' || !!item.fsPointId || !!item.fsPest)
   const [kind, setKind] = useState<'TICK' | 'BUTTON' | 'READING'>(item?.pageLink ? 'BUTTON' : wasReading ? 'READING' : 'TICK')
   const [pageLink, setPageLink] = useState(item?.pageLink ?? '')
-  const targets = linkTargets(tempUnits.map(u => ({ id: u.id, name: u.name, type: u.type ?? '' })), fsPoints)
+  const targets = useMemo(() => linkTargets(tempUnits.map(u => ({ id: u.id, name: u.name, type: u.type ?? '' })), fsPoints), [tempUnits, fsPoints])
   const picked = findTarget(pageLink || null, targets)
   const [days, setDays] = useState<boolean[]>(() => daysToToggles(item?.days ?? ALL_DAYS))
   const [dueBy, setDueBy] = useState(item?.dueBy ?? '')
@@ -225,15 +226,8 @@ export function ItemForm({
           </div>
           {kind === 'BUTTON' && (
             <div className="flex flex-col gap-1.5 rounded-[10px] p-3.5 shadow-[inset_0_0_0_2px_#d97706]">
-              <label htmlFor="page-link" className="text-[14px] font-semibold text-ink">The button opens</label>
-              <select id="page-link" value={pageLink} onChange={e => setPageLink(e.target.value)} className={INPUT}>
-                <option value="">Pick a page…</option>
-                {(['Food safety', 'Kitchen'] as const).map(g => (
-                  <optgroup key={g} label={g}>
-                    {targets.filter(t => t.group === g).map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
-                  </optgroup>
-                ))}
-              </select>
+              <span className="text-[14px] font-semibold text-ink">The button opens</span>
+              <PagePicker targets={targets} value={pageLink} onChange={setPageLink} />
               <span className="font-mono text-[10.5px] leading-[1.5] text-ink-3">
                 {!picked
                   ? <>THE COOK TAPS THE BUTTON, DOES THE JOB ON THAT PAGE, AND COMES BACK TO THE LIST.</>
