@@ -1,6 +1,8 @@
 'use client'
 import { useRef } from 'react'
-import { Check, MoreHorizontal } from 'lucide-react'
+import Link from 'next/link'
+import { Check, ChevronRight, MoreHorizontal } from 'lucide-react'
+import { rememberChecklistReturn } from './checklist-return'
 import type { LineView } from '@/lib/checklists/runs'
 import { PhotoThumb } from '@/components/photos/PhotoField'
 import { dueText, isPastDue, pacificHHMM, type Phase } from '@/lib/checklists/rules'
@@ -49,7 +51,8 @@ const FLAG_WORD: Record<NonNullable<LineView['flagReason']>, string> = {
 /** The mono line under the title: who · time · value, the flag, or the job's meta. */
 export function subLine(line: LineView): string {
   const unit = unitOf(line)
-  const who = firstName(line.doneByName)
+  // A Button job ticked by its food-safety log has no person on it: the hub record holds the names.
+  const who = line.page && !line.doneById && line.doneByName ? line.doneByName : firstName(line.doneByName)
   const time = hhmm(line.doneAt)
   if (line.status === 'DONE') {
     return [
@@ -69,6 +72,11 @@ export function subLine(line: LineView): string {
     ]
     if (line.resolvedAt) parts.push(`fixed by ${firstName(line.resolvedByName) || 'a lead'}`)
     return parts.filter(Boolean).join(' · ')
+  }
+  // A Button job whose page keeps a log: how far today's log is ("2 of 3 logged").
+  if (line.page && line.page.state !== 'manual') {
+    const p = line.page.progress
+    return p && p.due > 0 ? `${p.done} of ${p.due} logged · ticks itself when done` : 'Ticks itself once the log is done'
   }
   // A food-safety line reads its target from the hub (Stage 10).
   if (line.fs?.kind === 'PEST') return 'Do the pest check in Food safety, then tick'
@@ -198,6 +206,7 @@ export function LineRow({
           </span>
         </button>
         {photo && <span className="flex-none pr-2">{photo}</span>}
+        {line.page && !locked && <span className="flex-none pr-3"><PageChip line={line} /></span>}
       </div>
     )
   }
@@ -245,7 +254,8 @@ export function LineRow({
         </span>
       </button>
       {photo}
-      {isTick && !locked && (
+      {line.page && !locked && <PageChip line={line} />}
+      {isTick && !locked && !line.page && (
         <button
           type="button"
           onClick={() => { if (!busy) onMore(line) }}
@@ -256,6 +266,25 @@ export function LineRow({
         </button>
       )}
     </div>
+  )
+}
+
+/** A Button job's button on the row: opens its page, and remembers the way back. */
+export function PageChip({ line, big = false }: { line: RowLine; big?: boolean }) {
+  if (!line.page) return null
+  const done = line.status === 'DONE'
+  return (
+    <Link
+      href={line.page.href}
+      onClick={() => rememberChecklistReturn(line.title)}
+      aria-label={`Open ${line.page.label} for ${line.title}`}
+      className={big
+        ? 'h-[50px] rounded-xl bg-gold text-paper text-[14px] font-semibold inline-flex items-center justify-center gap-1 px-4'
+        : `flex-none inline-flex items-center gap-0.5 min-h-[36px] pl-3 pr-2 mr-2 rounded-full text-[12.5px] font-medium whitespace-nowrap ${done ? 'border border-line-2 text-ink-3' : 'bg-gold-soft text-gold-2 border border-gold/40'}`}
+    >
+      {big ? <>Open {line.page.label}</> : 'Open'}
+      <ChevronRight size={big ? 18 : 15} aria-hidden />
+    </Link>
   )
 }
 

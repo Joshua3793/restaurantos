@@ -5,6 +5,7 @@ import { isAuthRoute } from '@/lib/chrome-routes'
 import { NativeBridge } from './NativeBridge'
 import { PullToRefresh } from './PullToRefresh'
 import { AlarmTray } from '@/components/alarms/AlarmTray'
+import { ChecklistReturnPill } from '@/components/checklists/checklist-return'
 
 /**
  * Client wrapper around the page content. Owns one offset:
@@ -38,6 +39,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </div>
       </main>
+      {chrome && <ChecklistReturnPill />}
     </>
   )
 }

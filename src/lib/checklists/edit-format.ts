@@ -3,6 +3,7 @@
 
 import { daysLabel, dueText, EVERY_DAY, type Phase } from './rules'
 import type { Answer } from './item-input'
+import { findTarget } from './link-targets'
 
 export type EditItem = {
   id: string
@@ -17,6 +18,8 @@ export type EditItem = {
   /** Food safety log (Stage 10): Sanitizer / Dishwasher point, or the daily pest check. */
   fsPointId?: string | null
   fsPest?: boolean
+  /** Button job: the page the button opens (link-targets.ts key). */
+  pageLink?: string | null
   days: number
   /** 'HH:MM' or null. */
   dueBy: string | null
@@ -52,7 +55,7 @@ export function stationMeta(s: Pick<EditStation, 'phases' | 'lineItems' | 'isSha
   return { text: bits.join(' · '), empty: false }
 }
 
-export type EditTempUnit = { id: string; name: string; safeMin: number | null; safeMax: number | null }
+export type EditTempUnit = { id: string; name: string; safeMin: number | null; safeMax: number | null; /** 'FRIDGE' | 'FREEZER' | 'HOT' … (the Button picker words a hot unit). */ type?: string }
 
 /** A hub Sanitizer / Dishwasher point a line can file into (Stage 10). */
 export type EditFsPoint = { id: string; name: string; kind: 'SANITIZER' | 'DISHWASHER'; target: string }
@@ -85,7 +88,8 @@ export function itemPills(item: EditItem, phase: Phase, tempUnitName: string | n
   const d = daysLabel(item.days)
   if (d) pills.push({ label: d, tone: 'gold' })
   if (lists > 1) pills.push({ label: `ON ${lists} LISTS`, tone: 'grey' })
-  if (item.answer === 'TICK') pills.push({ label: 'TICK', tone: 'grey' })
+  if (item.pageLink) pills.push({ label: `BUTTON · ${(findTarget(item.pageLink)?.label ?? 'page').toUpperCase()}`, tone: 'gold' })
+  else if (item.answer === 'TICK') pills.push({ label: 'TICK', tone: 'grey' })
   return pills
 }
 

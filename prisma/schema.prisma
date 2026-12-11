@@ -1413,6 +1413,8 @@ model ChecklistItem {
   fsPointId  String?
   /// Food safety log (Stage 10): this line is the kitchen's daily pest check (ticked once the check is finished).
   fsPest     Boolean            @default(false)
+  /// Button job: the page the button opens (src/lib/checklists/link-targets.ts key). null = a plain tick job.
+  pageLink   String?
   days       Int                @default(127)
   // 'HH:MM' Pacific: when the job should be done by. null = no time.
   dueBy      String?
@@ -1496,6 +1498,7 @@ model ChecklistRunLine {
   fsPest           Boolean  @default(false) // snapshot of ChecklistItem.fsPest
   pestCheckId      String? // the PestCheck that let this line be ticked (plain column)
   washTemp         Decimal? // a dishwasher line's wash temperature, beside value (the rinse)
+  pageLink         String? // snapshot of ChecklistItem.pageLink: a Button job's page
   dueBy          String? // snapshot of ChecklistItem.dueBy
   linkId         String? // snapshot of ChecklistItem.linkId: lines with the same linkId on the same day + phase are one job
   sortOrder      Int

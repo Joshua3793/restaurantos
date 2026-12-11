@@ -2,6 +2,7 @@
 // to guard writes and the item sheet runs the same rules before it sends.
 
 import { parseDueBy, parseReading } from './rules'
+import { isLinkKey } from './link-targets'
 
 export type Answer = 'TICK' | 'NUMBER' | 'TEMP'
 
@@ -18,6 +19,8 @@ export type ItemData = {
   fsPointId: string | null
   /** Food safety log: the kitchen's daily pest check (answer TICK, ticked once the check is finished). */
   fsPest: boolean
+  /** Button job: the page the button opens (link-targets.ts key). null = a plain tick. A button job is a TICK. */
+  pageLink: string | null
   days: number
   /** 'HH:MM' (24h, Pacific) or null for no time. */
   dueBy: string | null
@@ -98,13 +101,25 @@ export function parseItemInput(body: unknown): ItemInputResult {
   let tempUnitId: string | null = null
   const fsPointId = typeof b.fsPointId === 'string' && b.fsPointId ? b.fsPointId : null
   const fsPest = b.fsPest === true
+  const rawLink = b.pageLink
+  if (rawLink != null && rawLink !== '' && !isLinkKey(rawLink)) return { ok: false, error: 'Pick the page the button opens' }
+  const pageLink = typeof rawLink === 'string' && rawLink ? rawLink : null
+
+  if (pageLink) {
+    // A Button job: the button opens the page, the job keeps its own tick.
+    if (answer !== 'TICK') return { ok: false, error: 'A button job is ticked' }
+    return {
+      ok: true,
+      data: { title, howTo, isBlocker: b.isBlocker === true, answer, unit: null, safeMin: null, safeMax: null, tempUnitId: null, fsPointId: null, fsPest: false, pageLink, days, dueBy, alarm: dueBy != null && b.alarm === true, categoryId },
+    }
+  }
 
   if (fsPointId) {
     // The reading and its target come from the hub point, not from this line.
     if (answer !== 'NUMBER') return { ok: false, error: 'A sanitizer or dishwasher line takes a reading' }
     return {
       ok: true,
-      data: { title, howTo, isBlocker: b.isBlocker === true, answer, unit: null, safeMin: null, safeMax: null, tempUnitId: null, fsPointId, fsPest: false, days, dueBy, alarm: dueBy != null && b.alarm === true, categoryId },
+      data: { title, howTo, isBlocker: b.isBlocker === true, answer, unit: null, safeMin: null, safeMax: null, tempUnitId: null, fsPointId, fsPest: false, pageLink: null, days, dueBy, alarm: dueBy != null && b.alarm === true, categoryId },
     }
   }
   if (fsPest && answer !== 'TICK') return { ok: false, error: 'The pest check line is a tick' }
@@ -125,6 +140,6 @@ export function parseItemInput(body: unknown): ItemInputResult {
 
   return {
     ok: true,
-    data: { title, howTo, isBlocker: b.isBlocker === true, answer, unit, safeMin, safeMax, tempUnitId, fsPointId: null, fsPest: answer === 'TICK' && fsPest, days, dueBy, alarm: dueBy != null && b.alarm === true, categoryId },
+    data: { title, howTo, isBlocker: b.isBlocker === true, answer, unit, safeMin, safeMax, tempUnitId, fsPointId: null, fsPest: answer === 'TICK' && fsPest, pageLink: null, days, dueBy, alarm: dueBy != null && b.alarm === true, categoryId },
   }
 }

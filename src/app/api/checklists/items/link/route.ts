@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
       where: { id: { in: ids }, isActive: true, category: { isActive: true, station: { isActive: true } } },
       select: {
         id: true, linkId: true, title: true, howTo: true, isBlocker: true, answer: true, unit: true,
-        safeMin: true, safeMax: true, tempUnitId: true, fsPointId: true, fsPest: true, days: true, dueBy: true, alarm: true,
+        safeMin: true, safeMax: true, tempUnitId: true, fsPointId: true, fsPest: true, pageLink: true, days: true, dueBy: true, alarm: true,
         category: { select: { phase: true, stationId: true, station: { select: { revenueCenterId: true } } } },
       },
     })

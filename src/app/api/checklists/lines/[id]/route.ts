@@ -14,6 +14,8 @@ import { syncFlagItem } from '@/lib/inbox/flags'
 import { parseCheckTimes } from '@/lib/alarms/rules'
 import { cleanReading, machineOf, pointLimit, type PointLike } from '@/lib/food-safety/points'
 import { pointEntryFlags } from '@/lib/food-safety/point-stamp'
+import { loadKitchenDay } from '@/lib/food-safety/ties-server'
+import { findTarget, hasLog, linkState } from '@/lib/checklists/link-targets'
 
 export const dynamic = 'force-dynamic'
 
@@ -93,6 +95,15 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
         : null
       if (!check) return NextResponse.json({ error: 'Do today’s pest check in Food safety first', code: 'PEST_FIRST', href: '/food-safety/pest/check' }, { status: 409 })
       pestCheckId = check.id
+    }
+
+    // A Button job whose page keeps a food-safety log ticks itself once that log is done today; never by hand before.
+    if (action === 'tick' && hasLog(line.pageLink) && line.run.station.revenueCenterId) {
+      const { checks } = await loadKitchenDay(line.run.station.revenueCenterId, line.run.businessDate)
+      if (linkState(line.pageLink, checks) === 'open') {
+        const t = findTarget(line.pageLink)
+        return NextResponse.json({ error: `Log it first: ${t?.label ?? 'the food-safety log'}`, code: 'LOG_FIRST', href: t?.href }, { status: 409 })
+      }
     }
 
     const pointRange = like ? pointLimit(like) : null

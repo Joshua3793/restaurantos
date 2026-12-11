@@ -7,12 +7,17 @@ import {
 } from '@/lib/checklists/edit-format'
 import type { Phase } from '@/lib/checklists/rules'
 import { rangeText } from '@/components/checklists/LineRow'
+import { findTarget, linkTargets } from '@/lib/checklists/link-targets'
 import { ConfirmRemove, FIELD_LABEL, INPUT, Sheet, SheetError, SheetHeader } from './EditSheets'
 
 // "Edit item" — one job on a station's opening or closing list. On a phone it is
 // a bottom sheet (ItemSheet); on a computer the same form sits in the builder's
 // side panel (ItemForm, variant 'panel'). The same rules as the server
 // (parseItemInput) run before it sends.
+//
+// A job is a Tick or a Button + tick (the button opens a page picked from a
+// fixed list). Jobs made before that — a number, a temperature or a Stage 10
+// food-safety line — keep their old controls under "A reading (as before)".
 
 const ANSWERS: { key: Answer; label: string }[] = [
   { key: 'TICK', label: 'A tick' },
@@ -101,6 +106,12 @@ export function ItemForm({
     else if (v.startsWith('pt:')) setAnswer('NUMBER')
     else if (answer === 'TEMP') setAnswer('TICK')
   }
+  // What the job is: a tick, a button + tick, or (only for a job made that way before) a reading.
+  const wasReading = !!item && (item.answer !== 'TICK' || !!item.fsPointId || !!item.fsPest)
+  const [kind, setKind] = useState<'TICK' | 'BUTTON' | 'READING'>(item?.pageLink ? 'BUTTON' : wasReading ? 'READING' : 'TICK')
+  const [pageLink, setPageLink] = useState(item?.pageLink ?? '')
+  const targets = linkTargets(tempUnits.map(u => ({ id: u.id, name: u.name, type: u.type ?? '' })), fsPoints)
+  const picked = findTarget(pageLink || null, targets)
   const [days, setDays] = useState<boolean[]>(() => daysToToggles(item?.days ?? ALL_DAYS))
   const [dueBy, setDueBy] = useState(item?.dueBy ?? '')
   const [alarm, setAlarm] = useState(item?.alarm ?? false)
@@ -116,11 +127,11 @@ export function ItemForm({
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
     if (busy) return
-    const parsed = parseItemInput({
-      title, howTo, isBlocker, answer, unit, safeMin, safeMax,
-      tempUnitId: tempUnitId || null, fsPointId, fsPest: fsLog === 'PEST',
-      days: togglesToDays(days), dueBy, alarm, categoryId: catId,
-    })
+    const common = { title, howTo, isBlocker, days: togglesToDays(days), dueBy, alarm, categoryId: catId }
+    if (kind === 'BUTTON' && !pageLink) { setError('Pick the page the button opens'); return }
+    const parsed = parseItemInput(kind === 'READING'
+      ? { ...common, answer, unit, safeMin, safeMax, tempUnitId: tempUnitId || null, fsPointId, fsPest: fsLog === 'PEST' }
+      : { ...common, answer: 'TICK', pageLink: kind === 'BUTTON' ? pageLink : null })
     if (!parsed.ok) { setError(parsed.error); return }
     setError(null)
     setBusy(true)
@@ -197,6 +208,45 @@ export function ItemForm({
           </button>
         </div>
 
+        <fieldset className="border-0 m-0 p-0 flex flex-col gap-2">
+          <legend className={`${FIELD_LABEL} p-0 mb-2`}>THIS JOB IS</legend>
+          <div className={`grid gap-1.5 ${wasReading ? 'grid-cols-3' : 'grid-cols-2'}`}>
+            {([['TICK', 'A tick'], ['BUTTON', 'A button + tick'], ...(wasReading ? [['READING', 'A reading (as before)']] : [])] as ['TICK' | 'BUTTON' | 'READING', string][]).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={kind === k}
+                onClick={() => setKind(k)}
+                className={`min-h-[44px] px-1.5 rounded-[9px] text-[13px] leading-[1.2] ${kind === k ? 'border-[1.5px] border-ink bg-ink text-paper font-medium' : 'border border-line-2 bg-paper text-ink-2'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {kind === 'BUTTON' && (
+            <div className="flex flex-col gap-1.5 rounded-[10px] p-3.5 shadow-[inset_0_0_0_2px_#d97706]">
+              <label htmlFor="page-link" className="text-[14px] font-semibold text-ink">The button opens</label>
+              <select id="page-link" value={pageLink} onChange={e => setPageLink(e.target.value)} className={INPUT}>
+                <option value="">Pick a page…</option>
+                {(['Food safety', 'Kitchen'] as const).map(g => (
+                  <optgroup key={g} label={g}>
+                    {targets.filter(t => t.group === g).map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+              <span className="font-mono text-[10.5px] leading-[1.5] text-ink-3">
+                {!picked
+                  ? <>THE COOK TAPS THE BUTTON, DOES THE JOB ON THAT PAGE, AND COMES BACK TO THE LIST.</>
+                  : picked.log
+                  ? <>THE TICK FILLS IN BY ITSELF ONCE TODAY’S {picked.label.toUpperCase()} LOG IS DONE. IT CANNOT BE TICKED BY HAND BEFORE.</>
+                  : <>THE COOK TICKS IT WHEN THE JOB IS DONE.</>}
+              </span>
+            </div>
+          )}
+        </fieldset>
+
+        {kind === 'READING' && (
+        <>
         <div className="flex flex-col gap-1.5 rounded-[10px] p-3.5 shadow-[inset_0_0_0_2px_#d97706]">
           <label htmlFor="fs-log" className="text-[14px] font-semibold text-ink">Food safety log</label>
           <select id="fs-log" value={fsLog} onChange={e => pickFsLog(e.target.value)} className={INPUT}>
@@ -275,6 +325,8 @@ export function ItemForm({
             </>
           )}
         </fieldset>
+        )}
+        </>
         )}
 
         <fieldset className="border-0 m-0 p-0 flex flex-col gap-2">
