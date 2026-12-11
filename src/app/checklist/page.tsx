@@ -8,6 +8,7 @@ import { useRc } from '@/contexts/RevenueCenterContext'
 import { useUser } from '@/contexts/UserContext'
 import { useToast } from '@/components/Toast'
 import { atLeast } from '@/lib/roles'
+import { mayReopen } from '@/lib/checklists/reopen'
 import { defaultPhase, type Phase } from '@/lib/checklists/rules'
 import { applyLine, type LineAction } from '@/lib/checklists/apply-line'
 import { discardQueuedFor, enqueueLine, flushLineQueue, hasQueued, loadLineQueue, waitingFromOthers } from '@/components/checklists/line-queue'
@@ -477,8 +478,12 @@ function ChecklistScreen() {
     return true
   }
 
-  const reopen = async (run: RunView): Promise<boolean> => {
-    const r = await mutate(() => call<{ run: RunView }>(`/api/checklists/runs/${run.id}/reopen`, { method: 'POST' }))
+  const reopen = async (run: RunView, reason: string): Promise<boolean> => {
+    const r = await mutate(() => call<{ run: RunView }>(`/api/checklists/runs/${run.id}/reopen`, {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
+    }))
+    reloadOnConflict(r)
     if (!r.ok) { showError(r.error); return false }
     setView(v => (v ? replaceRun(v, r.data.run) : v))
     line.load()
@@ -672,6 +677,9 @@ function ChecklistScreen() {
     && view.shared.lines.some(l => l.isBlocker && l.status === 'TODO')
 
   const canReopen = !!role && atLeast(role as Role, 'LEAD')
+  // The Reopen button: the person who signed the list, or a lead and up, on the list's own day.
+  const reopenUser = user?.id && role ? { id: user.id, role: role as Role } : null
+  const canReopenRun = (run: RunView) => mayReopen({ ...run, isShared: false }, reopenUser)
 
   const deskProps = desk
     ? { filter, onFilter: setFilter, selectedId, onSelect: (l: RowLine) => selectRow(l.id) }
@@ -847,7 +855,7 @@ function ChecklistScreen() {
               phase={phase}
               runs={mine}
               stations={stations}
-              canReopen={canReopen}
+              canReopen={canReopenRun}
               sharedBlockersOpen={sharedBlockersOpen}
               onSignOff={signOff}
               onReopen={reopen}
@@ -862,7 +870,7 @@ function ChecklistScreen() {
           phase={phase}
           runs={mine}
           stations={stations}
-          canReopen={canReopen}
+          canReopen={canReopenRun}
           sharedBlockersOpen={sharedBlockersOpen}
           onSignOff={signOff}
           onReopen={reopen}

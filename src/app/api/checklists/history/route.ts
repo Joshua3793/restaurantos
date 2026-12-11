@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireSession, AuthError } from '@/lib/auth'
 import { isRcInScope } from '@/lib/rc-scope'
 import { minusDays, shiftBusinessDate } from '@/lib/checklists/rules'
-import { toRunView } from '@/lib/checklists/runs'
+import { RUN_EVENTS_INCLUDE, toRunView } from '@/lib/checklists/runs'
 import { lineCounts } from '@/lib/line-check/rules'
 import type { HistoryRun } from '@/lib/checklists/history-csv'
 import type { HistoryDay, HistoryView } from '@/lib/checklists/history-types'
@@ -61,6 +61,7 @@ export async function GET(req: NextRequest) {
         include: {
           lines: { orderBy: { sortOrder: 'asc' } },
           crew: { orderBy: { joinedAt: 'asc' } },
+          events: RUN_EVENTS_INCLUDE,
           lineChecks: { select: { state: true, needsPrep: true, askStatus: true } },
           station: { select: { name: true, color: true, isShared: true, sortOrder: true } },
         },

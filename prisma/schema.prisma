@@ -1449,9 +1449,31 @@ model ChecklistRun {
   lines           ChecklistRunLine[]
   crew            ChecklistRunCrew[]
   lineChecks      LineCheck[]
+  events          ChecklistRunEvent[]
 
   @@unique([stationId, phase, businessDate])
   @@index([businessDate])
+}
+
+// Every sign-off and every reopen of a station run, oldest first. Appended,
+// never edited or deleted: a reopen clears the run's current signer, and this
+// row keeps who signed first and who reopened it (and why). byId is a plain
+// string with no FK to User, like signedOffById.
+model ChecklistRunEvent {
+  id           String       @id @default(uuid())
+  runId        String
+  kind         String // 'SIGNED' | 'REOPENED'
+  byId         String
+  byName       String
+  /// Server time.
+  at           DateTime     @default(now())
+  /// REOPENED: what was missed (optional, the reopener's words).
+  reason       String?
+  /// SIGNED: the closing note as it was signed.
+  handoverNote String?
+  run          ChecklistRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, at])
 }
 
 model ChecklistRunLine {

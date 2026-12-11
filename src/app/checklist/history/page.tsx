@@ -8,6 +8,7 @@ import { useToast } from '@/components/Toast'
 import { atLeast } from '@/lib/roles'
 import { inRange, minusDays, pacificHHMM, runProgress, sharedRunComplete, shiftBusinessDate, type Phase } from '@/lib/checklists/rules'
 import { historyCsv, type HistoryRun } from '@/lib/checklists/history-csv'
+import { lastReopen } from '@/lib/checklists/reopen'
 import { lineCountsText } from '@/lib/line-check/rules'
 import type { HistoryDay, HistoryPeople, HistoryView } from '@/lib/checklists/history-types'
 import type { LineView } from '@/lib/checklists/runs'
@@ -73,8 +74,10 @@ const runDone = (r: HistoryRun) => (r.isShared ? sharedRunComplete(r.lines) : r.
 function runSummary(r: HistoryRun): string {
   const p = runProgress(r.lines)
   const act = activityRange(r)
+  const reopened = r.status !== 'SIGNED' ? lastReopen(r.events) : null
   const lead = r.status === 'SIGNED' && r.signedOffAt
     ? `Signed off ${hhmm(r.signedOffAt)}`
+    : reopened ? `Reopened ${hhmm(reopened.at)}, not signed again`
     : act ? `Left ${hhmm(act.last)}` : 'Never started'
   const parts = [lead, `${p.handled}/${p.total}`]
   if (p.flagged > 0) parts.push(`${p.flagged} flagged`)
@@ -113,7 +116,28 @@ function lineEntry(l: LineView): LogEntry {
 function runLog(r: HistoryRun): LogEntry[] {
   const done = r.lines.filter(l => l.status !== 'TODO').map(lineEntry)
   const untouched = r.lines.filter(l => l.status === 'TODO').map(lineEntry)
-  if (r.status === 'SIGNED' && r.signedOffAt) {
+  if (r.events.length > 0) {
+    // Every sign-off and reopen, as kept (a reopen never erases the sign-off before it).
+    // The closing note sits on the sign-off that stands.
+    const lastSigned = r.status === 'SIGNED' ? r.events.map(e => e.kind).lastIndexOf('SIGNED') : -1
+    const note = r.handoverNote?.trim()
+    let signs = 0
+    r.events.forEach((e, i) => {
+      const signed = e.kind === 'SIGNED'
+      if (signed) signs++
+      done.push({
+        key: `ev-${i}`,
+        at: e.at,
+        what: `${signed ? (signs > 1 ? 'Signed again' : 'Signed off') : 'Reopened'} ${r.stationName}`,
+        sub: [
+          firstName(e.byName),
+          !signed && e.reason ? `“${e.reason}”` : '',
+          i === lastSigned && note ? `note: “${note}”` : '',
+        ].filter(Boolean).join(' · '),
+        red: false,
+      })
+    })
+  } else if (r.status === 'SIGNED' && r.signedOffAt) {
     const note = r.handoverNote?.trim()
     done.push({
       key: 'signed',

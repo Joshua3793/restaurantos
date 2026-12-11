@@ -13,16 +13,24 @@ const assertRcWritable = vi.fn(async () => {})
 const runFindUnique = vi.fn()
 const runUpdate = vi.fn(async (_a: unknown) => ({ count: 1 }))
 const loadRunView = vi.fn(async () => ({ id: 'r1', status: 'SIGNED' }))
+const eventCreate = vi.fn(async (_a: unknown) => ({}))
+const eodFind = vi.fn(async (_a?: unknown): Promise<{ status: string } | null> => null)
+const fsSignFind = vi.fn(async (_a?: unknown): Promise<{ id: string } | null> => null)
 
-vi.mock('@/lib/prisma', () => ({
-  prisma: {
+vi.mock('@/lib/prisma', () => {
+  const prisma = {
     cook: { findUnique: async () => null },
     checklistRun: {
       findUnique: (...a: unknown[]) => runFindUnique(...a),
       updateMany: (...a: unknown[]) => runUpdate(...a),
     },
-  },
-}))
+    checklistRunEvent: { create: (a: unknown) => eventCreate(a) },
+    eodClose: { findUnique: (a: unknown) => eodFind(a) },
+    fsDaySignoff: { findUnique: (a: unknown) => fsSignFind(a) },
+    $transaction: async (fn: (tx: unknown) => unknown) => fn(prisma),
+  }
+  return { prisma }
+})
 vi.mock('@/lib/auth', () => ({
   requireSession: (...a: unknown[]) => requireSession(...(a as [string?])),
   AuthError: MockAuthError,
@@ -36,6 +44,7 @@ vi.mock('@/lib/checklists/runs', () => ({
 
 const { POST } = await import('@/app/api/checklists/runs/[id]/signoff/route')
 const { POST: REOPEN } = await import('@/app/api/checklists/runs/[id]/reopen/route')
+const { shiftBusinessDate } = await import('@/lib/checklists/rules')
 
 const req = (body: unknown = {}) => ({ json: async () => body }) as unknown as NextRequest
 const sign = (body?: unknown) => POST(req(body), { params: { id: 'r1' } })
@@ -63,6 +72,8 @@ describe('POST /api/checklists/runs/[id]/signoff', () => {
     expect(data).toMatchObject({ status: 'SIGNED', signedOffById: 'u1', signedOffByName: 'sam' })
     expect(data.signedOffAt).toBeInstanceOf(Date)
     expect(data).not.toHaveProperty('handoverNote')
+    // The sign-off is kept as a row too, at the same moment.
+    expect(eventCreate.mock.calls[0][0]).toMatchObject({ data: { runId: 'r1', kind: 'SIGNED', byId: 'u1', byName: 'sam', at: data.signedOffAt } })
   })
 
   it('409 "1 before-doors job left" with one blocker TODO on OPEN', async () => {
@@ -104,6 +115,7 @@ describe('POST /api/checklists/runs/[id]/signoff', () => {
     expect((await res.json()).error).toBe('Already signed off')
     expect(runUpdate.mock.calls[0][0].where).toEqual({ id: 'r1', status: 'OPEN' })
     expect(loadRunView).not.toHaveBeenCalled()
+    expect(eventCreate).not.toHaveBeenCalled()
   })
 
   it('409 when already signed, and when there are no lines', async () => {
@@ -160,33 +172,93 @@ describe('POST /api/checklists/runs/[id]/signoff', () => {
 })
 
 describe('POST /api/checklists/runs/[id]/reopen', () => {
-  const reopen = () => REOPEN(req(), { params: { id: 'r1' } })
-
-  it('needs LEAD, reopens, clears the signer and keeps the note', async () => {
-    runFindUnique.mockResolvedValue(run({ status: 'SIGNED' }))
-    const res = await reopen()
-    expect(res.status).toBe(200)
-    expect(requireSession).toHaveBeenCalledWith('LEAD')
-    const data = runUpdate.mock.calls[0][0].data
-    expect(data).toEqual({ status: 'OPEN', signedOffById: null, signedOffByName: null, signedOffAt: null })
+  const reopen = (body: unknown = {}) => REOPEN(req(body), { params: { id: 'r1' } })
+  // Today's opening, signed by u1 (the session user) at 07:10 Pacific.
+  const today = shiftBusinessDate('OPEN')
+  const signed = (over: Record<string, unknown> = {}) => run({
+    status: 'SIGNED', businessDate: today, signedOffById: 'u1', signedOffByName: 'Sam',
+    signedOffAt: new Date('2026-12-11T15:10:00Z'), handoverNote: null,
+    lines: [{ answer: 'TICK', tempUnitId: null, fsPointId: null, fsPest: false }],
+    events: [{ kind: 'SIGNED' }],
+    ...over,
   })
 
-  it('409 when the run is not signed', async () => {
+  it('the signer reopens their own list: run OPEN, signer cleared, a REOPENED row with the reason', async () => {
+    runFindUnique.mockResolvedValue(signed())
+    const res = await reopen({ reason: '  forgot the walk-in  ' })
+    expect(res.status).toBe(200)
+    expect(requireSession).toHaveBeenCalledWith()
+    expect(runUpdate.mock.calls[0][0]).toEqual({
+      where: { id: 'r1', status: 'SIGNED' },
+      data: { status: 'OPEN', signedOffById: null, signedOffByName: null, signedOffAt: null },
+    })
+    // The sign-off already has its row: only the reopen is written.
+    expect(eventCreate).toHaveBeenCalledTimes(1)
+    expect(eventCreate.mock.calls[0][0]).toEqual({ data: { runId: 'r1', kind: 'REOPENED', byId: 'u1', byName: 'sam', reason: 'forgot the walk-in' } })
+  })
+
+  it('a sign-off from before rows were kept is written as a SIGNED row first, so it is never lost', async () => {
+    runFindUnique.mockResolvedValue(signed({ events: [], signedOffById: 'u9', signedOffByName: 'Leo', handoverNote: 'oil low' }))
+    requireSession.mockResolvedValueOnce({ id: 'u1', name: null, email: 'sam@x.ca', role: 'LEAD', isActive: true })
+    expect((await reopen()).status).toBe(200)
+    expect(eventCreate.mock.calls.map(c => (c[0] as { data: { kind: string } }).data.kind)).toEqual(['SIGNED', 'REOPENED'])
+    expect(eventCreate.mock.calls[0][0]).toEqual({
+      data: { runId: 'r1', kind: 'SIGNED', byId: 'u9', byName: 'Leo', at: new Date('2026-12-11T15:10:00Z'), handoverNote: 'oil low' },
+    })
+    expect((eventCreate.mock.calls[1][0] as { data: { reason: unknown } }).data.reason).toBeNull()
+  })
+
+  it('403 for a cook reopening someone else’s list; a lead may', async () => {
+    runFindUnique.mockResolvedValue(signed({ signedOffById: 'u9' }))
+    const res = await reopen()
+    expect(res.status).toBe(403)
+    expect(runUpdate).not.toHaveBeenCalled()
+    requireSession.mockResolvedValueOnce({ id: 'u1', name: null, email: 'sam@x.ca', role: 'LEAD', isActive: true })
+    expect((await reopen()).status).toBe(200)
+  })
+
+  it('409 when the run is not signed, or is from an earlier day', async () => {
+    runFindUnique.mockResolvedValue(signed({ status: 'OPEN' }))
+    expect((await reopen()).status).toBe(409)
+    runFindUnique.mockResolvedValue(signed({ businessDate: '2020-01-01' }))
     const res = await reopen()
     expect(res.status).toBe(409)
+    expect((await res.json()).code).toBe('PAST_DAY')
+    expect(runUpdate).not.toHaveBeenCalled()
+  })
+
+  it('409 DAY_CLOSED for a closing once Close the day is done', async () => {
+    runFindUnique.mockResolvedValue(signed({ phase: 'CLOSE', businessDate: shiftBusinessDate('CLOSE') }))
+    eodFind.mockResolvedValueOnce({ status: 'CLOSED' })
+    const res = await reopen()
+    expect(res.status).toBe(409)
+    expect((await res.json()).code).toBe('DAY_CLOSED')
+    expect(runUpdate).not.toHaveBeenCalled()
+  })
+
+  it('409 FS_SIGNED only when the list has food-safety lines and the day sheet is signed', async () => {
+    fsSignFind.mockResolvedValue({ id: 'sig' })
+    runFindUnique.mockResolvedValue(signed({ lines: [{ answer: 'NUMBER', tempUnitId: null, fsPointId: 'p1', fsPest: false }] }))
+    const res = await reopen()
+    expect(res.status).toBe(409)
+    expect((await res.json()).code).toBe('FS_SIGNED')
+    // A list with no food-safety lines is not held by the day sheet.
+    runFindUnique.mockResolvedValue(signed())
+    expect((await reopen()).status).toBe(200)
+    fsSignFind.mockResolvedValue(null)
+  })
+
+  it('400 for a reason over 200 characters', async () => {
+    runFindUnique.mockResolvedValue(signed())
+    expect((await reopen({ reason: 'x'.repeat(201) })).status).toBe(400)
     expect(runUpdate).not.toHaveBeenCalled()
   })
 
   it('writes only while the run is still SIGNED, and 409s when it was reopened first', async () => {
-    runFindUnique.mockResolvedValue(run({ status: 'SIGNED' }))
+    runFindUnique.mockResolvedValue(signed())
     runUpdate.mockResolvedValueOnce({ count: 0 })
     const res = await reopen()
     expect(res.status).toBe(409)
-    expect(runUpdate.mock.calls[0][0].where).toEqual({ id: 'r1', status: 'SIGNED' })
-  })
-
-  it('403 below LEAD', async () => {
-    requireSession.mockRejectedValueOnce(new MockAuthError(403, 'Insufficient permissions'))
-    expect((await reopen()).status).toBe(403)
+    expect(eventCreate).not.toHaveBeenCalled()
   })
 })

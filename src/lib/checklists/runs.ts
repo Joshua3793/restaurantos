@@ -174,15 +174,37 @@ export type RunView = {
   /** ISO string, or null */
   signedOffAt: string | null
   handoverNote: string | null
+  /** Who signed it (for the Reopen check: the signer may reopen their own list). */
+  signedOffById: string | null
   lines: LineView[]
   crew: { userId: string; userName: string }[]
+  /** Every sign-off and reopen, oldest first. Empty for a run signed before these were kept. */
+  events: RunEventView[]
+}
+
+/** One sign-off or reopen of a run. */
+export type RunEventView = {
+  kind: 'SIGNED' | 'REOPENED'
+  byName: string
+  /** ISO string (server time). */
+  at: string
+  /** REOPENED: what was missed, in the reopener's words. */
+  reason: string | null
 }
 
 const num = (v: unknown): number | null => (v == null ? null : Number(v))
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null)
 
-/** The row `toRunView` reads: a run with its lines and crew. */
-export type RunRow = Prisma.ChecklistRunGetPayload<{ include: { lines: true; crew: true } }>
+/** The row `toRunView` reads: a run with its lines and crew (and its sign-off events, when loaded). */
+export type RunRow = Prisma.ChecklistRunGetPayload<{ include: { lines: true; crew: true } }> & {
+  events?: { kind: string; byName: string; at: Date; reason: string | null }[]
+}
+
+/** The include that loads a run's events for `toRunView`, oldest first. */
+export const RUN_EVENTS_INCLUDE = {
+  orderBy: { at: 'asc' },
+  select: { kind: true, byName: true, at: true, reason: true },
+} as const
 
 /** Maps a run row (lines by sortOrder, crew by joinedAt, as the caller ordered them) to the shape the screens read. */
 export function toRunView(run: RunRow, fs: Map<string, LineFs> = new Map()): RunView {
@@ -195,6 +217,13 @@ export function toRunView(run: RunRow, fs: Map<string, LineFs> = new Map()): Run
     signedOffByName: run.signedOffByName,
     signedOffAt: iso(run.signedOffAt),
     handoverNote: run.handoverNote,
+    signedOffById: run.signedOffById,
+    events: (run.events ?? []).map(e => ({
+      kind: e.kind === 'REOPENED' ? 'REOPENED' : 'SIGNED',
+      byName: e.byName,
+      at: e.at.toISOString(),
+      reason: e.reason,
+    })),
     lines: run.lines.map(l => ({
       id: l.id,
       runId: l.runId,
@@ -235,6 +264,7 @@ export async function loadRunView(runId: string): Promise<RunView> {
     include: {
       lines: { orderBy: { sortOrder: 'asc' } },
       crew: { orderBy: { joinedAt: 'asc' } },
+      events: RUN_EVENTS_INCLUDE,
     },
   })
   if (!run) throw new Error(`Checklist run ${runId} not found`)

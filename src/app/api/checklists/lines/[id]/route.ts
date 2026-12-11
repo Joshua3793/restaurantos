@@ -17,7 +17,7 @@ import { pointEntryFlags } from '@/lib/food-safety/point-stamp'
 
 export const dynamic = 'force-dynamic'
 
-const SIGNED_MSG = 'Signed off — ask a lead to reopen'
+const SIGNED_MSG = 'Signed off — reopen the list to change it'
 
 /** Thrown inside the transaction when the run was signed off after we looked: rolls everything back. */
 class RunLockedError extends Error {}

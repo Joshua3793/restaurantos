@@ -13,7 +13,7 @@ const line = (over: Partial<LineView>): LineView => ({
 const run = (over: Partial<HistoryRun> = {}): HistoryRun => ({
   id: 'r1', stationId: 's1', phase: 'CLOSE', businessDate: '2026-10-28', status: 'SIGNED',
   signedOffByName: 'Leo', signedOffAt: '2026-10-29T05:48:00.000Z', // 22:48 Pacific (PDT)
-  handoverNote: null, lines: [], crew: [],
+  handoverNote: null, signedOffById: 'u-leo', events: [], lines: [], crew: [],
   stationName: 'Grill', color: '#dc2626', isShared: false,
   ...over,
 })
