@@ -7,7 +7,7 @@ import { NOTE_MAX } from '@/lib/checklists/apply-line'
 import { inRange, parseReading, type Phase } from '@/lib/checklists/rules'
 import { lastTimeLabel } from '@/lib/checklists/format'
 import type { LastReading } from '@/lib/checklists/history-types'
-import { Pill, firstName, fmtReading, rangeText, unitOf, type RowLine } from './LineRow'
+import { PageChip, Pill, firstName, fmtReading, rangeText, unitOf, type RowLine } from './LineRow'
 import { PhotoField } from '@/components/photos/PhotoField'
 import Link from 'next/link'
 
@@ -139,6 +139,21 @@ export function LineEditor({
           {line.howTo && <p className="m-0 text-[14px] leading-[1.5] text-ink-2 whitespace-pre-line">{line.howTo}</p>}
         </div>
 
+        {line.page && (
+          <div className="flex flex-col gap-1.5">
+            <PageChip line={line} big />
+            {line.page.state !== 'manual' && (
+              <span className={`font-mono text-[10.5px] leading-[1.45] ${line.page.state === 'done' ? 'text-green-text' : 'text-ink-3'}`}>
+                {line.page.state === 'done'
+                  ? 'LOGGED IN FOOD SAFETY TODAY'
+                  : line.page.progress && line.page.progress.due > 0
+                  ? `${line.page.progress.done} OF ${line.page.progress.due} LOGGED · THIS JOB TICKS ITSELF WHEN THE LOG IS DONE`
+                  : 'THIS JOB TICKS ITSELF ONCE TODAY’S LOG IS DONE'}
+              </span>
+            )}
+          </div>
+        )}
+
         {!isTick && (
           <>
             <label className="flex flex-col gap-2">
@@ -236,7 +251,7 @@ export function LineEditor({
           </div>
         )}
 
-        {isTick && !tickDone && (
+        {isTick && !tickDone && line.page?.state !== 'open' && (
           <button
             type="button"
             disabled={busy}

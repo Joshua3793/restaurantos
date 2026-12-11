@@ -236,7 +236,7 @@ describe('loadRunView', () => {
     expect(v.lines[0].doneAt).toBe('2026-10-29T05:00:00.000Z')
     expect(v.lines[0].resolvedAt).toBeNull()
     expect(v.crew).toEqual([{ userId: 'u1', userName: 'Sam' }])
-    const q = runFindUnique.mock.calls[0][0]
+    const q = runFindUnique.mock.calls[1][0]
     expect(q.include.lines.orderBy).toEqual({ sortOrder: 'asc' })
     expect(q.include.crew.orderBy).toEqual({ joinedAt: 'asc' })
   })

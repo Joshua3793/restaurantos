@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
       prisma.tempUnit.findMany({
         where: { isActive: true, OR: [{ revenueCenterId: rcId }, { revenueCenterId: null }] },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-        select: { id: true, name: true, safeMin: true, safeMax: true },
+        select: { id: true, name: true, type: true, safeMin: true, safeMax: true },
       }),
       // Stage 10: the hub points a line can file its answer into.
       prisma.fsPoint.findMany({
@@ -78,7 +78,7 @@ export async function GET(req: NextRequest) {
       }
     })
     const tempUnits = units.map(u => ({
-      id: u.id, name: u.name,
+      id: u.id, name: u.name, type: u.type,
       safeMin: u.safeMin == null ? null : Number(u.safeMin),
       safeMax: u.safeMax == null ? null : Number(u.safeMax),
     }))

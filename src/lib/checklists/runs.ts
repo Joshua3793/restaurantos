@@ -6,6 +6,9 @@ import { snapshotLines } from './snapshot'
 import { sharedState } from './links'
 import { topUpLineChecks } from '@/lib/line-check/snapshot'
 import { CHEMICALS, chemicalOf, limitLabel, pointLimit, stripValues, type PointKind } from '@/lib/food-safety/points'
+import { loadKitchenDay } from '@/lib/food-safety/ties-server'
+import type { FsCheck } from '@/lib/food-safety/ties'
+import { findTarget, hasLog, linkProgress, linkState, type LinkState } from './link-targets'
 
 /** The station's Prep list for a run. A failure is logged, never thrown: the checklist must load. */
 async function lineListSafely(runId: string): Promise<void> {
@@ -129,6 +132,8 @@ export type LineView = {
   fs: LineFs | null
   /** A dishwasher line's wash temperature, beside `value` (the rinse). */
   washTemp: number | null
+  /** Button job: the page its button opens, and whether that page's log is done today. null = a plain job. */
+  page: LinePage | null
   /** 'HH:MM' or null */
   dueBy: string | null
   /** Same value on every list that carries this job; null = this list only */
@@ -148,6 +153,17 @@ export type LineView = {
   resolvedByName: string | null
   /** ISO string, or null */
   resolvedAt: string | null
+}
+
+/** A Button job's page, as the cook's line draws it. */
+export type LinePage = {
+  key: string
+  label: string
+  href: string
+  /** 'manual': the cook ticks · 'done' / 'open': the page's food-safety log today (the tick follows it). */
+  state: LinkState
+  /** "2 of 3 logged" (null for a manual page). */
+  progress: { done: number; due: number } | null
 }
 
 /** A food-safety line's hub target, as the cook's line draws it. */
@@ -207,7 +223,7 @@ export const RUN_EVENTS_INCLUDE = {
 } as const
 
 /** Maps a run row (lines by sortOrder, crew by joinedAt, as the caller ordered them) to the shape the screens read. */
-export function toRunView(run: RunRow, fs: Map<string, LineFs> = new Map()): RunView {
+export function toRunView(run: RunRow, fs: Map<string, LineFs> = new Map(), checks: FsCheck[] = []): RunView {
   return {
     id: run.id,
     stationId: run.stationId,
@@ -239,6 +255,7 @@ export function toRunView(run: RunRow, fs: Map<string, LineFs> = new Map()): Run
       tempUnitId: l.tempUnitId,
       fs: l.fsPest ? PEST_FS : l.fsPointId ? fs.get(l.fsPointId) ?? null : null,
       washTemp: num(l.washTemp),
+      page: linePage(l.pageLink, checks),
       dueBy: l.dueBy,
       linkId: l.linkId,
       sortOrder: l.sortOrder,
@@ -258,7 +275,45 @@ export function toRunView(run: RunRow, fs: Map<string, LineFs> = new Map()): Run
   }
 }
 
+/** A Button job's page for the screens. Without the day's checks a log page reads 'open' (the history view passes none). */
+export function linePage(key: string | null, checks: FsCheck[]): LinePage | null {
+  const t = findTarget(key)
+  if (!t) return null
+  return { key: t.key, label: t.label, href: t.href, state: linkState(key, checks), progress: linkProgress(key, checks) }
+}
+
+/**
+ * The run's kitchen day, when it has a Button job whose page keeps a food-safety
+ * log, and the tick of each such job brought in line with it: a job whose log is
+ * done today becomes DONE ("Logged in Food safety"). A failure is logged and the
+ * view loads without it (the checklist must load).
+ */
+async function syncButtonLines(run: { id: string; businessDate: string; station?: { revenueCenterId: string | null } | null }, lines: { id: string; pageLink: string | null; status: string }[] | undefined): Promise<FsCheck[]> {
+  const withLog = (lines ?? []).filter(l => hasLog(l.pageLink))
+  const rcId = run.station?.revenueCenterId
+  if (withLog.length === 0 || !rcId) return []
+  try {
+    const { checks } = await loadKitchenDay(rcId, run.businessDate)
+    const done = withLog.filter(l => l.status === 'TODO' && linkState(l.pageLink, checks) === 'done').map(l => l.id)
+    if (done.length) {
+      await prisma.checklistRunLine.updateMany({
+        where: { id: { in: done }, status: 'TODO', run: { status: 'OPEN' } },
+        data: { status: 'DONE', doneById: null, doneByName: 'Logged in Food safety', doneAt: new Date() },
+      })
+    }
+    return checks
+  } catch (e) {
+    console.error('[checklists] button jobs not synced', run.id, e)
+    return []
+  }
+}
+
 export async function loadRunView(runId: string): Promise<RunView> {
+  const head = await prisma.checklistRun.findUnique({
+    where: { id: runId },
+    select: { id: true, businessDate: true, station: { select: { revenueCenterId: true } }, lines: { where: { pageLink: { not: null } }, select: { id: true, pageLink: true, status: true } } },
+  })
+  const checks = head ? await syncButtonLines(head, head.lines) : []
   const run = await prisma.checklistRun.findUnique({
     where: { id: runId },
     include: {
@@ -268,7 +323,7 @@ export async function loadRunView(runId: string): Promise<RunView> {
     },
   })
   if (!run) throw new Error(`Checklist run ${runId} not found`)
-  return toRunView(run, await loadLineFs(run.lines.map(l => l.fsPointId)))
+  return toRunView(run, await loadLineFs(run.lines.map(l => l.fsPointId)), checks)
 }
 
 export const PEST_FS: LineFs = { kind: 'PEST', name: 'Daily pest check', strip: null, needsWash: false, target: null }

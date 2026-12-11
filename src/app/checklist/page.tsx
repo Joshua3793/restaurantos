@@ -402,7 +402,9 @@ function ChecklistScreen() {
   // A server refusal rolls back with a toast.
   const tapLine = async (line: RowLine) => {
     if (busyRef.current.has(line.id)) return
-    if (line.answer !== 'TICK' || line.status === 'FLAGGED') { setSheetLineId(line.id); return }
+    // A Button job whose page log is not done yet cannot be ticked by hand: open it to show why and the button.
+    const waitsForLog = line.page?.state === 'open' && line.status === 'TODO'
+    if (line.answer !== 'TICK' || line.status === 'FLAGGED' || waitsForLog) { setSheetLineId(line.id); return }
     const tick = line.status === 'TODO'
     const action: LineAction = { action: tick ? 'tick' : 'untick' }
     const at = new Date()

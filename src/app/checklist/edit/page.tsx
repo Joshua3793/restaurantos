@@ -90,7 +90,7 @@ function locate(station: EditStation, itemId: string): { cat: CategoryTree; phas
 const asData = (it: EditItem, categoryId: string): ItemData => ({
   title: it.title, howTo: it.howTo, isBlocker: it.isBlocker, answer: it.answer, unit: it.unit,
   safeMin: it.safeMin, safeMax: it.safeMax, tempUnitId: it.tempUnitId, days: it.days, dueBy: it.dueBy, alarm: it.alarm ?? false, categoryId,
-  fsPointId: it.fsPointId ?? null, fsPest: it.fsPest ?? false,
+  fsPointId: it.fsPointId ?? null, fsPest: it.fsPest ?? false, pageLink: it.pageLink ?? null,
 })
 
 function useWide(): boolean {

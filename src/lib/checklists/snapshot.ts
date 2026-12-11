@@ -22,6 +22,7 @@ export type ItemTemplate = {
   fsPointId?: string | null
   fsPoint?: { kind: string; targetMin: Dec; targetMax: Dec; config: unknown } | null
   fsPest?: boolean
+  pageLink?: string | null
   days: number
   dueBy?: string | null
   linkId?: string | null
@@ -51,6 +52,7 @@ export type LineCreate = {
   tempUnitId: string | null
   fsPointId: string | null
   fsPest: boolean
+  pageLink: string | null
   dueBy: string | null
   linkId: string | null
   sortOrder: number
@@ -98,6 +100,7 @@ export function snapshotLines(
         tempUnitId: i.tempUnitId,
         fsPointId: point ? i.fsPointId! : null,
         fsPest: i.answer === 'TICK' && !!i.fsPest,
+        pageLink: i.answer === 'TICK' ? i.pageLink ?? null : null,
         dueBy: i.dueBy ?? null,
         linkId: i.linkId ?? null,
         sortOrder: out.length,
