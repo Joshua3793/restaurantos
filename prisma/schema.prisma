@@ -281,6 +281,7 @@ model Recipe {
   saleLineItems     SaleLineItem[]
   toastItemMaps     ToastItemMap[]     @relation("ToastItemRecipe") // schema-only (Toast feature paused)
   eventDishes       EventDish[]        @relation("EventDishRecipe")
+  eventJobs         EventJob[]         @relation("EventJobRecipe")
 }
 
 model RecipeIngredient {
@@ -932,6 +933,9 @@ model Event {
   courses         EventCourse[]
   dishes          EventDish[]
   diets           EventDiet[]
+  jobs            EventJob[]
+  timeline        EventTimelineItem[]
+  notes           EventNote[]
 
   @@index([revenueCenterId, eventDate])
 }
@@ -979,6 +983,59 @@ model EventDiet {
   sortOrder   Int         @default(0)
   event       Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
   dishes      EventDish[]
+
+  @@index([eventId])
+}
+
+/// One prep job on an event's own prep list. MENU jobs exist because a dish needs
+/// that prep recipe (one per recipe per event); MANUAL jobs are typed in by the chef.
+/// How MUCH a MENU job makes is derived from the menu at read time (src/lib/events/needs.ts).
+/// Ticking one never writes a PrepLog and never moves stock — event prep is planning only.
+model EventJob {
+  id          String    @id @default(cuid())
+  eventId     String
+  source      String // MENU | MANUAL
+  recipeId    String? // MENU: the PREP recipe. MANUAL: optional, when picked from Recipes.
+  name        String // the recipe's name when created, or the typed job
+  qtyText     String? // MANUAL: free text, e.g. "12 platters"
+  qtyOverride Decimal? // MENU: the chef's amount, in the recipe's yield unit; null = follow the menu
+  dayOffset   Int       @default(-1) // 0 = event day, -1 = the day before
+  byMinutes   Int?
+  cookId      String?
+  done        Boolean   @default(false)
+  doneAt      DateTime?
+  doneByName  String?
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  event       Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  recipe      Recipe?   @relation("EventJobRecipe", fields: [recipeId], references: [id], onDelete: SetNull)
+  cook        Cook?     @relation("EventJobCook", fields: [cookId], references: [id], onDelete: SetNull)
+
+  @@unique([eventId, recipeId]) // NULL recipeIds do not collide in Postgres
+  @@index([eventId])
+}
+
+/// A hand-written line on an event's day plan. Course times and "Guests arrive"
+/// are NOT stored here — the day plan merges them in at read time.
+model EventTimelineItem {
+  id          String  @id @default(cuid())
+  eventId     String
+  timeMinutes Int
+  title       String
+  note        String?
+  sortOrder   Int     @default(0)
+  event       Event   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId])
+}
+
+model EventNote {
+  id         String   @id @default(cuid())
+  eventId    String
+  body       String
+  authorName String
+  createdAt  DateTime @default(now())
+  event      Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@index([eventId])
 }
@@ -1129,6 +1186,7 @@ model Cook {
   tipRole        TipRole?           @relation(fields: [tipRoleId], references: [id], onDelete: SetNull)
   tipAdjustments TipDayAdjustment[]
   pinDevices     PinDevice[]
+  eventJobs      EventJob[]         @relation("EventJobCook")
 }
 
 model UserScope {
