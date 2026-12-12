@@ -1,0 +1,213 @@
+import 'server-only'
+import { NextResponse } from 'next/server'
+import type { Prisma, User } from '@prisma/client'
+import { prisma } from '@/lib/prisma'
+import { atLeast } from '@/lib/roles'
+import { isRcInScope, resolveScopedRcIds, assertRcWritable } from '@/lib/rc-scope'
+import { PRICING_SELECT } from '@/lib/item-model'
+import {
+  BYPRODUCT_COST_INCLUDE, computeRecipeCost, costContext, dishServingCost, prefetchRecipes, resolveLinkedRecipes, unionAllergens,
+} from '@/lib/recipeCosts'
+import { notFound } from '@/lib/checklists/edit-server'
+import { todayMarker } from './dates'
+import { dishClashes } from './diets'
+import { redactDishOption, redactEventView, redactListRow } from './redact'
+import {
+  buildEventView, buildListRow,
+  type DishOption, type EventListRow, type EventView, type RawEvent, type RcInfo, type RecipeCostInfo,
+} from './view'
+
+// Server side of Events. Everything a page shows is DERIVED here at read time:
+// costs through the same path the Recipes page uses, amounts from the guest count.
+// Nothing in this file writes to stock, PrepLog or any table that is not Event*.
+
+/** Who may see dollars on an event: Shift Lead and up (house rule — Staff never see cost). */
+export const canSeeMoney = (user: User) => atLeast(user.role, 'LEAD')
+export const canEditEvents = (user: User) => atLeast(user.role, 'LEAD')
+
+// Same include the Recipes list route costs from (src/app/api/recipes/route.ts) —
+// keep the two in step, or an event and the recipe card will disagree on a cost.
+const RECIPE_COST_ROW = {
+  category: true,
+  byproducts: BYPRODUCT_COST_INCLUDE,
+  ingredients: {
+    include: {
+      inventoryItem: { select: { itemName: true, allergens: true, ...PRICING_SELECT } },
+      linkedRecipe: {
+        select: { name: true, yieldUnit: true, inventoryItem: { select: { allergens: true, ...PRICING_SELECT } } },
+      },
+    },
+    orderBy: { sortOrder: 'asc' as const },
+  },
+} satisfies Prisma.RecipeInclude
+
+type RecipeCostRow = Prisma.RecipeGetPayload<{ include: typeof RECIPE_COST_ROW }>
+
+async function costRows(recipes: RecipeCostRow[]): Promise<Map<string, RecipeCostInfo>> {
+  const out = new Map<string, RecipeCostInfo>()
+  if (recipes.length === 0) return out
+
+  const itemIds = recipes.flatMap(r => [
+    ...r.ingredients.flatMap(i => (i.inventoryItemId ? [i.inventoryItemId] : [])),
+    ...r.byproducts.map(b => b.inventoryItemId),
+  ])
+  const linkedIds = recipes.flatMap(r => r.ingredients.flatMap(i => (i.linkedRecipeId ? [i.linkedRecipeId] : [])))
+  const ctx = await costContext('AVG_30D', [...new Set(itemIds)])
+  await prefetchRecipes(ctx, linkedIds)
+
+  // Sequential on purpose: CostContext.visiting is shared and not Promise.all-safe.
+  for (const recipe of recipes) {
+    const ingredientsWithLinked = await resolveLinkedRecipes(recipe.ingredients, ctx)
+    const { totalCost, costPerPortion, ingredients } = computeRecipeCost(
+      { ...recipe, ingredients: ingredientsWithLinked },
+      { prices: ctx.prices },
+    )
+    const { cost } = dishServingCost({
+      costPerPortion,
+      totalCost,
+      baseYieldQty: Number(recipe.baseYieldQty),
+      menuPrice: recipe.menuPrice !== null ? Number(recipe.menuPrice) : null,
+    })
+    const isMenu = recipe.type === 'MENU'
+    out.set(recipe.id, {
+      id: recipe.id,
+      name: recipe.name,
+      type: isMenu ? 'MENU' : 'PREP',
+      isActive: recipe.isActive,
+      revenueCenterId: recipe.revenueCenterId,
+      category: recipe.category.name,
+      // A recipe that totals $0 has no cost we can stand behind — "not costed", never a real $0.
+      costEach: totalCost > 0 && cost !== null && Number.isFinite(cost) && cost > 0 ? cost : null,
+      partial: ingredients.some(i => i.unpriced || i.dimensionConflict),
+      allergens: unionAllergens(ingredients),
+      // The cost is per portion when the recipe has a portion size (or is a plated dish);
+      // otherwise it is per unit of the prep recipe's yield.
+      unitLabel: isMenu || recipe.portionSize !== null ? 'portions' : recipe.yieldUnit,
+    })
+  }
+  return out
+}
+
+/** Cost, allergens and unit for these recipes — active or not, missing ones simply absent. */
+export async function costRecipes(recipeIds: string[]): Promise<Map<string, RecipeCostInfo>> {
+  const ids = [...new Set(recipeIds)]
+  if (ids.length === 0) return new Map()
+  return costRows(await prisma.recipe.findMany({ where: { id: { in: ids } }, include: RECIPE_COST_ROW }))
+}
+
+const EVENT_ROW = {
+  courses: true,
+  dishes: true,
+  diets: true,
+  revenueCenter: { select: { name: true, color: true, targetFoodCostPct: true } },
+} satisfies Prisma.EventInclude
+
+type EventRow = Prisma.EventGetPayload<{ include: typeof EVENT_ROW }>
+
+const numOrNull = (v: unknown) => (v === null || v === undefined ? null : Number(v))
+
+function toRaw(e: EventRow): RawEvent {
+  return {
+    id: e.id, name: e.name, type: e.type, status: e.status, revenueCenterId: e.revenueCenterId,
+    eventDate: e.eventDate, arriveMinutes: e.arriveMinutes, place: e.place, serviceStyle: e.serviceStyle,
+    expectedGuests: e.expectedGuests, confirmedGuests: e.confirmedGuests, finalCountDue: e.finalCountDue, spareCovers: e.spareCovers,
+    pricePerGuest: numOrNull(e.pricePerGuest), contactName: e.contactName, contactPhone: e.contactPhone, createdByName: e.createdByName,
+    courses: e.courses.map(c => ({ id: c.id, name: c.name, timeMinutes: c.timeMinutes, sortOrder: c.sortOrder })),
+    dishes: e.dishes.map(d => ({
+      id: d.id, courseId: d.courseId, sortOrder: d.sortOrder, name: d.name, recipeId: d.recipeId,
+      customCostEach: numOrNull(d.customCostEach), dietId: d.dietId, perGuest: Number(d.perGuest),
+      qtyOverride: numOrNull(d.qtyOverride), unitLabel: d.unitLabel,
+    })),
+    diets: e.diets.map(d => ({ id: d.id, label: d.label, allergenKey: d.allergenKey, count: d.count, sortOrder: d.sortOrder })),
+  }
+}
+
+const rcInfo = (e: EventRow): RcInfo => ({
+  name: e.revenueCenter.name,
+  color: e.revenueCenter.color,
+  targetPct: numOrNull(e.revenueCenter.targetFoodCostPct),
+})
+
+/** The whole event page. null = it does not exist, or its kitchen is outside this user's access. */
+export async function loadEventView(id: string, user: User): Promise<EventView | null> {
+  const e = await prisma.event.findUnique({ where: { id }, include: EVENT_ROW })
+  if (!e || !(await isRcInScope(user, e.revenueCenterId))) return null
+  const costs = await costRecipes(e.dishes.flatMap(d => (d.recipeId ? [d.recipeId] : [])))
+  const money = canSeeMoney(user)
+  const view = buildEventView(toRaw(e), rcInfo(e), costs, todayMarker(), { canEdit: canEditEvents(user), canSeeMoney: money })
+  return money ? view : redactEventView(view)
+}
+
+/** `{ event }` for the page to replace its state with — or a 404. */
+export async function eventResponse(id: string, user: User, status = 200): Promise<NextResponse> {
+  const event = await loadEventView(id, user)
+  return event ? NextResponse.json({ event }, { status }) : notFound()
+}
+
+export async function listEvents(user: User, o: { when: 'upcoming' | 'past'; rcId: string | null }): Promise<EventListRow[]> {
+  const allowed = await resolveScopedRcIds(user)
+  if (o.rcId && allowed && !allowed.has(o.rcId)) return []
+  const today = todayMarker()
+  const closed = ['CANCELLED', 'DONE']
+  const rows = await prisma.event.findMany({
+    where: {
+      ...(o.rcId ? { revenueCenterId: o.rcId } : allowed ? { revenueCenterId: { in: [...allowed] } } : {}),
+      ...(o.when === 'upcoming'
+        ? { eventDate: { gte: today }, status: { notIn: closed } }
+        : { OR: [{ eventDate: { lt: today } }, { status: { in: closed } }] }),
+    },
+    include: EVENT_ROW,
+    orderBy: [{ eventDate: o.when === 'upcoming' ? 'asc' : 'desc' }, { arriveMinutes: 'asc' }, { createdAt: 'asc' }],
+    take: o.when === 'upcoming' ? 300 : 100,
+  })
+  const costs = await costRecipes(rows.flatMap(e => e.dishes.flatMap(d => (d.recipeId ? [d.recipeId] : []))))
+  const money = canSeeMoney(user)
+  return rows.map(e => {
+    const row = buildListRow(toRaw(e), rcInfo(e), costs)
+    return money ? row : redactListRow(row)
+  })
+}
+
+/**
+ * The event a write is aimed at. null → the route answers 404: it does not exist,
+ * or its kitchen is outside the user's access (so another kitchen's id leaks nothing).
+ */
+export async function eventForWrite(id: string, user: User): Promise<{ id: string; revenueCenterId: string } | null> {
+  const e = await prisma.event.findUnique({ where: { id }, select: { id: true, revenueCenterId: true } })
+  if (!e || !(await isRcInScope(user, e.revenueCenterId))) return null
+  await assertRcWritable(user, e.revenueCenterId)
+  return e
+}
+
+/** The Add-dish picker: this kitchen's recipes plus shared ones, costed, with diet fit. null = no such event. */
+export async function dishOptions(
+  eventId: string, user: User, o: { q: string; src: 'all' | 'MENU' | 'PREP' },
+): Promise<DishOption[] | null> {
+  const e = await prisma.event.findUnique({ where: { id: eventId }, select: { revenueCenterId: true, diets: true } })
+  if (!e || !(await isRcInScope(user, e.revenueCenterId))) return null
+  const q = o.q.trim()
+  const recipes = await prisma.recipe.findMany({
+    where: {
+      isActive: true,
+      ...(o.src === 'all' ? {} : { type: o.src }),
+      ...(q ? { name: { contains: q, mode: 'insensitive' as const } } : {}),
+      OR: [{ revenueCenterId: e.revenueCenterId }, { revenueCenterId: null }],
+    },
+    include: RECIPE_COST_ROW,
+    orderBy: [{ type: 'asc' }, { name: 'asc' }],
+    take: 60,
+  })
+  const costs = await costRows(recipes)
+  const money = canSeeMoney(user)
+  return recipes.flatMap(r => {
+    const info = costs.get(r.id)
+    if (!info) return []
+    const opt: DishOption = {
+      recipeId: info.id, name: info.name, type: info.type, category: info.category, unitLabel: info.unitLabel,
+      costEach: info.costEach, partial: info.partial, allergens: info.allergens,
+      clashDietIds: dishClashes(info.allergens, e.diets).map(d => d.id),
+      fitDietIds: e.diets.filter(d => d.count > 0 && d.allergenKey !== null && !info.allergens.includes(d.allergenKey)).map(d => d.id),
+    }
+    return [money ? opt : redactDishOption(opt)]
+  })
+}
