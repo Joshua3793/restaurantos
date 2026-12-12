@@ -34,7 +34,7 @@ export function useEvent(id: string) {
   }, [id, nonce])
 
   /** Resolves to an error message, or null when it saved. */
-  const send = useCallback(async (method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<string | null> => {
+  const send = useCallback(async (method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<string | null> => {
     pending.current++
     setBusy(true)
     try {

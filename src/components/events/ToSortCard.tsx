@@ -4,7 +4,7 @@
 import type { EventView, Issue } from '@/lib/events/view'
 import { LINK } from './atoms'
 
-const ACTION_LABEL: Record<Issue['action'], string> = { GUESTS: 'Set count', PICK_SWAP: 'Pick swaps', JOB: 'Open', MENU: 'See menu' }
+const ACTION_LABEL: Record<Issue['action'], string> = { GUESTS: 'Set count', PICK_SWAP: 'Pick swaps', JOB: 'Open', SHOP: 'See list', MENU: 'See menu' }
 
 export function ToSortCard({ event, onAction }: { event: EventView; onAction: (issue: Issue) => void }) {
   if (event.issues.length === 0) return null
@@ -17,7 +17,7 @@ export function ToSortCard({ event, onAction }: { event: EventView; onAction: (i
       </div>
       {event.issues.map(i => {
         // A cook can see a job needs attention, but only a Shift Lead can open it to change it.
-        const canAct = i.action === 'JOB' ? event.canEdit : i.action === 'MENU' || event.canEdit
+        const canAct = i.action === 'MENU' || i.action === 'SHOP' || event.canEdit
         return (
           <div key={i.key} className="flex items-start gap-3 px-3.5 md:px-[18px] py-[11px] border-t border-line">
             <div className="flex-1 min-w-0 text-[14px] text-ink [overflow-wrap:anywhere]">

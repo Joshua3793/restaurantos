@@ -19,10 +19,11 @@ import { JobSheet } from './JobSheet'
 import { MenuCard } from './MenuCard'
 import { NotesCard } from './NotesCard'
 import { PrepCard } from './PrepCard'
+import { ShoppingCard } from './ShoppingCard'
 import { ToSortCard } from './ToSortCard'
 import { useEvent } from './use-event'
 
-const JUMPS: Array<[string, string]> = [['menu', 'Menu and cost'], ['prep', 'Prep list'], ['guests', 'Guests'], ['plan', 'Day plan'], ['notes', 'Notes']]
+const JUMPS: Array<[string, string]> = [['menu', 'Menu and cost'], ['prep', 'Prep list'], ['shop', 'Shopping'], ['guests', 'Guests'], ['plan', 'Day plan'], ['notes', 'Notes']]
 const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
 export function EventScreen({ id }: { id: string }) {
@@ -55,7 +56,7 @@ export function EventScreen({ id }: { id: string }) {
   const act = (issue: Issue) => {
     if (issue.action === 'PICK_SWAP' && issue.refId) setAdding({ dietId: issue.refId })
     else if (issue.action === 'JOB' && issue.refId) setOpenJobId(issue.refId)
-    else jumpTo(issue.action === 'GUESTS' ? 'guests' : 'menu')
+    else jumpTo(issue.action === 'GUESTS' ? 'guests' : issue.action === 'SHOP' ? 'shop' : 'menu')
   }
 
   return (
@@ -92,6 +93,7 @@ export function EventScreen({ id }: { id: string }) {
         <div className="flex flex-col gap-4 min-w-0">
           <MenuCard event={event} send={send} onAddDish={courseId => setAdding({ courseId })} />
           <PrepCard event={event} tick={tick} onOpenJob={j => setOpenJobId(j.id)} onAddJob={() => setAddingJob(true)} />
+          <ShoppingCard event={event} send={send} />
         </div>
         <div className="flex flex-col gap-4 min-w-0">
           <div className="hidden lg:block empty:hidden"><ToSortCard event={event} onAction={act} /></div>
