@@ -29,6 +29,8 @@ const eventRow = {
   jobs: [] as unknown[],
   timeline: [],
   notes: [],
+  shopItems: [] as unknown[],
+  createdAt: new Date('2026-12-01T00:00:00Z'),
   revenueCenter: { name: 'KITCHEN', color: 'rose', targetFoodCostPct: 28 },
 }
 const jobRow = (id: string, over: Record<string, unknown> = {}) => ({
@@ -37,7 +39,7 @@ const jobRow = (id: string, over: Record<string, unknown> = {}) => ({
 })
 // Brisket & Eggs (r1) uses 60 ml of Hollandaise (p1) a plate.
 const recipeBook = [
-  { id: 'r1', name: 'Brisket & Eggs', type: 'MENU', isActive: true, revenueCenterId: 'rc1', category: { name: 'Signatures' }, baseYieldQty: 1, menuPrice: null, portionSize: null, portionUnit: null, yieldUnit: 'portion', byproducts: [], prepItems: [], ingredients: [{ linkedRecipeId: 'p1', inventoryItemId: null, qtyBase: 60, unit: 'ml' }] },
+  { id: 'r1', name: 'Brisket & Eggs', type: 'MENU', isActive: true, revenueCenterId: 'rc1', category: { name: 'Signatures' }, baseYieldQty: 1, menuPrice: null, portionSize: null, portionUnit: null, yieldUnit: 'portion', byproducts: [], prepItems: [], ingredients: [{ linkedRecipeId: 'p1', inventoryItemId: null, qtyBase: 60, unit: 'ml' }, { linkedRecipeId: null, inventoryItemId: 'rib', qtyBase: 350, unit: 'g' }] },
   { id: 'p1', name: 'Hollandaise', type: 'PREP', isActive: true, revenueCenterId: null, category: { name: 'Sauces' }, baseYieldQty: 1000, menuPrice: null, portionSize: null, portionUnit: null, yieldUnit: 'ml', byproducts: [], prepItems: [{ shelfLifeDays: 3 }], ingredients: [] },
 ]
 const eventFindUnique = vi.fn(async () => eventRow as typeof eventRow | null)
@@ -51,6 +53,11 @@ const jobCreate = vi.fn(async (a: unknown) => a)
 const jobCreateMany = vi.fn(async (a: unknown) => a)
 const jobDelete = vi.fn(async (a: unknown) => a)
 const noteCreate = vi.fn(async (a: unknown) => a)
+const shopFindFirst = vi.fn()
+const shopUpsert = vi.fn(async (a: unknown) => a)
+const shopUpdate = vi.fn(async (a: unknown) => a)
+const shopDelete = vi.fn(async (a: unknown) => a)
+const shopCreate = vi.fn(async (a: unknown) => a)
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
@@ -63,6 +70,16 @@ vi.mock('@/lib/prisma', () => ({
       aggregate: async () => ({ _max: { sortOrder: 0 } }),
     },
     eventNote: { create: (...a: unknown[]) => noteCreate(...(a as [unknown])) },
+    eventShopItem: {
+      findFirst: (...a: unknown[]) => shopFindFirst(...a), upsert: (...a: unknown[]) => shopUpsert(...(a as [unknown])),
+      update: (...a: unknown[]) => shopUpdate(...(a as [unknown])), delete: (...a: unknown[]) => shopDelete(...(a as [unknown])),
+      create: (...a: unknown[]) => shopCreate(...(a as [unknown])),
+    },
+    inventoryItem: {
+      findMany: async () => [{ id: 'rib', itemName: 'Beef Short Rib, bone-in', baseUnit: 'g', supplierPrices: [{ supplier: { name: 'Cleveland Meats' } }] }],
+      findFirst: async (a: { where: { id: string } }) => (a.where.id === 'rib' ? { id: 'rib' } : null),
+    },
+    invoiceLineItem: { findMany: async () => [] },
     cook: { findFirst: async () => ({ id: 'c1' }) },
     recipe: {
       findMany: async (a: { where: { id?: { in: string[] } } }) => recipeBook.filter(r => !a.where.id || a.where.id.in.includes(r.id)),
@@ -78,6 +95,11 @@ vi.mock('@/lib/rc-scope', () => ({
   isRcInScope: (...a: unknown[]) => isRcInScope(...(a as [])),
   resolveScopedRcIds: async () => null,
   assertRcWritable: async () => {},
+}))
+// Stock and item prices: nothing on the shelf, 2 cents a gram.
+vi.mock('@/lib/count-expected', () => ({ getTheoreticalStockMap: async () => new Map() }))
+vi.mock('@/lib/item-model', () => ({
+  PRICING_SELECT: {}, asChainItem: (r: unknown) => r, pricePerBaseUnit: () => 0.02, eachMeasureOf: () => null, densityOf: () => null,
 }))
 // One recipe that costs $7.90 a portion and contains milk.
 vi.mock('@/lib/recipeCosts', () => ({
@@ -95,6 +117,7 @@ const dietRoute = await import('@/app/api/events/[id]/diets/[dietId]/route')
 const jobsRoute = await import('@/app/api/events/[id]/jobs/route')
 const jobRoute = await import('@/app/api/events/[id]/jobs/[jobId]/route')
 const notesRoute = await import('@/app/api/events/[id]/notes/route')
+const shopRoute = await import('@/app/api/events/[id]/shopping/route')
 
 const req = (body?: unknown) => ({ json: async () => body, url: 'http://x/api/events/e1' }) as unknown as NextRequest
 const ctx = { params: { id: 'e1' } }
@@ -302,6 +325,65 @@ describe('notes and the cook\'s To sort', () => {
     expect(await kinds()).toContain('NOT_COSTED')
     role = 'STAFF'
     expect(await kinds()).not.toContain('NOT_COSTED')
+  })
+})
+
+describe('the shopping list', () => {
+  const shopping = async () => (await (await eventRoute.GET(req(), ctx)).json()).event.shopping
+
+  it('suggests what to buy from the menu, with its cost for a manager', async () => {
+    const s = await shopping()
+    expect(s.lines).toHaveLength(1)
+    expect(s.lines[0]).toMatchObject({ name: 'Beef Short Rib, bone-in', supplier: 'Cleveland Meats', need: 17500, suggested: 17500, status: 'TO_BUY', unit: 'kg' }) // 50 plates × 350 g
+    expect(s.lines[0].about).toBeCloseTo(350, 2)
+    expect(s.total).toBeCloseTo(350, 2)
+  })
+
+  it('gives a cook the list without what it costs', async () => {
+    role = 'STAFF'
+    const s = await shopping()
+    expect(s.lines[0]).toMatchObject({ name: 'Beef Short Rib, bone-in', suggested: 17500, about: null })
+    expect(s.total).toBe(0)
+  })
+
+  it('lets a cook pick a status, signed with their name — and nothing more', async () => {
+    role = 'STAFF'
+    const res = await shopRoute.PUT(req({ inventoryItemId: 'rib', status: 'ARRIVED' }), ctx)
+    expect(res.status).toBe(200)
+    const arg = shopUpsert.mock.calls[0][0] as { where: unknown; create: Record<string, unknown>; update: Record<string, unknown> }
+    expect(arg.where).toEqual({ eventId_inventoryItemId: { eventId: 'e1', inventoryItemId: 'rib' } })
+    expect(arg.create).toMatchObject({ eventId: 'e1', inventoryItemId: 'rib', status: 'ARRIVED', statusByName: 'Sam Lee' })
+    expect(arg.update).toMatchObject({ status: 'ARRIVED', statusByName: 'Sam Lee' })
+    expect(arg.update.statusAt).toBeInstanceOf(Date)
+
+    shopUpsert.mockClear()
+    for (const body of [{ inventoryItemId: 'rib', qtyOverride: 10000 }, { inventoryItemId: 'rib', removed: true }, { inventoryItemId: 'rib', status: 'ORDERED', qtyOverride: 1 }]) {
+      expect((await shopRoute.PUT(req(body), ctx)).status).toBe(403)
+    }
+    expect((await shopRoute.POST(req({ customName: 'Candles' }), ctx)).status).toBe(403)
+    expect(shopUpsert).not.toHaveBeenCalled()
+    expect(shopCreate).not.toHaveBeenCalled()
+  })
+
+  it('lets a Shift Lead change an amount, take a line off and add one by hand', async () => {
+    role = 'LEAD'
+    await shopRoute.PUT(req({ inventoryItemId: 'rib', qtyOverride: 10000 }), ctx)
+    expect((shopUpsert.mock.calls[0][0] as { update: unknown }).update).toEqual({ qtyOverride: 10000 })
+    await shopRoute.PUT(req({ inventoryItemId: 'rib', removed: true }), ctx)
+    expect((shopUpsert.mock.calls[1][0] as { update: unknown }).update).toEqual({ removed: true })
+    const res = await shopRoute.POST(req({ customName: 'Birthday candles', qtyText: '2 packs' }), ctx)
+    expect(res.status).toBe(201)
+    expect(shopCreate).toHaveBeenCalledWith({ data: { eventId: 'e1', customName: 'Birthday candles', qtyText: '2 packs' } })
+  })
+
+  it('removes a hand-typed line outright, and refuses a line from another event or an unknown item', async () => {
+    role = 'LEAD'
+    shopFindFirst.mockResolvedValue({ id: 'm1', inventoryItemId: null })
+    expect((await shopRoute.PUT(req({ rowId: 'm1', removed: true }), ctx)).status).toBe(200)
+    expect(shopDelete).toHaveBeenCalledWith({ where: { id: 'm1' } })
+    shopFindFirst.mockResolvedValue(null)
+    expect((await shopRoute.PUT(req({ rowId: 'elsewhere', status: 'ARRIVED' }), ctx)).status).toBe(404)
+    expect((await shopRoute.PUT(req({ inventoryItemId: 'nope', status: 'ARRIVED' }), ctx)).status).toBe(404)
   })
 })
 
