@@ -1,0 +1,871 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Events — mockup</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#fafaf9; --bg2:#f4f4f5; --paper:#fff;
+  --ink:#09090b; --ink2:#27272a; --ink3:#71717a; --ink4:#a1a1aa;
+  --line:#e4e4e7; --line2:#d4d4d8;
+  --gold:#d97706; --gold2:#b45309; --goldsoft:#fef3c7;
+  --red:#dc2626; --redsoft:#fee2e2; --redtext:#991b1b;
+  --green:#16a34a; --greensoft:#dcfce7; --greentext:#166534;
+  --blue:#2563eb; --bluesoft:#dbeafe; --bluetext:#1e40af;
+  --teal:#0d9488; --tealsoft:#ccfbf1; --tealtext:#0f766e;
+  --mono:"Geist Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:Geist,system-ui,sans-serif;color:var(--ink);font-size:14px;line-height:1.45;letter-spacing:-.005em;background:var(--bg);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px;border-radius:6px}
+[hidden]{display:none!important}
+
+/* ── mockup switcher (not part of the app) ── */
+.mk{position:sticky;top:0;z-index:30;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 16px;background:#27272a;color:#e4e4e7;font:500 11px var(--mono)}
+.mk b{color:#fff;font-weight:600}
+.mk .sw{display:flex;gap:4px;margin-left:auto}
+.mk button{border:1px solid #52525b;background:transparent;color:#e4e4e7;border-radius:99px;padding:5px 12px;font:500 11px var(--mono)}
+.mk button[aria-pressed=true]{background:var(--gold);border-color:var(--gold);color:var(--ink)}
+
+/* ── app frame ── */
+.shell{display:flex;align-items:stretch;min-height:100vh}
+.side{flex:none;width:232px;background:var(--ink);padding:20px 12px;display:flex;flex-direction:column;gap:2px;position:sticky;top:37px;height:calc(100vh - 37px)}
+.brand{color:#fff;font-weight:600;font-size:14.5px;letter-spacing:-.02em;padding:6px 10px 16px}
+.ng{font:400 10px var(--mono);color:var(--ink3);letter-spacing:.08em;padding:14px 10px 6px}
+.nv{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:8px;color:var(--line2);font-size:13.5px;font-weight:500}
+.nv svg{width:15px;height:15px;stroke:var(--ink3);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.nv.act{background:#18181b;color:#fff}.nv.act svg{stroke:var(--gold)}
+.nv .new{margin-left:auto;font:600 9px var(--mono);background:var(--gold);color:var(--ink);padding:2px 6px;border-radius:99px}
+.topbar{display:none}
+.mn{flex:1;min-width:0;padding:28px 32px 56px;max-width:1280px;margin:0 auto}
+
+/* ── type + atoms ── */
+.lb{font:400 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink3)}
+.me{font:400 11px/1.5 var(--mono);color:var(--ink3)}
+.h1{margin:0 0 6px;font-size:36px;line-height:1;font-weight:600;letter-spacing:-.04em;text-wrap:balance}
+.sub{margin:0;font-size:13.5px;color:var(--ink3)}.sub b{color:var(--ink);font-weight:500}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:16px 24px;margin-bottom:22px}
+.crumbs{margin-bottom:10px}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:0 14px;border-radius:9px;border:1px solid var(--line2);background:var(--paper);color:var(--ink2);font-size:13px;font-weight:500}
+.bt:hover{background:var(--bg2)}
+.bt.bk{background:var(--ink);border-color:var(--ink);color:var(--bg)}.bt.bk:hover{background:var(--ink2)}
+.bt.sm{min-height:30px;padding:0 11px;font-size:12.5px}
+.bt svg,.lk svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lk{color:var(--gold2);font-weight:500;font-size:13px;background:none;border:0;padding:0;display:inline-flex;align-items:center;gap:4px}
+.lk:hover{color:#92400e}
+.c{background:var(--paper);border:1px solid var(--line);border-radius:12px}
+.hd{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;padding:13px 18px}
+.hd h2{margin:0;font-size:15px;font-weight:600;letter-spacing:-.015em}
+.sp{flex:1}
+.p{display:inline-block;font:500 10px/1.2 var(--mono);text-transform:uppercase;padding:4px 9px;border-radius:99px;white-space:nowrap}
+.p.r{background:var(--red);color:#fff}.p.s{background:var(--goldsoft);color:var(--gold2)}.p.z{background:var(--bg2);color:#52525b}.p.g{background:var(--greensoft);color:var(--greentext)}.p.b{background:var(--bluesoft);color:var(--bluetext)}
+.tr{color:var(--redtext);font-weight:600}.ta{color:var(--gold2);font-weight:600}.tg{color:var(--greentext);font-weight:600}
+.num{font-variant-numeric:tabular-nums}
+.dot{display:inline-block;width:8px;height:8px;border-radius:99px;margin-right:6px;vertical-align:1px}
+.cafe{background:var(--blue)}.cat{background:var(--teal)}
+
+/* ── events list ── */
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:16px}
+.chip{border:1px solid var(--line2);background:var(--paper);border-radius:99px;padding:6px 13px;font-size:12.5px;font-weight:500;color:var(--ink2)}
+.chip.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.strip{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));overflow:hidden}
+.day{border-left:1px solid var(--line);padding:9px 6px 10px;min-height:92px;min-width:0}
+.day:first-child{border-left:0}
+.day .wd{font:400 10px var(--mono);color:var(--ink3);letter-spacing:.06em}
+.day .dn{font-size:17px;font-weight:600;letter-spacing:-.03em;line-height:1.25}
+.day.today{background:var(--goldsoft)}.day.today .wd{color:var(--gold2);font-weight:600}
+.day.we .dn{color:var(--ink3)}
+.ev{display:block;margin-top:5px;padding:3px 6px;border-radius:5px;font-size:10.5px;font-weight:500;line-height:1.25;color:#fff;overflow-wrap:anywhere}
+.grp{padding:20px 4px 8px}
+.erow{display:grid;grid-template-columns:74px minmax(0,1fr) 120px 148px 170px 16px;align-items:center;gap:6px 18px;padding:14px 18px;border-top:1px solid var(--line);width:100%;text-align:left;background:none;border-left:0;border-right:0;border-bottom:0}
+.erow:first-child{border-top:0}
+.erow:hover{background:var(--bg)}
+.dt{font:500 10.5px/1.25 var(--mono);color:var(--ink3);letter-spacing:.06em}
+.dt b{display:block;font:600 22px/1.05 Geist,sans-serif;letter-spacing:-.04em;color:var(--ink)}
+.t{font-weight:600;font-size:14.5px;line-height:1.3;letter-spacing:-.015em}
+.bar{display:block;height:3px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--ink);border-radius:99px}
+.bar.g i{background:var(--green)}
+.stat{justify-self:end;text-align:right}
+.chev{color:var(--ink4)}
+
+/* ── event page ── */
+.facts{display:grid;grid-template-columns:1.25fr 1fr 1fr 1.15fr 1fr}
+.fact{padding:14px 18px 15px;border-left:1px solid var(--line);min-width:0}
+.fact:first-child{border-left:0}
+.fact .v{font-size:24px;font-weight:600;letter-spacing:-.035em;line-height:1.15;margin-top:5px}
+.fact .n{font-size:12.5px;color:var(--ink3)}
+.meter{position:relative;height:4px;border-radius:99px;background:var(--line);margin-top:9px}
+.meter i{position:absolute;inset:0 auto 0 0;border-radius:99px;background:var(--green)}
+.meter u{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+.jump{display:flex;gap:0 22px;border-bottom:1px solid var(--line);margin:18px 0 16px;overflow-x:auto;scrollbar-width:none}
+.jump a{padding:10px 2px;font-size:13.5px;color:var(--ink3);white-space:nowrap;border-bottom:2px solid transparent;margin-bottom:-1px}
+.jump a:hover{color:var(--ink)}
+.cols{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);gap:16px;align-items:start}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.anchor{scroll-margin-top:56px}
+
+.course{display:flex;align-items:baseline;gap:10px;padding:9px 18px;background:var(--bg);border-top:1px solid var(--line)}
+.course b{font-size:12.5px;font-weight:600}
+.mrow{display:grid;grid-template-columns:minmax(0,1fr) 104px 64px 84px;align-items:center;gap:4px 14px;padding:11px 18px;border-top:1px solid var(--line)}
+.mrow .q,.mrow .e,.mrow .x{font:400 12.5px var(--mono);text-align:right}
+.mrow .x{font-weight:500;color:var(--ink)}
+.mrow .q,.mrow .e{color:var(--ink3)}
+.colhd{display:grid;grid-template-columns:minmax(0,1fr) 104px 64px 84px;gap:14px;padding:0 18px 8px}
+.colhd span{text-align:right}.colhd span:first-child{text-align:left}
+.dish{font-weight:500}
+.dish small{display:block;font:400 11px var(--mono);color:var(--ink3);margin-top:1px}
+.dish .p{margin-left:6px;vertical-align:1px;padding:2px 7px;font-size:9.5px}
+.money{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line);background:var(--bg);border-radius:0 0 11px 11px}
+.money>div{padding:14px 18px;border-left:1px solid var(--line)}
+.money>div:first-child{border-left:0}
+.money .v{font-size:20px;font-weight:600;letter-spacing:-.03em;margin-top:4px}
+
+.dayhd{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;padding:10px 18px;background:var(--bg);border-top:1px solid var(--line)}
+.dayhd b{font-size:13px;font-weight:600}
+.dayhd.now{background:var(--goldsoft);box-shadow:inset 3px 0 0 var(--gold)}
+.job{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:4px 12px;padding:10px 18px;border-top:1px solid var(--line);width:100%;text-align:left;background:none;border-left:0;border-right:0;border-bottom:0}
+.job:hover{background:var(--bg)}
+.tick{width:20px;height:20px;border-radius:99px;border:1.5px solid var(--line2);display:grid;place-items:center}
+.tick svg{width:12px;height:12px;stroke:#fff;fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+.job.done .tick{background:var(--green);border-color:var(--green)}.job.done .tick svg{opacity:1}
+.job.done .jn{color:var(--ink3);text-decoration:line-through;text-decoration-color:var(--line2)}
+.jn{font-weight:500}.jn span{font:400 12px var(--mono);color:var(--ink3);margin-left:8px;text-decoration:none;display:inline-block}
+.job .me{grid-column:2}
+.job .st{grid-row:1/3;grid-column:3}
+.job.done .st .p{display:none}
+
+.kv{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px 12px;padding:2px 18px 16px;font-size:13.5px}
+.kv dt{color:var(--ink3)}.kv dd{margin:0;font-weight:500}
+.row2{display:flex;align-items:flex-start;gap:12px;padding:11px 18px;border-top:1px solid var(--line)}
+.row2 .tx{flex:1;min-width:0}
+.row2 .tx small{display:block;font-size:12.5px;color:var(--ink3);margin-top:1px}
+.sort{border-color:#f0c36d}
+.sort .hd{background:var(--goldsoft);border-radius:11px 11px 0 0}
+.count{display:flex;align-items:baseline;gap:10px;padding:0 18px 14px}
+.count .big{font-size:34px;font-weight:600;letter-spacing:-.04em;line-height:1}
+.diet{width:26px;height:26px;border-radius:8px;background:var(--bg2);display:grid;place-items:center;font:600 12px var(--mono);flex:none}
+.tm{font:500 12px var(--mono);width:62px;flex:none;color:var(--ink2);padding-top:1px}
+.row2.key{background:var(--bg)}
+.shop{display:grid;grid-template-columns:minmax(0,1fr) 104px 66px 138px 22px;align-items:center;gap:4px 14px;padding:11px 18px;border-top:1px solid var(--line)}
+.shop span.n{font:400 12.5px var(--mono);text-align:right;color:var(--ink3)}
+.shop.hdr{border-top:0;padding-top:0;padding-bottom:8px}
+.shop.hdr span{text-align:right}.shop.hdr span:first-child{text-align:left}
+.buy{display:flex;align-items:center;justify-content:flex-end;gap:6px;font:400 12px var(--mono);color:var(--ink3)}
+.buy input{width:50px;min-height:30px;border:1px solid var(--line2);border-radius:7px;padding:0 7px;font:500 12.5px var(--mono);text-align:right;color:var(--ink);background:var(--paper)}
+.buy em{width:30px;text-align:left}
+.buy input.chg{border-color:var(--gold);background:var(--goldsoft)}
+.buy input.free{width:96px;text-align:left}
+.nm{width:100%;min-height:32px;border:1px solid var(--line2);border-radius:7px;padding:0 9px;font:500 14px Geist,sans-serif;color:var(--ink);background:var(--paper)}
+.stc{justify-self:end}
+.sts{appearance:none;-webkit-appearance:none;border:1px solid var(--line2);border-radius:99px;padding:6px 26px 6px 11px;font:500 10px/1.2 var(--mono);text-transform:uppercase;color:var(--ink2);cursor:pointer;background:var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5' fill='none' stroke='%2352525b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center/10px}
+.sts[data-s=ord]{background-color:var(--bluesoft);border-color:var(--bluesoft);color:var(--bluetext)}
+.sts[data-s=arr]{background-color:var(--greensoft);border-color:var(--greensoft);color:var(--greentext)}
+.sts[data-s=shelf]{background-color:var(--bg2);border-color:var(--bg2);color:#52525b}
+.dish small.ctx{color:var(--ink3)}
+.dish small.ctx.nudge{color:var(--gold2);font-weight:500}
+.shop.off .buy{opacity:.45}
+.rm{width:22px;height:22px;border:0;background:none;color:var(--ink4);border-radius:6px;font-size:17px;line-height:1;padding:0}
+.rm:hover{background:var(--redsoft);color:var(--redtext)}
+.foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:12px 18px;border-top:1px solid var(--line);background:var(--bg);border-radius:0 0 11px 11px;font-size:13px;color:var(--ink3)}
+.foot b{color:var(--ink);font-weight:600}
+.note{padding:11px 18px;border-top:1px solid var(--line);font-size:13.5px}
+.wrap{border-style:dashed;background:transparent;padding:16px 18px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
+.wrap p{margin:2px 0 0;color:var(--ink3);font-size:13px;max-width:62ch}
+
+/* ── new event dialog ── */
+.scrim{position:fixed;inset:0;z-index:40;background:rgba(9,9,11,.45);display:grid;place-items:center;padding:16px}
+.dlg{background:var(--paper);border-radius:14px;width:100%;max-width:520px;max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,.28)}
+.dlg h2{margin:0;font-size:20px;font-weight:600;letter-spacing:-.03em}
+.dlg .in{padding:20px 22px 6px}
+.fld{margin-top:16px}
+.fld label,.fld .l{display:block;font-size:13px;font-weight:500;margin-bottom:6px}
+.inp{width:100%;min-height:40px;border:1px solid var(--line2);border-radius:9px;padding:0 12px;font:inherit;background:var(--paper);color:var(--ink)}
+.inp::placeholder{color:var(--ink4)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{border:1px solid var(--line2);background:var(--paper);border-radius:9px;padding:8px 12px;font-size:13px;font-weight:500;color:var(--ink2)}
+.seg button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.dlg .ft{display:flex;justify-content:flex-end;gap:8px;padding:16px 22px 20px}
+.hint{font-size:12.5px;color:var(--ink3);margin:6px 0 0}
+
+/* ── add drawers ── */
+.drw{position:fixed;inset:0;z-index:40;background:rgba(9,9,11,.45);display:flex;justify-content:flex-end}
+.pan{background:var(--paper);width:100%;max-width:480px;height:100%;display:flex;flex-direction:column;box-shadow:-18px 0 50px rgba(0,0,0,.22)}
+.ph{display:flex;align-items:flex-start;gap:12px;padding:20px 22px 14px;border-bottom:1px solid var(--line)}
+.ph h2{margin:0;font-size:20px;font-weight:600;letter-spacing:-.03em}
+.ph p{margin:4px 0 0;font-size:13px;color:var(--ink3)}
+.cls{margin-left:auto;width:32px;height:32px;border-radius:99px;border:0;background:var(--bg2);color:var(--ink3);font-size:19px;line-height:1;flex:none}
+.pb{flex:1;overflow:auto;padding:16px 22px 22px}
+.pb .fld:first-child{margin-top:0}
+.pf{padding:14px 22px 18px;border-top:1px solid var(--line);background:var(--bg);display:flex;align-items:center;gap:14px}
+.pf .sum{flex:1;font-size:12.5px;color:var(--ink3);min-width:0}.pf .sum b{color:var(--ink);display:block;font-size:14.5px;font-weight:600}
+.bt[disabled]{opacity:.4;cursor:not-allowed}
+.srch{position:relative}.srch .inp{padding-left:36px}
+.srch svg{position:absolute;left:12px;top:12px;width:16px;height:16px;stroke:var(--ink3);fill:none;stroke-width:1.8;stroke-linecap:round}
+.res{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:12px}
+.rs{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:11px 14px}
+.rs:first-child{border-top:0}.rs:hover{background:var(--bg)}
+.rt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-weight:600;font-size:14px;letter-spacing:-.01em}
+.rt .p{padding:2px 7px;font-size:9.5px}
+.fit{font-size:12.5px;margin-top:3px}
+.none{padding:18px 14px;color:var(--ink3);font-size:13px}
+.pick{border:1.5px solid var(--ink);border-radius:12px;padding:12px 14px;display:flex;gap:12px;align-items:flex-start}
+.seg button small{display:block;font:400 10px var(--mono);opacity:.7;margin-top:2px;text-transform:uppercase}
+.step{display:inline-flex;align-items:center;border:1px solid var(--line2);border-radius:9px;overflow:hidden}
+.step button{width:40px;height:38px;border:0;background:var(--paper);font-size:18px;color:var(--ink2)}
+.step button:hover{background:var(--bg2)}
+.step span{min-width:46px;text-align:center;font:500 14px var(--mono)}
+.sugg{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sugg button{border:1px dashed var(--line2);background:none;border-radius:99px;padding:4px 10px;font-size:12.5px;color:var(--ink2)}
+.sugg button:hover{border-style:solid;background:var(--bg2)}
+textarea.inp{padding:10px 12px;min-height:72px;resize:vertical;line-height:1.45}
+.flash{animation:fl 1.8s ease-out}
+@keyframes fl{from{background:var(--goldsoft)}to{background:transparent}}
+@media (prefers-reduced-motion:reduce){.flash{animation:none}}
+
+/* ── narrower screens ── */
+@media (max-width:1100px){
+  .cols{grid-template-columns:minmax(0,1fr)}
+  .col{display:contents}
+  .sort{order:-1}
+  .wrap{order:9}
+  .erow{grid-template-columns:64px minmax(0,1fr) 150px 16px}
+  .erow .pr{grid-column:2;grid-row:2}.erow .co{grid-column:3;grid-row:2;justify-self:end;text-align:right}
+  .erow .stat{grid-column:3;grid-row:1}.erow .chev{grid-column:4;grid-row:1/3}
+  .erow .dt{grid-row:1/3}
+}
+@media (max-width:900px){
+  .side{display:none}
+  .topbar{display:flex;align-items:center;justify-content:space-between;background:var(--ink);color:#fff;padding:12px 16px;font-weight:600;letter-spacing:-.02em}
+  .topbar svg{width:20px;height:20px;stroke:#fff;fill:none;stroke-width:1.8;stroke-linecap:round}
+  .shell{display:block}
+  .mn{padding:18px 16px 48px}
+  .h1{font-size:28px}
+  .acts{width:100%}.acts .bt{flex:1}
+  .facts{grid-template-columns:1fr 1fr}
+  .fact{border-left:0;border-top:1px solid var(--line)}
+  .fact:nth-child(even){border-left:1px solid var(--line)}
+  .fact:first-child{grid-column:1/-1;border-top:0}
+  .fact .v{font-size:21px}
+  .strip{grid-template-columns:repeat(14,64px);overflow-x:auto}
+  .jump{position:sticky;top:37px;background:var(--bg);z-index:5;margin-left:-16px;margin-right:-16px;padding:0 16px}
+  .anchor{scroll-margin-top:92px}
+  .erow{grid-template-columns:52px minmax(0,1fr) 16px;padding:13px 14px;gap:6px 12px}
+  .erow .stat{grid-column:2;grid-row:2;justify-self:start;text-align:left}
+  .erow .pr{grid-column:2;grid-row:3}.erow .co{grid-column:2;grid-row:4;justify-self:start;text-align:left}
+  .erow .chev{grid-column:3;grid-row:1/5}.erow .dt{grid-row:1/5;align-self:start}
+  .dt b{font-size:19px}
+  .colhd,.shop.hdr{display:none}
+  .mrow{grid-template-columns:auto auto minmax(0,1fr);padding:11px 14px}
+  .mrow .dish{grid-column:1/-1}
+  .mrow .q,.mrow .e{text-align:left}
+  .hd,.course,.dayhd,.job,.row2,.note,.foot,.count{padding-left:14px;padding-right:14px}
+  .kv{padding-left:14px;padding-right:14px}
+  .money{grid-template-columns:1fr}
+  .money>div{border-left:0;border-top:1px solid var(--line);padding:12px 14px}
+  .money>div:first-child{border-top:0}
+  .shop{grid-template-columns:minmax(0,1fr) auto 22px;padding:11px 14px;gap:6px 10px}
+  .shop .n{display:none}
+  .shop .buy{grid-column:1;grid-row:2;justify-content:flex-start}
+  .shop .stc{grid-column:2;grid-row:1/3}
+  .shop .rm{grid-column:3;grid-row:1/3}
+  .job .st{grid-row:auto;grid-column:2;justify-self:start;margin-top:3px}
+  .two{grid-template-columns:1fr}
+  .drw{align-items:flex-end}
+  .pan{max-width:none;height:auto;max-height:90vh;border-radius:18px 18px 0 0}
+  .scrim{place-items:end center;padding:0}
+  .dlg{border-radius:18px 18px 0 0;max-width:none}
+}
+</style>
+</head>
+<body>
+
+<div class="mk">
+  <span><b>Mockup</b> · Events page · sample data, nothing here is live</span>
+  <div class="sw" role="group" aria-label="Mockup screens">
+    <button type="button" data-go="list" aria-pressed="true">Events list</button>
+    <button type="button" data-go="event" aria-pressed="false">One event</button>
+    <button type="button" data-go="new" aria-pressed="false">New event</button>
+    <button type="button" data-go="dish" aria-pressed="false">Add dish</button>
+    <button type="button" data-go="job" aria-pressed="false">Add job</button>
+  </div>
+</div>
+
+<div class="topbar"><span>Controla OS</span><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></div>
+
+<div class="shell">
+  <aside class="side" aria-label="App menu">
+    <div class="brand">Controla OS</div>
+    <div class="ng">TODAY</div>
+    <a class="nv" href="#"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>The Pass</a>
+    <a class="nv" href="#"><svg viewBox="0 0 24 24"><path d="M6 13.9A4 4 0 0 1 7.4 6a5 5 0 0 1 9.2 0A4 4 0 0 1 18 13.9V21H6z"/><path d="M6 17h12"/></svg>Production</a>
+    <a class="nv act" href="#"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>Events<span class="new">NEW</span></a>
+    <a class="nv" href="#"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/></svg>Count</a>
+    <a class="nv" href="#"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>Food Safety</a>
+    <a class="nv" href="#"><svg viewBox="0 0 24 24"><path d="M10 6h10M10 12h10M10 18h10M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>Station</a>
+    <div class="ng">INBOX</div>
+    <a class="nv" href="#"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>Invoices</a>
+    <div class="ng">LIBRARY</div>
+    <a class="nv" href="#"><svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Inventory</a>
+    <a class="nv" href="#"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M4 21a2 2 0 0 0 2 2h14v-4"/></svg>Recipes</a>
+    <a class="nv" href="#"><svg viewBox="0 0 24 24"><path d="M5 3v7a2 2 0 0 0 4 0V3M7 12v9M17 3c-2 2-3 5-3 8h3zM17 11v10"/></svg>Menu</a>
+  </aside>
+
+  <main class="mn">
+
+    <!-- ═══════════════ EVENTS LIST ═══════════════ -->
+    <section id="v-list">
+      <div class="head">
+        <div>
+          <div class="lb crumbs">Today / Events · All kitchens · Thu 17 Dec 2026</div>
+          <h1 class="h1">Events</h1>
+          <p class="sub"><b>3 events in the next 4 days.</b> One lunch still needs its final guest count, due tomorrow.</p>
+        </div>
+        <div class="acts">
+          <button type="button" class="bt bk" data-go="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New event</button>
+        </div>
+      </div>
+
+      <div class="filters">
+        <button type="button" class="chip on">All kitchens</button>
+        <button type="button" class="chip"><i class="dot cafe"></i>Cafe</button>
+        <button type="button" class="chip"><i class="dot cat"></i>Catering</button>
+        <span class="sp"></span>
+        <button type="button" class="chip on">Coming up</button>
+        <button type="button" class="chip">Past</button>
+      </div>
+
+      <div class="c strip" aria-label="The next two weeks">
+        <div class="day today"><div class="wd">TODAY</div><div class="dn">17</div><span class="ev cat">Dental lunch</span></div>
+        <div class="day"><div class="wd">FRI</div><div class="dn">18</div></div>
+        <div class="day we"><div class="wd">SAT</div><div class="dn">19</div><span class="ev cafe">Morrison</span></div>
+        <div class="day we"><div class="wd">SUN</div><div class="dn">20</div><span class="ev cafe">Wine dinner</span></div>
+        <div class="day"><div class="wd">MON</div><div class="dn">21</div></div>
+        <div class="day"><div class="wd">TUE</div><div class="dn">22</div></div>
+        <div class="day"><div class="wd">WED</div><div class="dn">23</div><span class="ev cat">Realty lunch</span></div>
+        <div class="day"><div class="wd">THU</div><div class="dn">24</div></div>
+        <div class="day"><div class="wd">FRI</div><div class="dn">25</div></div>
+        <div class="day we"><div class="wd">SAT</div><div class="dn">26</div></div>
+        <div class="day we"><div class="wd">SUN</div><div class="dn">27</div></div>
+        <div class="day"><div class="wd">MON</div><div class="dn">28</div></div>
+        <div class="day"><div class="wd">TUE</div><div class="dn">29</div></div>
+        <div class="day"><div class="wd">WED</div><div class="dn">30</div></div>
+      </div>
+
+      <div class="lb grp">This week</div>
+      <div class="c">
+        <button type="button" class="erow" data-go="event">
+          <span class="dt">THU<b>17</b>TODAY</span>
+          <span><span class="t">Northside Dental staff lunch</span><br><span class="me"><i class="dot cat"></i>CATERING · DROP-OFF / PLATTERS · 25 GUESTS · PICK-UP 11:30 AM</span></span>
+          <span class="pr"><span class="me">PREP 6 OF 6</span><span class="bar g"><i style="width:100%"></i></span></span>
+          <span class="co"><span class="num t">$9.40</span> <span class="me">A GUEST</span><br><span class="me tg">26.9% FOOD COST</span></span>
+          <span class="stat"><span class="p g">Ready to go</span></span>
+          <span class="chev">›</span>
+        </button>
+        <button type="button" class="erow" data-go="event">
+          <span class="dt">SAT<b>19</b>DEC</span>
+          <span><span class="t">Morrison holiday party</span><br><span class="me"><i class="dot cafe"></i>CAFE · PRIVATE PARTY · 48 GUESTS · PLATED · 6:00 PM</span></span>
+          <span class="pr"><span class="me">PREP 3 OF 15</span><span class="bar"><i style="width:20%"></i></span></span>
+          <span class="co"><span class="num t">$18.80</span> <span class="me">A GUEST</span><br><span class="me tg">28.9% FOOD COST</span></span>
+          <span class="stat"><span class="p s">3 things to sort</span></span>
+          <span class="chev">›</span>
+        </button>
+        <button type="button" class="erow" data-go="event">
+          <span class="dt">SUN<b>20</b>DEC</span>
+          <span><span class="t">Winter wine dinner</span><br><span class="me"><i class="dot cafe"></i>CAFE · SPECIAL DINNER · 28 OF 32 SEATS SOLD · 5 COURSES · 6:30 PM</span></span>
+          <span class="pr"><span class="me">PREP 0 OF 11</span><span class="bar"><i style="width:0"></i></span></span>
+          <span class="co"><span class="num t">$31.20</span> <span class="me">A GUEST</span><br><span class="me tr">32.8% · OVER TARGET</span></span>
+          <span class="stat"><span class="p z">Prep starts Fri</span></span>
+          <span class="chev">›</span>
+        </button>
+      </div>
+
+      <div class="lb grp">Next week</div>
+      <div class="c">
+        <button type="button" class="erow" data-go="event">
+          <span class="dt">WED<b>23</b>DEC</span>
+          <span><span class="t">Okanagan Realty holiday lunch</span><br><span class="me"><i class="dot cat"></i>CATERING · CATERING ON SITE · ABOUT 80 GUESTS · BUFFET · 12:00 PM</span></span>
+          <span class="pr"><span class="me">PREP 0 OF 9</span><span class="bar"><i style="width:0"></i></span></span>
+          <span class="co"><span class="num t">$11.90</span> <span class="me">A GUEST</span><br><span class="me tg">28.3% FOOD COST</span></span>
+          <span class="stat"><span class="p r">Final count due Fri 18</span></span>
+          <span class="chev">›</span>
+        </button>
+      </div>
+
+      <div class="lb grp">Later</div>
+      <div class="c">
+        <button type="button" class="erow" data-go="event">
+          <span class="dt">THU<b>31</b>DEC</span>
+          <span><span class="t">New Year's Eve tasting menu</span><br><span class="me"><i class="dot cafe"></i>CAFE · SPECIAL DINNER · 60 SEATS · 6 COURSES · 7:00 PM</span></span>
+          <span class="pr"><span class="me">NO PREP LIST YET</span></span>
+          <span class="co"><span class="me ta">2 NOT COSTED</span></span>
+          <span class="stat"><span class="p z">Draft</span></span>
+          <span class="chev">›</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ═══════════════ ONE EVENT ═══════════════ -->
+    <section id="v-event" hidden>
+      <div class="head">
+        <div>
+          <div class="lb crumbs"><button type="button" class="lk" data-go="list" style="font:inherit;letter-spacing:inherit;text-transform:inherit">← Events</button> &nbsp;/&nbsp; Cafe · Private party</div>
+          <h1 class="h1">Morrison holiday party</h1>
+          <p class="sub"><b>2 days to go.</b> <span data-done>3</span> of <span data-jobs>15</span> prep jobs done, and <span data-sort>3</span> things to sort before Saturday.</p>
+        </div>
+        <div class="acts">
+          <button type="button" class="bt"><svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M6 14h12v7H6z"/></svg>Print kitchen sheet</button>
+          <button type="button" class="bt"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>Copy event</button>
+        </div>
+      </div>
+
+      <div class="c facts">
+        <div class="fact"><div class="lb">When</div><div class="v">Sat 19 Dec</div><div class="n">Guests arrive 6:00 pm</div></div>
+        <div class="fact"><div class="lb">Guests</div><div class="v num">48</div><div class="n">Final count in · cooking for 50</div></div>
+        <div class="fact"><div class="lb">Cost a guest</div><div class="v num" data-cpg>$18.80</div><div class="n">They pay $65.00</div></div>
+        <div class="fact"><div class="lb">Food cost</div><div class="v num tg" data-pct>28.9%</div><div class="meter" title="Target 30%"><i data-meter style="width:72.25%"></i><u style="left:75%"></u></div><div class="n" style="margin-top:6px">Target 30.0%</div></div>
+        <div class="fact"><div class="lb">Prep</div><div class="v num"><span data-done>3</span> of <span data-jobs>15</span></div><div class="bar" style="margin-top:9px;height:4px"><i data-bar style="width:20%"></i></div><div class="n" style="margin-top:6px">jobs done</div></div>
+      </div>
+
+      <nav class="jump" aria-label="Jump to a part of this page">
+        <a href="#menu">Menu and cost</a><a href="#prep">Prep list</a><a href="#shop">Shopping</a><a href="#guests">Guests</a><a href="#plan">Day plan</a><a href="#notes">Notes</a><a href="#wrap">After the event</a>
+      </nav>
+
+      <div class="cols">
+        <div class="col">
+
+          <!-- MENU + COST -->
+          <div class="c anchor" id="menu">
+            <div class="hd"><h2>Menu</h2><span class="me">PLATED · 3 COURSES AND CANAPÉS · PICKED FROM RECIPES AND MENU</span><span class="sp"></span><button type="button" class="bt sm" data-open="dish"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add dish</button></div>
+            <div class="colhd lb"><span>Dish</span><span>Makes</span><span>Each</span><span>Total</span></div>
+
+            <div class="course"><b>Canapés</b><span class="me">6:00 PM · 2 OF EACH A GUEST</span></div>
+            <div class="mrow"><div class="dish">Whipped Goats Cheese crostini<span class="p s">Gluten</span></div><span class="q">100 pieces</span><span class="e">$0.85</span><span class="x">$85.00</span></div>
+            <div class="mrow"><div class="dish">Smoked salmon blini<span class="p s">Gluten</span></div><span class="q">100 pieces</span><span class="e">$1.10</span><span class="x">$110.00</span></div>
+
+            <div class="course"><b>Bread</b><span class="me">6:45 PM</span></div>
+            <div class="mrow"><div class="dish">Sourdough, cultured butter<span class="p s">Gluten</span></div><span class="q">50 portions</span><span class="e">$0.60</span><span class="x">$30.00</span></div>
+
+            <div class="course"><b>Starter</b><span class="me">7:00 PM</span></div>
+            <div class="mrow"><div class="dish">Roasted squash soup, brown butter</div><span class="q">50 portions</span><span class="e">$1.90</span><span class="x">$95.00</span></div>
+
+            <div class="course"><b>Main</b><span class="me">7:30 PM</span></div>
+            <div class="mrow"><div class="dish">Braised short rib, celeriac purée, jus<small>45 GUESTS + 1 SPARE</small></div><span class="q">46 portions</span><span class="e">$9.60</span><span class="x">$441.60</span></div>
+            <div class="mrow"><div class="dish">Mushroom Wellington<span class="p g">Vegetarian</span><small>3 GUESTS + 1 SPARE</small></div><span class="q">4 portions</span><span class="e">$5.20</span><span class="x">$20.80</span></div>
+
+            <div class="course"><b>Dessert</b><span class="me">8:15 PM</span></div>
+            <div class="mrow"><div class="dish">Sticky toffee pudding<span class="p s">Gluten</span></div><span class="q">50 portions</span><span class="e">$2.40</span><span class="x">$120.00</span></div>
+
+            <div class="money">
+              <div><div class="lb">Food cost · 50 covers</div><div class="v num" data-fc>$902.40</div><div class="me">PRICES FROM YOUR LATEST INVOICES</div></div>
+              <div><div class="lb">Guests pay · 48 × $65.00</div><div class="v num">$3,120.00</div><div class="me"><span data-cpg>$18.80</span> OF FOOD A GUEST</div></div>
+              <div><div class="lb">Food cost</div><div class="v num tg" data-pct>28.9%</div><div class="me" data-under>$33.60 UNDER THE 30% TARGET</div></div>
+            </div>
+          </div>
+
+          <!-- PREP LADDER -->
+          <div class="c anchor" id="prep">
+            <div class="hd"><h2>Prep list</h2><span class="me">BUILT FROM THE MENU · SCALED TO 50 COVERS</span><span class="sp"></span><span class="me ta"><span data-done>3</span> OF <span data-jobs>15</span> DONE</span><button type="button" class="bt sm" data-open="job"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add job</button></div>
+
+            <div class="dayhd"><b>Wed 16 Dec</b><span class="me">3 DAYS BEFORE</span><span class="sp"></span><span class="me" data-day>2 OF 2</span></div>
+            <button type="button" class="job done"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Veal jus<span>4 L · 2 batches</span></span><span class="st"></span><span class="me">JORDAN R. · KEEPS 5 DAYS</span></button>
+            <button type="button" class="job done"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Sticky toffee sauce<span>2 L</span></span><span class="st"></span><span class="me">MAYA K. · KEEPS 7 DAYS</span></button>
+
+            <div class="dayhd now" data-d="thu"><b>Thu 17 Dec</b><span class="p s">Today</span><span class="me">2 DAYS BEFORE</span><span class="sp"></span><span class="me" data-day>1 OF 4</span></div>
+            <button type="button" class="job done"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Braise short rib<span>16 kg · 46 portions</span></span><span class="st"></span><span class="me">JORDAN R. · KEEPS 4 DAYS</span></button>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Mushroom duxelles<span>1.2 kg</span></span><span class="st"><span class="p b">On the go</span></span><span class="me">MAYA K. · KEEPS 3 DAYS</span></button>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Sourdough dough<span>6 loaves</span></span><span class="st"></span><span class="me">SAM T. · PROOFS OVERNIGHT</span></button>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Whipped Goats Cheese<span>1.5 kg</span></span><span class="st"><span class="p s">No cook yet</span></span><span class="me">KEEPS 3 DAYS</span></button>
+
+            <div class="dayhd" data-d="fri"><b>Fri 18 Dec</b><span class="me">THE DAY BEFORE</span><span class="sp"></span><span class="me" data-day>0 OF 5</span></div>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Roasted squash soup<span>10 L</span></span><span class="st"></span><span class="me">MAYA K. · KEEPS 3 DAYS</span></button>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Celeriac purée<span>5 kg</span></span><span class="st"></span><span class="me">JORDAN R. · KEEPS 2 DAYS</span></button>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Sticky toffee pudding, bake<span>50 portions</span></span><span class="st"><span class="p s" data-dates-warn>Dates not ordered</span></span><span class="me">SAM T. · KEEPS 3 DAYS</span></button>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Portion short rib, reduce jus<span>46 portions</span></span><span class="st"></span><span class="me">JORDAN R.</span></button>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Build Wellingtons<span>4 portions</span></span><span class="st"></span><span class="me">MAYA K. · BAKE ON THE DAY</span></button>
+
+            <div class="dayhd" data-d="sat"><b>Sat 19 Dec</b><span class="me">EVENT DAY · GUESTS AT 6:00 PM</span><span class="sp"></span><span class="me" data-day>0 OF 4</span></div>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Bake sourdough<span>6 loaves</span></span><span class="st"><span class="p z">By 2:00 pm</span></span><span class="me">SAM T.</span></button>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Blini<span>100 pieces</span></span><span class="st"><span class="p z">By 4:30 pm</span></span><span class="me">MAYA K.</span></button>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Brown butter and garnishes<span>for 50</span></span><span class="st"><span class="p z">By 5:00 pm</span></span><span class="me">JORDAN R.</span></button>
+            <button type="button" class="job"><span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span><span class="jn">Crostini, toast and pipe<span>100 pieces</span></span><span class="st"><span class="p z">By 5:30 pm</span></span><span class="me">SAM T.</span></button>
+          </div>
+
+          <!-- SHOPPING -->
+          <div class="c anchor" id="shop">
+            <div class="hd"><h2>Shopping</h2><span class="me">SUGGESTED FROM THE MENU AND THE SHELF · YOURS TO CHANGE</span><span class="sp"></span><button type="button" class="bt sm" data-add><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add item</button></div>
+            <div class="shop hdr lb"><span>Item</span><span>To buy</span><span>About</span><span>Status</span><span></span></div>
+            <div class="shop" data-sug="14" data-price="18.95"><div class="dish">Beef Short Rib, bone-in<small>CLEVELAND MEATS · NEEDS 16 KG · HAVE 2 KG</small><small class="ctx" data-fits="arr">↳ ON AN INVOICE, WED 16 DEC</small></div><span class="buy"><input inputmode="decimal" value="14" aria-label="How much Beef Short Rib, bone-in to buy"><em style="font-style:normal">kg</em></span><span class="n cost"></span><span class="stc"><select class="sts" data-s="arr" aria-label="Status of Beef Short Rib, bone-in"><option value="buy">To buy</option><option value="ord">Ordered</option><option value="arr" selected>Arrived</option><option value="shelf">Enough on shelf</option></select></span><button type="button" class="rm" aria-label="Take Beef Short Rib, bone-in off the list">×</button></div>
+            <div class="shop" data-sug="8" data-price="4.75"><div class="dish">Veal bones<small>CLEVELAND MEATS · NEEDS 8 KG · HAVE NONE</small><small class="ctx" data-fits="arr">↳ ON AN INVOICE, TUE 15 DEC</small></div><span class="buy"><input inputmode="decimal" value="8" aria-label="How much Veal bones to buy"><em style="font-style:normal">kg</em></span><span class="n cost"></span><span class="stc"><select class="sts" data-s="arr" aria-label="Status of Veal bones"><option value="buy">To buy</option><option value="ord">Ordered</option><option value="arr" selected>Arrived</option><option value="shelf">Enough on shelf</option></select></span><button type="button" class="rm" aria-label="Take Veal bones off the list">×</button></div>
+            <div class="shop" data-sug="1" data-price="33.8"><div class="dish">Goats Cheese<small>SYSCO · NEEDS 1.5 KG · HAVE 0.4 KG</small><small class="ctx" data-fits="arr">↳ ON AN INVOICE, WED 16 DEC</small></div><span class="buy"><input inputmode="decimal" value="1" aria-label="How much Goats Cheese to buy"><em style="font-style:normal">case</em></span><span class="n cost"></span><span class="stc"><select class="sts" data-s="arr" aria-label="Status of Goats Cheese"><option value="buy">To buy</option><option value="ord">Ordered</option><option value="arr" selected>Arrived</option><option value="shelf">Enough on shelf</option></select></span><button type="button" class="rm" aria-label="Take Goats Cheese off the list">×</button></div>
+            <div class="shop" data-sug="1.5" data-price="48"><div class="dish">Smoked salmon<small>SYSCO · NEEDS 1.2 KG · HAVE NONE</small><small class="ctx" data-fits="arr">↳ ON AN INVOICE, TODAY</small></div><span class="buy"><input inputmode="decimal" value="1.5" aria-label="How much Smoked salmon to buy"><em style="font-style:normal">kg</em></span><span class="n cost"></span><span class="stc"><select class="sts" data-s="ord" aria-label="Status of Smoked salmon"><option value="buy">To buy</option><option value="ord" selected>Ordered</option><option value="arr">Arrived</option><option value="shelf">Enough on shelf</option></select></span><button type="button" class="rm" aria-label="Take Smoked salmon off the list">×</button></div>
+            <div class="shop" data-sug="5" data-price="3.9"><div class="dish">Celeriac<small>SYSCO · NEEDS 6 KG · HAVE 1 KG</small></div><span class="buy"><input inputmode="decimal" value="5" aria-label="How much Celeriac to buy"><em style="font-style:normal">kg</em></span><span class="n cost"></span><span class="stc"><select class="sts" data-s="ord" aria-label="Status of Celeriac"><option value="buy">To buy</option><option value="ord" selected>Ordered</option><option value="arr">Arrived</option><option value="shelf">Enough on shelf</option></select></span><button type="button" class="rm" aria-label="Take Celeriac off the list">×</button></div>
+            <div class="shop" data-sug="1.5" data-price="14" data-dates><div class="dish">Medjool dates<small>SYSCO · NEEDS 1.2 KG · HAVE NONE</small></div><span class="buy"><input inputmode="decimal" value="1.5" aria-label="How much Medjool dates to buy"><em style="font-style:normal">kg</em></span><span class="n cost"></span><span class="stc"><select class="sts" data-s="buy" aria-label="Status of Medjool dates"><option value="buy" selected>To buy</option><option value="ord">Ordered</option><option value="arr">Arrived</option><option value="shelf">Enough on shelf</option></select></span><button type="button" class="rm" aria-label="Take Medjool dates off the list">×</button></div>
+            <div class="shop" data-sug="0" data-price="4.2"><div class="dish">Whipping cream 35%<small>SYSCO · NEEDS 5 L · HAVE 6 L</small><small class="ctx" data-fits="shelf">↳ THE SHELF COVERS IT</small></div><span class="buy"><input inputmode="decimal" value="0" aria-label="How much Whipping cream 35% to buy"><em style="font-style:normal">L</em></span><span class="n cost"></span><span class="stc"><select class="sts" data-s="shelf" aria-label="Status of Whipping cream 35%"><option value="buy">To buy</option><option value="ord">Ordered</option><option value="arr">Arrived</option><option value="shelf" selected>Enough on shelf</option></select></span><button type="button" class="rm" aria-label="Take Whipping cream 35% off the list">×</button></div>
+            <div class="foot"><span>About <b data-total>$449.60</b> for this event</span><span class="sp"></span><span>The app only hints. You pick every status.</span></div>
+          </div>
+
+          <!-- WRAP-UP -->
+          <div class="c wrap anchor" id="wrap">
+            <div style="flex:1;min-width:220px"><div class="t">After the event</div><p>Opens once service ends on Saturday: how many guests came, what was left over, and what to change next time. A finished event can be copied as the starting point for the next one.</p></div>
+            <span class="p z">Opens Sat 19 Dec</span>
+          </div>
+        </div>
+
+        <div class="col">
+
+          <!-- TO SORT -->
+          <div class="c sort">
+            <div class="hd"><h2>To sort before Saturday</h2><span class="sp"></span><span class="me ta" data-sort>3</span></div>
+            <div class="row2"><div class="tx">2 gluten-free guests, 4 dishes with gluten<small>No swaps picked for the canapés, bread or dessert.</small></div><button type="button" class="lk" data-open="dish" data-mode="gf">Pick swaps</button></div>
+            <div class="row2"><div class="tx">Whipped Goats Cheese has no cook<small>It is on today's list.</small></div><button type="button" class="lk">Assign</button></div>
+            <div class="row2" data-dates-warn><div class="tx">Medjool dates are not ordered<small>The pudding is baked on Friday.</small></div><button type="button" class="lk">Add to order</button></div>
+          </div>
+
+          <!-- DETAILS -->
+          <div class="c">
+            <div class="hd"><h2>Details</h2><span class="sp"></span><button type="button" class="lk">Edit</button></div>
+            <dl class="kv">
+              <dt>Type</dt><dd>Private party</dd>
+              <dt>Kitchen</dt><dd><i class="dot cafe"></i>Cafe</dd>
+              <dt>Where</dt><dd>Back room</dd>
+              <dt>Service</dt><dd>Plated, 3 courses and canapés</dd>
+              <dt>Price</dt><dd class="num">$65.00 a guest</dd>
+              <dt>Contact</dt><dd>Dana Morrison<br><span class="me">250 555 0142</span></dd>
+              <dt>Booked by</dt><dd>Joshua</dd>
+            </dl>
+          </div>
+
+          <!-- GUESTS -->
+          <div class="c anchor" id="guests">
+            <div class="hd"><h2>Guests</h2><span class="sp"></span><span class="p g">Final count in</span></div>
+            <div class="count"><span class="big num">48</span><span class="n" style="color:var(--ink3);font-size:13px">confirmed Tue 15 Dec · first booked for 45</span></div>
+            <div class="row2"><div class="tx">Cooking for 50<small>48 guests and 2 spare plates. Change the count and the menu, cost, prep and shopping all follow.</small></div><button type="button" class="lk">Change</button></div>
+            <div class="row2"><span class="diet">3</span><div class="tx">Vegetarian<small>Mushroom Wellington for the main.</small></div><span class="p g">Covered</span></div>
+            <div class="row2"><span class="diet">2</span><div class="tx">Gluten-free<small>4 dishes on this menu contain gluten.</small></div><span class="p s">Pick swaps</span></div>
+            <div class="row2"><span class="diet">1</span><div class="tx">Tree-nut allergy<small>No dish on this menu contains tree nuts.</small></div><span class="p g">Clear</span></div>
+          </div>
+
+          <!-- DAY PLAN -->
+          <div class="c anchor" id="plan">
+            <div class="hd"><h2>Day plan</h2><span class="me">SAT 19 DEC</span><span class="sp"></span><button type="button" class="lk">Edit</button></div>
+            <div class="row2"><span class="tm">2:00 pm</span><div class="tx">Back room set<small>Tables for 48.</small></div></div>
+            <div class="row2"><span class="tm">5:30 pm</span><div class="tx">Line briefing<small>Allergies and the order of the night.</small></div></div>
+            <div class="row2 key"><span class="tm">6:00 pm</span><div class="tx"><b>Guests arrive</b><small>Canapés out.</small></div></div>
+            <div class="row2"><span class="tm">6:45 pm</span><div class="tx">Seated, bread</div></div>
+            <div class="row2"><span class="tm">7:00 pm</span><div class="tx">Soup</div></div>
+            <div class="row2"><span class="tm">7:30 pm</span><div class="tx">Mains<small>45 short rib, 3 Wellington.</small></div></div>
+            <div class="row2"><span class="tm">8:00 pm</span><div class="tx">Speech<small>Hold dessert until it is over.</small></div></div>
+            <div class="row2"><span class="tm">8:15 pm</span><div class="tx">Dessert<small>The client's cake goes out with it.</small></div></div>
+            <div class="row2"><span class="tm">9:30 pm</span><div class="tx">Room clear</div></div>
+          </div>
+
+          <!-- NOTES -->
+          <div class="c anchor" id="notes">
+            <div class="hd"><h2>Notes</h2><span class="sp"></span><button type="button" class="lk" data-note>Add note</button></div>
+            <div class="note" id="note-new" hidden><textarea class="inp" id="note-t" placeholder="Something the kitchen needs to know for this event" aria-label="New note"></textarea><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px"><button type="button" class="bt sm" data-note>Cancel</button><button type="button" class="bt sm bk" id="note-save">Save note</button></div></div>
+            <div class="note">The client brings their own cake. Plate it and serve it with dessert.<div class="me" style="margin-top:4px">JOSHUA · MON 14 DEC</div></div>
+            <div class="note">Dana asked for the short rib sauce on the side for the head table.<div class="me" style="margin-top:4px">JORDAN R. · WED 16 DEC</div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ═══════════════ NEW EVENT ═══════════════ -->
+<div class="scrim" id="dlg" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-t">
+    <div class="in">
+      <h2 id="dlg-t">New event</h2>
+      <p class="hint">Just the basics here. The menu, prep and the rest are filled in on the event's own page.</p>
+
+      <div class="fld"><label for="f-name">Name</label><input id="f-name" class="inp" placeholder="Morrison holiday party"></div>
+
+      <div class="fld"><span class="l">Type</span>
+        <div class="seg" data-seg>
+          <button type="button" aria-pressed="false">Catering on site</button>
+          <button type="button" aria-pressed="true">Private party</button>
+          <button type="button" aria-pressed="false">Special dinner</button>
+          <button type="button" aria-pressed="false">Drop-off / platters</button>
+        </div>
+      </div>
+
+      <div class="fld two">
+        <div><label for="f-date">Date</label><input id="f-date" class="inp" value="Sat 19 Dec 2026"></div>
+        <div><label for="f-time">Guests arrive</label><input id="f-time" class="inp" value="6:00 pm"></div>
+      </div>
+
+      <div class="fld"><span class="l">Kitchen</span>
+        <div class="seg" data-seg>
+          <button type="button" aria-pressed="true"><i class="dot cafe"></i>Cafe</button>
+          <button type="button" aria-pressed="false"><i class="dot cat"></i>Catering</button>
+        </div>
+      </div>
+
+      <div class="fld two">
+        <div><label for="f-g">Guests expected</label><input id="f-g" class="inp" inputmode="numeric" placeholder="45"></div>
+        <div><label for="f-p">Price a guest</label><input id="f-p" class="inp" inputmode="decimal" placeholder="$65.00"></div>
+      </div>
+
+      <div class="fld"><span class="l">Start from</span>
+        <div class="seg" data-seg>
+          <button type="button" aria-pressed="true">A blank event</button>
+          <button type="button" aria-pressed="false">A past event</button>
+        </div>
+        <p class="hint">A past event brings its menu, prep list and day plan with it, re-scaled to the new guest count.</p>
+      </div>
+    </div>
+    <div class="ft">
+      <button type="button" class="bt" data-go="list">Cancel</button>
+      <button type="button" class="bt bk" data-go="event">Create event</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════ ADD A DISH ═══════════════ -->
+<div class="drw" id="d-dish" hidden>
+  <div class="pan" role="dialog" aria-modal="true" aria-labelledby="dd-t">
+    <div class="ph"><div><h2 id="dd-t">Add a dish</h2><p>Pick from your Menu or your Recipes. The amount and the cost follow the guest count.</p></div><button type="button" class="cls" data-close aria-label="Close">×</button></div>
+    <div class="pb">
+      <div id="dd-find">
+        <div class="srch"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input class="inp" id="dd-q" placeholder="Search dishes and recipes" aria-label="Search dishes and recipes"></div>
+        <div class="seg" data-seg data-k="src" style="margin-top:10px">
+          <button type="button" data-v="all" aria-pressed="true">All</button>
+          <button type="button" data-v="Menu" aria-pressed="false">Menu</button>
+          <button type="button" data-v="Recipes" aria-pressed="false">Recipes</button>
+          <button type="button" data-v="gf" aria-pressed="false">Gluten-free</button>
+        </div>
+        <div class="res" id="dd-res"></div>
+        <button type="button" class="lk" style="margin-top:14px">Not in your recipes? Add a one-off dish</button>
+        <p class="hint">A one-off dish is typed in by hand with its own cost a portion.</p>
+      </div>
+      <div id="dd-set" hidden>
+        <div class="pick"><div style="flex:1;min-width:0"><div class="rt" id="dd-name"></div><div class="me" id="dd-meta" style="margin-top:2px"></div></div><button type="button" class="lk" id="dd-change">Change</button></div>
+        <div class="fld"><span class="l">Course</span>
+          <div class="seg" data-seg data-k="course">
+            <button type="button" data-v="Canapés" aria-pressed="false">Canapés</button>
+            <button type="button" data-v="Bread" aria-pressed="false">Bread</button>
+            <button type="button" data-v="Starter" aria-pressed="false">Starter</button>
+            <button type="button" data-v="Main" aria-pressed="false">Main</button>
+            <button type="button" data-v="Dessert" aria-pressed="false">Dessert</button>
+          </div>
+        </div>
+        <div class="fld"><span class="l">Who is it for</span>
+          <div class="seg" data-seg data-k="for">
+            <button type="button" data-v="all" aria-pressed="true">Everyone<small>50 covers</small></button>
+            <button type="button" data-v="gf" aria-pressed="false">Gluten-free<small>2 guests + 1 spare</small></button>
+            <button type="button" data-v="veg" aria-pressed="false">Vegetarian<small>3 guests + 1 spare</small></button>
+          </div>
+        </div>
+        <div class="fld"><span class="l">How many each</span>
+          <div class="step"><button type="button" data-step="-1" aria-label="One fewer">−</button><span id="dd-p">1</span><button type="button" data-step="1" aria-label="One more">+</button></div>
+        </div>
+        <p class="hint" id="dd-prep" style="margin-top:16px"></p>
+      </div>
+    </div>
+    <div class="pf"><div class="sum" id="dd-sum">Pick a dish to see what it makes and costs.</div><button type="button" class="bt bk" id="dd-add" disabled>Add to menu</button></div>
+  </div>
+</div>
+
+<!-- ═══════════════ ADD A PREP JOB ═══════════════ -->
+<div class="drw" id="d-job" hidden>
+  <div class="pan" role="dialog" aria-modal="true" aria-labelledby="dj-t">
+    <div class="ph"><div><h2 id="dj-t">Add a prep job</h2><p>For anything the menu does not add by itself. It stays on this event's prep list only.</p></div><button type="button" class="cls" data-close aria-label="Close">×</button></div>
+    <div class="pb">
+      <div class="fld"><label for="dj-name">Job</label><input id="dj-name" class="inp" value="Pickled shallots" placeholder="Type a job or pick a prep recipe">
+        <div class="sugg" aria-label="Prep recipes"><button type="button" data-fill="Pickled shallots|1 kg">Pickled shallots</button><button type="button" data-fill="Chive oil|500 ml">Chive oil</button><button type="button" data-fill="Chicken stock|8 L">Chicken stock</button><button type="button" data-fill="Polish the platters|12 platters">Polish the platters</button></div>
+      </div>
+      <div class="fld two">
+        <div><label for="dj-qty">How much</label><input id="dj-qty" class="inp" value="1 kg"></div>
+        <div><label for="dj-by">Done by</label><input id="dj-by" class="inp" placeholder="Any time that day"></div>
+      </div>
+      <div class="fld"><span class="l">Day</span>
+        <div class="seg" data-seg data-k="day">
+          <button type="button" data-v="thu" aria-pressed="false">Thu 17<small>Today</small></button>
+          <button type="button" data-v="fri" aria-pressed="true">Fri 18<small>Day before</small></button>
+          <button type="button" data-v="sat" aria-pressed="false">Sat 19<small>Event day</small></button>
+        </div>
+        <p class="hint">Pickled shallots keep 14 days, so any of these days works.</p>
+      </div>
+      <div class="fld"><span class="l">Cook</span>
+        <div class="seg" data-seg data-k="cook">
+          <button type="button" data-v="Jordan R." aria-pressed="false">Jordan R.</button>
+          <button type="button" data-v="Maya K." aria-pressed="false">Maya K.</button>
+          <button type="button" data-v="Sam T." aria-pressed="true">Sam T.</button>
+          <button type="button" data-v="" aria-pressed="false">No one yet</button>
+        </div>
+      </div>
+    </div>
+    <div class="pf"><div class="sum" id="dj-sum"></div><button type="button" class="bt bk" id="dj-add">Add job</button></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var list=document.getElementById('v-list'),ev=document.getElementById('v-event'),dlg=document.getElementById('dlg');
+  function go(v0){
+    var d=(v0==='dish'||v0==='job')?v0:null,v=d?'event':v0;
+    dlg.hidden = v!=='new';
+    if(v==='list'){list.hidden=false;ev.hidden=true}
+    if(v==='event'){list.hidden=true;ev.hidden=false}
+    if(v==='new'){list.hidden=false;ev.hidden=true}
+    document.querySelectorAll('.mk [data-go]').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.go===v0))});
+    if(v!=='new')window.scrollTo(0,0);
+    try{history.replaceState(null,'','#'+v0)}catch(e){}
+    closeDrw();if(d)openDrw(d);
+  }
+  document.addEventListener('click',function(e){
+    if(extra(e))return;
+    var g=e.target.closest('[data-go]'); if(g){go(g.dataset.go);return}
+    if(e.target===dlg){go('list');return}
+    var s=e.target.closest('[data-seg] button');
+    if(s){s.parentNode.querySelectorAll('button').forEach(function(b){b.setAttribute('aria-pressed',String(b===s))});segChanged(s);return}
+    var rm=e.target.closest('.rm'); if(rm){rm.closest('.shop').remove();shop();return}
+    if(e.target.closest('[data-add]')){addRow();return}
+    var j=e.target.closest('.job'); if(j){j.classList.toggle('done');tally()}
+  });
+  document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;if(document.querySelector('.drw:not([hidden])'))closeDrw();else if(!dlg.hidden)go('list')});
+  function tally(){
+    var jobs=ev.querySelectorAll('.job'),done=ev.querySelectorAll('.job.done').length;
+    ev.querySelectorAll('[data-jobs]').forEach(function(n){n.textContent=jobs.length});
+    ev.querySelectorAll('[data-done]').forEach(function(n){n.textContent=done});
+    ev.querySelector('[data-bar]').style.width=(done/jobs.length*100)+'%';
+    ev.querySelectorAll('.dayhd').forEach(function(h){
+      var n=0,d=0,el=h.nextElementSibling;
+      while(el&&el.classList.contains('job')){n++;if(el.classList.contains('done'))d++;el=el.nextElementSibling}
+      h.querySelector('[data-day]').textContent=d+' OF '+n;
+    });
+  }
+  var OPTS='<option value="buy">To buy</option><option value="ord">Ordered</option><option value="arr">Arrived</option><option value="shelf">Enough on shelf</option>';
+  function money(n){return '$'+n.toLocaleString('en-CA',{minimumFractionDigits:2,maximumFractionDigits:2})}
+  function shop(){
+    var total=0,datesOpen=false;
+    document.querySelectorAll('#shop .shop:not(.hdr)').forEach(function(r){
+      var inp=r.querySelector('.buy input'),q=parseFloat(inp.value)||0,price=parseFloat(r.dataset.price)||0,hand=r.hasAttribute('data-hand');
+      var sel=r.querySelector('.sts'),st=sel.value,off=st==='shelf',ctx=r.querySelector('.ctx');
+      sel.dataset.s=st; r.classList.toggle('off',off);
+      r.querySelector('.cost').textContent=price&&q&&!off?money(q*price):'\u2014';
+      if(!off)total+=q*price;
+      if(!hand)inp.classList.toggle('chg',q!==parseFloat(r.dataset.sug));
+      if(ctx)ctx.classList.toggle('nudge',ctx.dataset.fits!==st);
+      if(r.hasAttribute('data-dates')&&st==='buy')datesOpen=true;
+    });
+    document.querySelector('[data-total]').textContent=money(total);
+    document.querySelectorAll('[data-dates-warn]').forEach(function(n){n.hidden=!datesOpen});
+    document.querySelectorAll('[data-sort]').forEach(function(n){n.textContent=datesOpen?3:2});
+  }
+  function addRow(){
+    var r=document.createElement('div');r.className='shop';r.setAttribute('data-hand','');
+    r.innerHTML='<div class="dish"><input class="nm" placeholder="Item name" aria-label="Item name"><small>ADDED BY HAND</small></div>'
+      +'<span class="buy"><input class="free" placeholder="How much" aria-label="How much to buy"></span><span class="n cost"></span>'
+      +'<span class="stc"><select class="sts" data-s="buy" aria-label="Status">'+OPTS+'</select></span>'
+      +'<button type="button" class="rm" aria-label="Take this item off the list">\u00d7</button>';
+    document.querySelector('#shop .foot').before(r);shop();r.querySelector('.nm').focus();
+  }
+  document.addEventListener('change',function(e){if(e.target.closest('#shop .sts'))shop()});
+  document.addEventListener('input',function(e){if(e.target.closest('#shop .buy'))shop()});
+  shop();
+
+  // ── add drawers ──
+  var DISHES=[
+    {n:'Flourless chocolate cake',src:'Menu',cat:'Dessert',price:2.10,unit:'portion',gf:1,tags:[],prep:'Flourless chocolate cake, bake'},
+    {n:'Polenta crostini, whipped Goats Cheese',src:'Recipes',cat:'Canapés',price:0.80,unit:'piece',gf:1,tags:[],prep:'Polenta, set and cut'},
+    {n:'Beet and Goats Cheese salad',src:'Menu',cat:'Starter',price:3.40,unit:'portion',gf:1,tags:[],prep:'Roast and peel beets'},
+    {n:'Roasted cauliflower steak',src:'Menu',cat:'Main',price:4.80,unit:'portion',gf:1,tags:[['Vegetarian','g']]},
+    {n:'Romesco chicken skewer',src:'Menu',cat:'Canapés',price:1.25,unit:'piece',gf:1,tags:[['Tree nuts','r']],warn:'1 guest has a tree-nut allergy.',prep:'Romesco sauce'},
+    {n:'Mushroom arancini',src:'Recipes',cat:'Canapés',price:0.95,unit:'piece',gf:0,tags:[['Gluten','s']],prep:'Arancini, roll and crumb'},
+    {n:'Lemon tart',src:'Menu',cat:'Dessert',price:1.90,unit:'portion',gf:0,tags:[['Gluten','s']],prep:'Lemon tart, bake'}
+  ];
+  var FOR={all:[50,''],gf:[3,'2 GLUTEN-FREE GUESTS + 1 SPARE'],veg:[4,'3 VEGETARIANS + 1 SPARE']};
+  var TICK='<span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span>';
+  var sel=null,per=1;
+  function $(q){return document.querySelector(q)}
+  function esc(t){var d=document.createElement('div');d.textContent=t;return d.innerHTML}
+  function val(k){var b=$('[data-k="'+k+'"] [aria-pressed=true]');return b?b.dataset.v:null}
+  function setVal(k,v){document.querySelectorAll('[data-k="'+k+'"] button').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.v===v))})}
+  function pills(d){return d.tags.map(function(t){return '<span class="p '+t[1]+'">'+t[0]+'</span>'}).join('')}
+  function closeDrw(){document.querySelectorAll('.drw').forEach(function(n){n.hidden=true})}
+  function openDrw(k,mode){
+    closeDrw();
+    if(k==='dish'){sel=null;per=1;$('#dd-q').value='';setVal('src',mode==='gf'?'gf':'all');setVal('for',mode==='gf'?'gf':'all');ddList();ddShow()}
+    if(k==='job')djSum();
+    $('#d-'+k).hidden=false;
+  }
+  function ddList(){
+    var q=$('#dd-q').value.trim().toLowerCase(),src=val('src'),out='';
+    DISHES.forEach(function(d,i){
+      if(q&&d.n.toLowerCase().indexOf(q)<0)return;
+      if(src==='gf'?!d.gf:(src!=='all'&&d.src!==src))return;
+      var fit=d.warn?'<div class="fit tr">'+d.warn+'</div>':d.gf?'<div class="fit tg">Fits your 2 gluten-free guests.</div>':'';
+      out+='<button type="button" class="rs" data-i="'+i+'"><div class="rt">'+esc(d.n)+pills(d)+'</div><div class="me">'+d.src.toUpperCase()+' · '+d.cat.toUpperCase()+' · '+money(d.price)+' A '+d.unit.toUpperCase()+'</div>'+fit+'</button>';
+    });
+    $('#dd-res').innerHTML=out||'<div class="none">Nothing matches. Try another word, or add a one-off dish.</div>';
+  }
+  function ddShow(){
+    $('#dd-find').hidden=!!sel;$('#dd-set').hidden=!sel;$('#dd-add').disabled=!sel;
+    if(sel){$('#dd-name').innerHTML=esc(sel.n)+pills(sel);$('#dd-meta').textContent=sel.src.toUpperCase()+' · '+money(sel.price)+' A '+sel.unit.toUpperCase();
+      $('#dd-prep').textContent=sel.prep?'Adds a prep job, “'+sel.prep+'”, on Fri 18 Dec. You can move it to another day.':'No prep job comes with this dish. It is made to order.'}
+    ddSum();
+  }
+  function ddSum(){
+    if(!sel){$('#dd-sum').textContent='Pick a dish to see what it makes and costs.';return}
+    $('#dd-p').textContent=per;
+    var n=FOR[val('for')][0]*per,add=n*sel.price,pct=(menuTotal()+add)/3120*100;
+    $('#dd-sum').innerHTML='<b>Makes '+n+' '+sel.unit+'s · adds '+money(add)+'</b>Food cost goes to '+pct.toFixed(1)+'% (target 30.0%)';
+  }
+  function menuTotal(){var t=0;ev.querySelectorAll('.mrow .x').forEach(function(n){t+=parseFloat(n.textContent.replace(/[$,]/g,''))||0});return t}
+  function recalc(){
+    var t=menuTotal(),pct=t/3120*100,u=936-t;
+    function set(q,v){ev.querySelectorAll(q).forEach(function(n){n.textContent=v})}
+    set('[data-fc]',money(t));set('[data-cpg]',money(t/48));set('[data-pct]',pct.toFixed(1)+'%');
+    set('[data-under]',u>=0?money(u)+' UNDER THE 30% TARGET':money(-u)+' OVER THE 30% TARGET');
+    ev.querySelectorAll('[data-pct]').forEach(function(n){n.classList.toggle('tg',u>=0);n.classList.toggle('tr',u<0)});
+    $('[data-meter]').style.width=Math.min(100,pct/40*100)+'%';$('[data-meter]').style.background=u>=0?'':'var(--red)';
+  }
+  function after(head,cls){var el=head.nextElementSibling,last=head;while(el&&el.classList.contains(cls)){last=el;el=el.nextElementSibling}return last}
+  function show(el){closeDrw();el.scrollIntoView({block:'center'});el.classList.add('flash')}
+  function addJob(day,name,qty,meta,pill){
+    var b=document.createElement('button');b.type='button';b.className='job';
+    b.innerHTML=TICK+'<span class="jn">'+esc(name)+'<span>'+esc(qty)+'</span></span><span class="st">'+pill+'</span><span class="me">'+esc(meta)+'</span>';
+    after(ev.querySelector('.dayhd[data-d="'+day+'"]'),'job').after(b);tally();return b;
+  }
+  function addDish(){
+    var f=val('for'),n=FOR[f][0]*per,course=val('course'),hd;
+    ev.querySelectorAll('.course').forEach(function(c){if(c.querySelector('b').textContent===course)hd=c});
+    var r=document.createElement('div');r.className='mrow';
+    r.innerHTML='<div class="dish">'+esc(sel.n)+pills(sel)+(f==='gf'?'<span class="p g">Gluten-free</span>':'')+(FOR[f][1]?'<small>'+FOR[f][1]+'</small>':'')+'</div><span class="q">'+n+' '+sel.unit+'s</span><span class="e">'+money(sel.price)+'</span><span class="x">'+money(n*sel.price)+'</span>';
+    after(hd,'mrow').after(r);recalc();
+    if(sel.prep)addJob('fri',sel.prep,n+' '+sel.unit+'s','ADDED WITH THE DISH','<span class="p s">No cook yet</span>');
+    show(r);
+  }
+  function djSum(){var c=val('cook');$('#dj-sum').innerHTML='<b>'+esc($('#dj-name').value||'New job')+'</b>'+$('[data-k=day] [aria-pressed=true]').firstChild.textContent+' · '+(c||'no cook yet')}
+  function segChanged(b){var k=b.parentNode.dataset.k;if(k==='src')ddList();if(k==='for'||k==='course')ddSum();if(k==='day'||k==='cook')djSum()}
+  function extra(e){
+    var t=e.target;
+    if(t.closest('[data-close]')||t.classList.contains('drw')){closeDrw();return true}
+    var o=t.closest('[data-open]');if(o){openDrw(o.dataset.open,o.dataset.mode);return true}
+    var r=t.closest('.rs');if(r){sel=DISHES[+r.dataset.i];per=1;setVal('course',sel.cat);ddShow();return true}
+    if(t.closest('#dd-change')){sel=null;ddShow();return true}
+    var st=t.closest('[data-step]');if(st){per=Math.max(1,Math.min(6,per+ +st.dataset.step));ddSum();return true}
+    if(t.closest('#dd-add')){if(sel)addDish();return true}
+    var fl=t.closest('[data-fill]');if(fl){var a=fl.dataset.fill.split('|');$('#dj-name').value=a[0];$('#dj-qty').value=a[1];djSum();return true}
+    if(t.closest('#dj-add')){var c=val('cook'),by=$('#dj-by').value.trim();
+      show(addJob(val('day'),$('#dj-name').value.trim()||'New job',$('#dj-qty').value.trim(),(c||'').toUpperCase()+(c?' · ':'')+'ADDED BY HAND',c?(by?'<span class="p z">By '+esc(by)+'</span>':''):'<span class="p s">No cook yet</span>'));return true}
+    if(t.closest('#note-save')){var v=$('#note-t').value.trim();if(v){var n=document.createElement('div');n.className='note flash';n.innerHTML=esc(v)+'<div class="me" style="margin-top:4px">JOSHUA · THU 17 DEC</div>';$('#note-new').after(n);$('#note-t').value=''}$('#note-new').hidden=true;return true}
+    if(t.closest('[data-note]')){var nn=$('#note-new');nn.hidden=!nn.hidden;if(!nn.hidden)$('#note-t').focus();return true}
+    return false;
+  }
+  document.addEventListener('input',function(e){if(e.target.id==='dd-q')ddList();if(e.target.id==='dj-name')djSum()});
+  var h=location.hash.slice(1); if(h==='event'||h==='new'||h==='dish'||h==='job')go(h);
+})();
+</script>
+</body>
+</html>
