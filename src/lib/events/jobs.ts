@@ -105,7 +105,7 @@ export function relLabel(dayOffset: number): string {
 }
 
 export function buildJobViews(
-  raw: RawJob[], needs: NeedsResult | null, recipes: Map<string, JobRecipeInfo>, cookNames: Map<string, string>,
+  raw: RawJob[], needs: Pick<NeedsResult, 'preps' | 'unresolved'> | null, recipes: Map<string, JobRecipeInfo>, cookNames: Map<string, string>,
   eventDate: Date, today: Date,
 ): JobView[] {
   // `needs` null = the menu was not walked (the events list): amounts are unknown,

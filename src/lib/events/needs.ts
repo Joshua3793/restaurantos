@@ -3,7 +3,8 @@
 // the whole menu calls for, in that recipe's own yield unit. Pure: the recipes
 // arrive already loaded (src/lib/events/server.ts → loadNeedRecipes).
 //
-// Raw inventory lines are skipped here — they become the shopping list in stage 3.
+// Raw inventory lines are collected too (`itemLines`), each scaled by its batches —
+// the shopping list (shopping.ts) turns them into amounts in each item's own unit.
 import { portionsPerBatch } from '@/lib/recipe-portions'
 import { canonicalUom, convertQty, sameDimension, unitMeasure } from '@/lib/uom'
 
@@ -28,8 +29,13 @@ export interface PrepNeed {
 
 export type UnresolvedReason = 'UNIT' | 'MISSING' | 'CYCLE'
 
+/** One raw ingredient line the menu calls for, already scaled: `qty` of `unit` of that inventory item. */
+export interface ItemLine { inventoryItemId: string; qty: number; unit: string; fromDishId: string }
+
 export interface NeedsResult {
   preps: PrepNeed[]
+  /** Raw inventory lines reached anywhere in the menu — not yet converted or added up. */
+  itemLines: ItemLine[]
   /** What could not be worked out — reported, never guessed at and never dropped silently. */
   unresolved: Array<{ recipeId: string; fromDishId: string; reason: UnresolvedReason }>
 }
@@ -69,6 +75,7 @@ export function prepNeeds(
 ): NeedsResult {
   const totals = new Map<string, PrepNeed>() // insertion order = first met
   const unresolved: NeedsResult['unresolved'] = []
+  const itemLines: ItemLine[] = []
   const flagged = new Set<string>()
 
   const add = (recipeId: string, qty: number, dishId: string) => {
@@ -86,7 +93,10 @@ export function prepNeeds(
 
   const walk = (r: NeedRecipe, batches: number, dishId: string, path: Set<string>) => {
     for (const line of r.lines) {
-      if (!line.linkedRecipeId) continue
+      if (!line.linkedRecipeId) {
+        if (line.inventoryItemId) itemLines.push({ inventoryItemId: line.inventoryItemId, qty: line.qty * batches, unit: line.unit, fromDishId: dishId })
+        continue
+      }
       const p = recipes.get(line.linkedRecipeId)
       if (!p) { flag(line.linkedRecipeId, dishId, 'MISSING'); continue }
       if (path.has(p.id)) { flag(p.id, dishId, 'CYCLE'); continue }
@@ -110,5 +120,5 @@ export function prepNeeds(
     walk(r, batches, d.id, new Set([r.id]))
   }
 
-  return { preps: [...totals.values()], unresolved }
+  return { preps: [...totals.values()], itemLines, unresolved }
 }
