@@ -429,7 +429,7 @@ describe('copying an event', () => {
     const res = await copyRoute.POST(req({ name: 'Chen anniversary', eventDate: '2027-02-14', expectedGuests: 30 }), ctx)
     expect(res.status).toBe(201)
     expect(await res.json()).toEqual({ id: 'new1' })
-    const { data } = eventCreate.mock.calls[0][0] as { data: Record<string, any> }
+    const { data } = eventCreate.mock.calls[0][0] as { data: Record<string, unknown> & { eventDate: Date; courses: { create: unknown }; jobs: { create: unknown } } }
     expect(data).toMatchObject({ name: 'Chen anniversary', status: 'DRAFT', revenueCenterId: 'rc1', expectedGuests: 30, copiedFromId: 'e1', createdByName: 'Sam Lee', pricePerGuest: 65 })
     expect(data.eventDate.toISOString()).toBe('2027-02-14T00:00:00.000Z')
     expect(data).not.toHaveProperty('confirmedGuests')
