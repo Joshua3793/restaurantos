@@ -10,8 +10,9 @@ import { dayPlan, type PlanLine, type RawTimelineItem } from './dayplan'
 import { eventIssues, eventSummary, sortTitle, type Issue } from './issues'
 import { buildJobViews, daySections, prepProgress, type DaySection, type JobRecipeInfo, type JobView, type RawJob } from './jobs'
 import { prepNeeds, type NeedRecipe, type NeedsResult } from './needs'
+import { buildShopping, type RawShopRow, type ShopItemInfo, type ShopLine, type Shopping } from './shopping'
 
-export type { MoneyBlock, DietCheck, DaySection, JobView, PlanLine, Issue }
+export type { MoneyBlock, DietCheck, DaySection, JobView, PlanLine, Issue, Shopping, ShopLine }
 
 /** What the costing path knows about one recipe (src/lib/events/server.ts → costRecipes). */
 export interface RecipeCostInfo {
@@ -41,6 +42,8 @@ export interface RawEvent {
   eventDate: Date; arriveMinutes: number | null; place: string | null; serviceStyle: string | null
   expectedGuests: number; confirmedGuests: number | null; finalCountDue: Date | null; spareCovers: number
   pricePerGuest: number | null; contactName: string | null; contactPhone: string | null; createdByName: string
+  /** The after-the-event write-up. */
+  actualGuests?: number | null; leftoverNote?: string | null; changeNote?: string | null; wrappedAt?: Date | null
   courses: RawCourse[]; dishes: RawDish[]; diets: RawDiet[]
 }
 
@@ -77,6 +80,10 @@ export interface EventView {
   /** Prep recipes whose amount could not be worked out (a unit the app cannot convert). */
   unresolvedPrep: number
   dayPlan: PlanLine[]; notes: RawNote[]
+  /** The shopping list: the app's suggestion merged with the chef's decisions. */
+  shopping: Shopping
+  /** After the event: opens on the event day (never for a cancelled event). */
+  wrap: { open: boolean; actualGuests: number | null; leftoverNote: string | null; changeNote: string | null; wrappedAt: string | null }
   /** "To sort": what still needs attention, most pressing first. */
   issues: Issue[]; sortTitle: string; summary: { lead: string; rest: string }
   canEdit: boolean; canSeeMoney: boolean
@@ -93,6 +100,10 @@ export interface EventExtras {
   cookNames: Map<string, string>
   timeline: RawTimelineItem[]
   notes: RawNote[]
+  /** What the app knows about each inventory item the menu calls for; absent where shopping is not worked out. */
+  shopItems?: Map<string, ShopItemInfo>
+  /** The chef's shopping decisions. */
+  shopRows?: RawShopRow[]
 }
 
 export const NO_EXTRAS: EventExtras = { jobs: [], needRecipes: new Map(), jobRecipes: new Map(), cookNames: new Map(), timeline: [], notes: [] }
@@ -194,13 +205,14 @@ export function buildEventView(
   const needs = prepNeeds(dishes.map(d => ({ id: d.id, recipeId: d.recipeId, makes: d.makes })), extras.needRecipes)
   const jobs = buildJobViews(extras.jobs, needs, extras.jobRecipes, extras.cookNames, raw.eventDate, today)
   const prep = prepProgress(jobs)
+  const shopping = buildShopping(needs.itemLines, extras.shopItems ?? new Map(), extras.shopRows ?? [])
   const status = asStatus(raw.status)
   const left = daysToGo(raw.eventDate, today)
   // A cook's payload carries no money, so it must carry no money ISSUE either.
   const issues = eventIssues({
     status, eventDate: dayKey(raw.eventDate), confirmedGuests: raw.confirmedGuests,
     finalCountDue: raw.finalCountDue ? dayKey(raw.finalCountDue) : null,
-    courses, diets, jobs, money: perms.canSeeMoney ? m : null,
+    courses, diets, jobs, money: perms.canSeeMoney ? m : null, shopping,
   }, today)
 
   return {
@@ -217,6 +229,12 @@ export function buildEventView(
     unresolvedPrep: needs.unresolved.filter(u => u.reason === 'UNIT').length,
     dayPlan: dayPlan({ type: asType(raw.type), arriveMinutes: raw.arriveMinutes, courses, timeline: extras.timeline }),
     notes: extras.notes,
+    shopping,
+    wrap: {
+      open: left <= 0 && status !== 'CANCELLED',
+      actualGuests: raw.actualGuests ?? null, leftoverNote: raw.leftoverNote ?? null, changeNote: raw.changeNote ?? null,
+      wrappedAt: raw.wrappedAt ? raw.wrappedAt.toISOString() : null,
+    },
     issues, sortTitle: sortTitle(dayKey(raw.eventDate), left),
     summary: eventSummary({ status, daysToGo: left, prep, issues: issues.length, dishCount: dishes.length }),
     canEdit: perms.canEdit, canSeeMoney: perms.canSeeMoney,

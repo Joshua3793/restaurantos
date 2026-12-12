@@ -66,7 +66,7 @@ describe('what a menu needs prepped', () => {
 
   it('ignores one-off dishes, zero amounts and dishes whose recipe is gone', () => {
     expect(prepNeeds([{ id: 'x', recipeId: null, makes: 50 }, { id: 'y', recipeId: 'benny', makes: 0 }, { id: 'z', recipeId: 'deleted', makes: 5 }], book))
-      .toEqual({ preps: [], unresolved: [{ recipeId: 'deleted', fromDishId: 'z', reason: 'MISSING' }] })
+      .toEqual({ preps: [], itemLines: [], unresolved: [{ recipeId: 'deleted', fromDishId: 'z', reason: 'MISSING' }] })
   })
 
   it('falls back to the base yield for servings', () => {

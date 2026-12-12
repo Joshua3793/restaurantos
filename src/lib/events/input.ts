@@ -4,6 +4,7 @@
 import { ALLERGENS } from '@/lib/allergens'
 import { parseDay } from './dates'
 import { isEventStatus, isEventType, type EventStatus, type EventType } from './types'
+import { SHOP_STATUSES, type ShopStatus } from './shopping'
 
 export type Parsed<T> = { ok: true; data: T } | { ok: false; error: string }
 type Body = Record<string, unknown>
@@ -353,4 +354,112 @@ export function parseTimelineInput(b: Body, mode: 'create' | 'patch'): Parsed<Ti
 export function parseNoteInput(b: Body): Parsed<{ body: string }> {
   const v = text(b.body, 1000)
   return v === undefined ? fail('Write the note first') : { ok: true, data: { body: v } }
+}
+
+// ── stage 3: shopping ────────────────────────────────────────────────────────
+
+export type ShopWrite = Partial<{
+  inventoryItemId: string; rowId: string; status: ShopStatus; qtyOverride: number | null
+  removed: boolean; customName: string; qtyText: string | null
+}>
+
+/** A change to one shopping line, named by its inventory item (a suggested line) or its row (a hand-typed one). */
+export function parseShopInput(b: Body): Parsed<ShopWrite> {
+  const d: ShopWrite = {}
+  const itemId = idOf(b.inventoryItemId)
+  const rowId = idOf(b.rowId)
+  if ((itemId ? 1 : 0) + (rowId ? 1 : 0) !== 1) return fail('Pick a line')
+  if (itemId) d.inventoryItemId = itemId
+  if (rowId) d.rowId = rowId
+  if (has(b, 'status')) {
+    if (typeof b.status !== 'string' || !(SHOP_STATUSES as readonly string[]).includes(b.status)) return fail('Pick a status')
+    d.status = b.status as ShopStatus
+  }
+  if (has(b, 'qtyOverride')) {
+    if (b.qtyOverride === null) d.qtyOverride = null
+    else {
+      const v = numIn(b.qtyOverride, 0, 100_000_000)
+      if (v === undefined) return fail('The amount must be a number')
+      d.qtyOverride = v
+    }
+  }
+  if (has(b, 'removed')) {
+    if (typeof b.removed !== 'boolean') return fail('Could not save that')
+    d.removed = b.removed
+  }
+  if (has(b, 'customName')) {
+    const v = text(b.customName, 120)
+    if (v === undefined) return fail('Give the item a name')
+    d.customName = v
+  }
+  if (has(b, 'qtyText')) {
+    const v = optText(b.qtyText, 60)
+    if (v === undefined) return fail('That is too long')
+    d.qtyText = v
+  }
+  return { ok: true, data: d }
+}
+
+/** Exactly a status pick on one line — the one shopping change a cook may make. */
+export function isStatusOnly(d: ShopWrite): boolean {
+  const keys = Object.keys(d).filter(k => k !== 'inventoryItemId' && k !== 'rowId')
+  return keys.length === 1 && keys[0] === 'status'
+}
+
+/** A line the chef types in by hand. */
+export function parseShopCreate(b: Body): Parsed<{ customName: string; qtyText?: string | null }> {
+  const name = text(b.customName, 120)
+  if (name === undefined) return fail('Give the item a name')
+  const d: { customName: string; qtyText?: string | null } = { customName: name }
+  if (has(b, 'qtyText')) {
+    const v = optText(b.qtyText, 60)
+    if (v === undefined) return fail('That is too long')
+    d.qtyText = v
+  }
+  return { ok: true, data: d }
+}
+
+// ── stage 4: copy an event; the after-the-event write-up ────────────────────
+
+export function parseCopyInput(b: Body): Parsed<{ name?: string; eventDate: Date; expectedGuests?: number }> {
+  const eventDate = parseDay(b.eventDate)
+  if (!eventDate) return fail('Pick a date')
+  const d: { name?: string; eventDate: Date; expectedGuests?: number } = { eventDate }
+  if (has(b, 'name') && b.name !== null && String(b.name).trim() !== '') {
+    const v = text(b.name, 120)
+    if (v === undefined) return fail('Give the event a name')
+    d.name = v
+  }
+  if (has(b, 'expectedGuests') && b.expectedGuests !== null && b.expectedGuests !== '') {
+    const v = intIn(b.expectedGuests, 0, 5000)
+    if (v === undefined) return fail(GUESTS)
+    d.expectedGuests = v
+  }
+  return { ok: true, data: d }
+}
+
+export type WrapWrite = Partial<{ actualGuests: number | null; leftoverNote: string | null; changeNote: string | null; done: boolean }>
+
+export function parseWrapInput(b: Body): Parsed<WrapWrite> {
+  const d: WrapWrite = {}
+  if (has(b, 'actualGuests')) {
+    if (b.actualGuests === null || b.actualGuests === '') d.actualGuests = null
+    else {
+      const v = intIn(b.actualGuests, 0, 5000)
+      if (v === undefined) return fail(GUESTS)
+      d.actualGuests = v
+    }
+  }
+  for (const k of ['leftoverNote', 'changeNote'] as const) {
+    if (has(b, k)) {
+      const v = optText(b[k], 1000)
+      if (v === undefined) return fail('That is too long')
+      d[k] = v
+    }
+  }
+  if (has(b, 'done')) {
+    if (typeof b.done !== 'boolean') return fail('Could not save that')
+    d.done = b.done
+  }
+  return { ok: true, data: d }
 }

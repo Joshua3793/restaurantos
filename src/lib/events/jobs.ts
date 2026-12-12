@@ -75,9 +75,14 @@ export interface DaySection {
   jobs: JobView[]
 }
 
-/** Something that keeps a day or less is made on the day; everything else the day before. */
-export function defaultDayOffset(shelfLifeDays: number | null): number {
-  return shelfLifeDays !== null && shelfLifeDays <= 1 ? 0 : -1
+/**
+ * Something that keeps a day or less is made on the day; everything else the day
+ * before. Given how many days are left, the default never lands on a day that has
+ * already gone — an event that is today gets its prep today, not "yesterday".
+ */
+export function defaultDayOffset(shelfLifeDays: number | null, daysToGo?: number): number {
+  const base = shelfLifeDays !== null && shelfLifeDays <= 1 ? 0 : -1
+  return daysToGo !== undefined && daysToGo >= 0 ? Math.max(base, -daysToGo) || 0 : base // `|| 0` turns -0 into 0
 }
 
 /** Prep recipes the menu needs that have no job yet. */
@@ -105,7 +110,7 @@ export function relLabel(dayOffset: number): string {
 }
 
 export function buildJobViews(
-  raw: RawJob[], needs: NeedsResult | null, recipes: Map<string, JobRecipeInfo>, cookNames: Map<string, string>,
+  raw: RawJob[], needs: Pick<NeedsResult, 'preps' | 'unresolved'> | null, recipes: Map<string, JobRecipeInfo>, cookNames: Map<string, string>,
   eventDate: Date, today: Date,
 ): JobView[] {
   // `needs` null = the menu was not walked (the events list): amounts are unknown,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseEventInput, parseCourseInput, parseDishInput, parseDietInput, parseJobInput, parseTimelineInput, parseNoteInput, isTickOnly } from '../events/input'
+import { parseEventInput, parseCourseInput, parseDishInput, parseDietInput, parseJobInput, parseTimelineInput, parseNoteInput, isTickOnly, parseShopInput, parseShopCreate, isStatusOnly } from '../events/input'
 import { dayKey } from '../events/dates'
 
 const ok = { name: ' Morrison holiday party ', type: 'PRIVATE_PARTY', eventDate: '2026-12-19', revenueCenterId: 'rc1', expectedGuests: 45, pricePerGuest: 65, arriveMinutes: 1080 }
@@ -123,3 +123,30 @@ describe('prep job, day plan and note input', () => {
   })
 })
 
+describe('shopping input', () => {
+  it('reads a status pick, and knows it from anything more', () => {
+    const p = parseShopInput({ inventoryItemId: 'rib', status: 'ORDERED' })
+    expect(p).toEqual({ ok: true, data: { inventoryItemId: 'rib', status: 'ORDERED' } })
+    expect(p.ok && isStatusOnly(p.data)).toBe(true)
+    expect(isStatusOnly({ rowId: 'r1', status: 'ARRIVED' })).toBe(true)
+    expect(isStatusOnly({ inventoryItemId: 'rib', status: 'ORDERED', qtyOverride: 5 })).toBe(false)
+    expect(isStatusOnly({ inventoryItemId: 'rib', removed: true })).toBe(false)
+    expect(isStatusOnly({ inventoryItemId: 'rib' })).toBe(false)
+  })
+
+  it('reads an amount, a reset and a removal', () => {
+    expect(parseShopInput({ inventoryItemId: 'rib', qtyOverride: '10000' })).toEqual({ ok: true, data: { inventoryItemId: 'rib', qtyOverride: 10000 } })
+    expect(parseShopInput({ inventoryItemId: 'rib', qtyOverride: null })).toEqual({ ok: true, data: { inventoryItemId: 'rib', qtyOverride: null } })
+    expect(parseShopInput({ rowId: 'r1', removed: true })).toEqual({ ok: true, data: { rowId: 'r1', removed: true } })
+    expect(parseShopInput({ rowId: 'r1', customName: ' Candles ', qtyText: '2 packs' })).toEqual({ ok: true, data: { rowId: 'r1', customName: 'Candles', qtyText: '2 packs' } })
+  })
+
+  it('rejects what it cannot use', () => {
+    expect(parseShopInput({ status: 'ORDERED' })).toEqual({ ok: false, error: 'Pick a line' })
+    expect(parseShopInput({ inventoryItemId: 'a', rowId: 'b', status: 'ORDERED' })).toEqual({ ok: false, error: 'Pick a line' })
+    expect(parseShopInput({ inventoryItemId: 'rib', status: 'BOUGHT' })).toEqual({ ok: false, error: 'Pick a status' })
+    expect(parseShopInput({ inventoryItemId: 'rib', qtyOverride: -1 })).toEqual({ ok: false, error: 'The amount must be a number' })
+    expect(parseShopCreate({ customName: ' Birthday candles ', qtyText: '2 packs' })).toEqual({ ok: true, data: { customName: 'Birthday candles', qtyText: '2 packs' } })
+    expect(parseShopCreate({ customName: ' ' })).toEqual({ ok: false, error: 'Give the item a name' })
+  })
+})

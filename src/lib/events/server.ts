@@ -4,15 +4,20 @@ import type { Prisma, User } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { atLeast } from '@/lib/roles'
 import { isRcInScope, resolveScopedRcIds, assertRcWritable } from '@/lib/rc-scope'
-import { PRICING_SELECT } from '@/lib/item-model'
+import { PRICING_SELECT, densityOf, eachMeasureOf } from '@/lib/item-model'
+import { lastCost } from '@/lib/cost-basis'
+import { getTheoreticalStockMap } from '@/lib/count-expected'
+import { displayDayKey } from '@/lib/prep-day'
 import {
   BYPRODUCT_COST_INCLUDE, computeRecipeCost, costContext, dishServingCost, prefetchRecipes, resolveLinkedRecipes, unionAllergens,
 } from '@/lib/recipeCosts'
 import { notFound } from '@/lib/checklists/edit-server'
-import { todayMarker } from './dates'
+import { addDays, daysToGo, todayMarker } from './dates'
 import { defaultDayOffset, missingMenuJobs, type JobRecipeInfo, type RawJob } from './jobs'
 import type { NeedRecipe } from './needs'
+import { SHOP_STATUSES, type RawShopRow, type ShopItemInfo, type ShopStatus } from './shopping'
 import { dishClashes } from './diets'
+import { buildCopy } from './copy'
 import { redactDishOption, redactEventView, redactListRow } from './redact'
 import {
   buildEventView, buildListRow, dishRecipeIds, menuNeeds,
@@ -108,6 +113,7 @@ const EVENT_ROW = {
   jobs: JOB_ROW,
   timeline: { orderBy: [{ timeMinutes: 'asc' as const }, { sortOrder: 'asc' as const }] },
   notes: { orderBy: { createdAt: 'desc' as const } },
+  shopItems: true,
   revenueCenter: { select: { name: true, color: true, targetFoodCostPct: true } },
 } satisfies Prisma.EventInclude
 
@@ -121,6 +127,7 @@ function toRaw(e: EventRow): RawEvent {
     eventDate: e.eventDate, arriveMinutes: e.arriveMinutes, place: e.place, serviceStyle: e.serviceStyle,
     expectedGuests: e.expectedGuests, confirmedGuests: e.confirmedGuests, finalCountDue: e.finalCountDue, spareCovers: e.spareCovers,
     pricePerGuest: numOrNull(e.pricePerGuest), contactName: e.contactName, contactPhone: e.contactPhone, createdByName: e.createdByName,
+    actualGuests: e.actualGuests, leftoverNote: e.leftoverNote, changeNote: e.changeNote, wrappedAt: e.wrappedAt,
     courses: e.courses.map(c => ({ id: c.id, name: c.name, timeMinutes: c.timeMinutes, sortOrder: c.sortOrder })),
     dishes: e.dishes.map(d => ({
       id: d.id, courseId: d.courseId, sortOrder: d.sortOrder, name: d.name, recipeId: d.recipeId,
@@ -145,8 +152,17 @@ const toRawJob = (j: JobRow): RawJob => ({
   done: j.done, doneAt: j.doneAt ? j.doneAt.toISOString() : null, doneByName: j.doneByName, sortOrder: j.sortOrder,
 })
 
-function toExtras(e: EventRow, jobs: JobRow[], needRecipes: Map<string, NeedRecipe>, jobRecipes: Map<string, JobRecipeInfo>): EventExtras {
+const toShopRow = (r: EventRow['shopItems'][number]): RawShopRow => ({
+  id: r.id, inventoryItemId: r.inventoryItemId, customName: r.customName, qtyOverride: numOrNull(r.qtyOverride), qtyText: r.qtyText,
+  status: (SHOP_STATUSES as readonly string[]).includes(r.status) ? (r.status as ShopStatus) : 'TO_BUY', removed: r.removed,
+})
+
+function toExtras(
+  e: EventRow, jobs: JobRow[], needRecipes: Map<string, NeedRecipe>, jobRecipes: Map<string, JobRecipeInfo>,
+  shopItems?: Map<string, ShopItemInfo>,
+): EventExtras {
   return {
+    shopItems, shopRows: e.shopItems.map(toShopRow),
     jobs: jobs.map(toRawJob),
     needRecipes, jobRecipes,
     cookNames: new Map(jobs.flatMap(j => (j.cookId && j.cook ? [[j.cookId, j.cook.name] as [string, string]] : []))),
@@ -203,18 +219,65 @@ export async function loadJobRecipes(recipeIds: string[]): Promise<Map<string, J
  * double call harmless — and it never deletes: a job the menu stops needing is
  * kept and shown as "No longer needed", so a tick or a cook is never lost.
  */
-export async function ensureMenuJobs(eventId: string, missing: string[], recipes: Map<string, JobRecipeInfo>, startAt: number): Promise<number> {
+export async function ensureMenuJobs(eventId: string, missing: string[], recipes: Map<string, JobRecipeInfo>, startAt: number, daysToGo?: number): Promise<number> {
   if (missing.length === 0) return 0
   await prisma.eventJob.createMany({
     data: missing.map((recipeId, i) => ({
       eventId, source: 'MENU', recipeId,
       name: recipes.get(recipeId)?.name ?? 'Prep',
-      dayOffset: defaultDayOffset(recipes.get(recipeId)?.shelfLifeDays ?? null),
+      dayOffset: defaultDayOffset(recipes.get(recipeId)?.shelfLifeDays ?? null, daysToGo),
       sortOrder: startAt + i,
     })),
     skipDuplicates: true,
   })
   return missing.length
+}
+
+/**
+ * What the app knows about the inventory items a shopping list names: unit and
+ * bridges (to convert recipe lines), the last price, the primary supplier, the
+ * expected stock in this kitchen, and the latest invoice that carried the item
+ * between `since` and `until`. All of it is CONTEXT for the chef — none of it
+ * ever changes a shopping status.
+ */
+export async function loadShopItems(itemIds: string[], rcId: string, since: Date, until: Date): Promise<Map<string, ShopItemInfo>> {
+  const ids = [...new Set(itemIds)]
+  const out = new Map<string, ShopItemInfo>()
+  if (ids.length === 0) return out
+  const [items, stock, invoiced] = await Promise.all([
+    prisma.inventoryItem.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true, itemName: true, ...PRICING_SELECT,
+        supplierPrices: { where: { isPrimary: true }, select: { supplier: { select: { name: true } } }, take: 1 },
+      },
+    }),
+    // Expected stock is a convenience here: if it cannot be worked out, the list still loads.
+    getTheoreticalStockMap(rcId, ids).catch(() => new Map<string, number>()),
+    prisma.invoiceLineItem.findMany({
+      where: { inventoryItemId: { in: ids }, invoice: { invoiceDate: { gte: since, lte: until } } },
+      select: { inventoryItemId: true, invoice: { select: { invoiceDate: true } } },
+    }),
+  ])
+  const latest = new Map<string, Date>()
+  for (const l of invoiced) {
+    const d = l.invoice.invoiceDate
+    if (!latest.has(l.inventoryItemId) || latest.get(l.inventoryItemId)! < d) latest.set(l.inventoryItemId, d)
+  }
+  for (const it of items) {
+    // What it costs to buy now. Read through cost-basis — the one cost function — never the engine directly.
+    const price = lastCost(it)
+    const shelf = stock.get(it.id)
+    out.set(it.id, {
+      id: it.id, name: it.itemName, baseUnit: it.baseUnit,
+      bridge: eachMeasureOf(it), density: densityOf(it),
+      pricePerBase: Number.isFinite(price) && price > 0 ? price : null,
+      supplier: it.supplierPrices[0]?.supplier.name ?? null,
+      onShelf: shelf === undefined || !Number.isFinite(shelf) ? null : Math.max(0, shelf),
+      invoiceDay: latest.has(it.id) ? displayDayKey(latest.get(it.id)!) : null,
+    })
+  }
+  return out
 }
 
 /** The whole event page. null = it does not exist, or its kitchen is outside this user's access. */
@@ -229,17 +292,23 @@ export async function loadEventView(id: string, user: User): Promise<EventView |
   // write on read, on purpose: one code path instead of a hook in every dish route.
   let jobs: JobRow[] = e.jobs
   const live = e.status !== 'DONE' && e.status !== 'CANCELLED'
-  const missing = live ? missingMenuJobs(menuNeeds(raw, needRecipes).preps, jobs.map(j => j.recipeId)) : []
+  const needs = menuNeeds(raw, needRecipes)
+  const missing = live ? missingMenuJobs(needs.preps, jobs.map(j => j.recipeId)) : []
   if (missing.length > 0) {
     const next = jobs.reduce((m, j) => Math.max(m, j.sortOrder + 1), 0)
-    await ensureMenuJobs(e.id, missing, await loadJobRecipes(missing), next)
+    await ensureMenuJobs(e.id, missing, await loadJobRecipes(missing), next, daysToGo(e.eventDate, todayMarker()))
     jobs = await prisma.eventJob.findMany({ where: { eventId: e.id }, ...JOB_ROW })
   }
 
-  const jobRecipes = await loadJobRecipes(jobs.flatMap(j => (j.recipeId ? [j.recipeId] : [])))
-  const costs = await costRecipes(dishRecipeIds(raw))
+  // Shopping: the raw items the menu calls for, plus any the chef set by hand that the menu no longer names.
+  const shopIds = [...needs.itemLines.map(l => l.inventoryItemId), ...e.shopItems.flatMap(r => (r.inventoryItemId ? [r.inventoryItemId] : []))]
+  const [jobRecipes, costs, shopItems] = await Promise.all([
+    loadJobRecipes(jobs.flatMap(j => (j.recipeId ? [j.recipeId] : []))),
+    costRecipes(dishRecipeIds(raw)),
+    loadShopItems(shopIds, e.revenueCenterId, e.createdAt, addDays(e.eventDate, 1)),
+  ])
   const money = canSeeMoney(user)
-  const view = buildEventView(raw, rcInfo(e), costs, todayMarker(), { canEdit: canEditEvents(user), canSeeMoney: money }, toExtras(e, jobs, needRecipes, jobRecipes))
+  const view = buildEventView(raw, rcInfo(e), costs, todayMarker(), { canEdit: canEditEvents(user), canSeeMoney: money }, toExtras(e, jobs, needRecipes, jobRecipes, shopItems))
   return money ? view : redactEventView(view)
 }
 
@@ -325,4 +394,57 @@ export async function dishOptions(
     }
     return [money ? opt : redactDishOption(opt)]
   })
+}
+
+/**
+ * A new draft event from an existing one: its plan comes along (see copy.ts for
+ * what does and does not). null = the source does not exist or is out of reach.
+ * One nested create makes the event with its courses, diets, jobs and day plan;
+ * the dishes follow once the new course and diet ids exist. If the dishes fail,
+ * the half-made event is removed rather than left behind.
+ */
+export async function copyEvent(
+  sourceId: string, user: User, input: { name?: string; eventDate: Date; expectedGuests?: number },
+): Promise<string | null> {
+  const src = await prisma.event.findUnique({ where: { id: sourceId }, include: EVENT_ROW })
+  if (!src || !(await isRcInScope(user, src.revenueCenterId))) return null
+  await assertRcWritable(user, src.revenueCenterId)
+  const raw = toRaw(src)
+  const plan = buildCopy({
+    id: src.id, name: src.name, type: src.type, revenueCenterId: src.revenueCenterId,
+    arriveMinutes: src.arriveMinutes, place: src.place, serviceStyle: src.serviceStyle, spareCovers: src.spareCovers,
+    pricePerGuest: raw.pricePerGuest, courses: raw.courses, diets: raw.diets, dishes: raw.dishes,
+    jobs: src.jobs.map(j => ({ source: j.source, recipeId: j.recipeId, name: j.name, qtyText: j.qtyText, dayOffset: j.dayOffset, byMinutes: j.byMinutes, sortOrder: j.sortOrder })),
+    timeline: src.timeline.map(t => ({ timeMinutes: t.timeMinutes, title: t.title, note: t.note, sortOrder: t.sortOrder })),
+  }, {
+    name: input.name ?? `${src.name} (copy)`, eventDate: input.eventDate, expectedGuests: input.expectedGuests ?? src.expectedGuests,
+  }, actorName(user))
+
+  const made = await prisma.event.create({
+    data: {
+      ...plan.event,
+      courses: { create: plan.courses.map(({ key: _key, ...c }) => c) },
+      diets: { create: plan.diets.map(({ key: _key, ...d }) => d) },
+      jobs: { create: plan.jobs },
+      timeline: { create: plan.timeline },
+    },
+    include: { courses: { select: { id: true, name: true, sortOrder: true } }, diets: { select: { id: true, label: true, sortOrder: true } } },
+  })
+  // Match each new course / diet to the one it was copied from by its place and name.
+  const courseId = new Map(plan.courses.map(c => [c.key, made.courses.find(n => n.sortOrder === c.sortOrder && n.name === c.name)?.id]))
+  const dietId = new Map(plan.diets.map(d => [d.key, made.diets.find(n => n.sortOrder === d.sortOrder && n.label === d.label)?.id]))
+  const dishes = plan.dishes.flatMap(d => {
+    const course = courseId.get(d.courseKey)
+    return course ? [{
+      eventId: made.id, courseId: course, dietId: d.dietKey ? dietId.get(d.dietKey) ?? null : null, sortOrder: d.sortOrder,
+      name: d.name, recipeId: d.recipeId, customCostEach: d.customCostEach, perGuest: d.perGuest, unitLabel: d.unitLabel,
+    }] : []
+  })
+  try {
+    if (dishes.length > 0) await prisma.eventDish.createMany({ data: dishes })
+  } catch (err) {
+    await prisma.event.delete({ where: { id: made.id } }).catch(() => {})
+    throw err
+  }
+  return made.id
 }

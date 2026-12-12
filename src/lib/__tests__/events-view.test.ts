@@ -253,3 +253,50 @@ describe('ticking a prep job on screen, before the server answers', () => {
   })
 })
 
+// ── stage 3: shopping ────────────────────────────────────────────────────────
+describe('event page payload — shopping', () => {
+  const shopExtras: EventExtras = {
+    ...extras,
+    needRecipes: new Map([...extras.needRecipes, ['r2', nr('r2', 'MENU', 1, 'portion', [lk('jus', 60, 'ml'), { linkedRecipeId: null, inventoryItemId: 'rib', qty: 350, unit: 'g' }])]]),
+    shopItems: new Map([['rib', { id: 'rib', name: 'Beef Short Rib, bone-in', baseUnit: 'g', bridge: null, density: null, pricePerBase: 0.01895, supplier: 'Cleveland Meats', onShelf: 2000, invoiceDay: null }]]),
+    shopRows: [{ id: 's1', inventoryItemId: null, customName: 'Birthday candles', qtyText: '2 packs', qtyOverride: null, status: 'TO_BUY', removed: false }],
+  }
+  const v3 = buildEventView(raw, rc, costs, today, perms, shopExtras)
+
+  it('suggests the shopping from the menu and carries the chef\'s own lines', () => {
+    const rib = v3.shopping.lines.find(l => l.inventoryItemId === 'rib')!
+    expect([rib.need, rib.suggested, rib.unit]).toEqual([16100, 14100, 'kg']) // 46 plates × 350 g, 2 kg on the shelf
+    expect(rib.about).toBeCloseTo(14100 * 0.01895, 2)
+    expect(v3.shopping.lines.map(l => l.name)).toEqual(['Beef Short Rib, bone-in', 'Birthday candles'])
+    expect(v3.shopping.toBuy).toBe(2)
+    expect(v3.issues.map(i => i.kind)).toContain('TO_BUY') // 2 days to go
+  })
+
+  it('has an empty list when nothing is known', () => {
+    expect(view.shopping).toEqual({ lines: [], covered: [], total: 0, toBuy: 0, unresolved: 0 })
+  })
+
+  it('strips the shopping costs for a cook, and keeps the amounts and statuses', () => {
+    const red = redactEventView(v3)
+    expect(red.shopping.total).toBe(0)
+    expect(red.shopping.lines.every(l => l.about === null)).toBe(true)
+    expect(red.shopping.lines.find(l => l.inventoryItemId === 'rib')!.suggested).toBe(14100)
+    expect(JSON.stringify(red)).not.toMatch(/267\.1|0\.01895/)
+  })
+})
+
+// ── stage 4: after the event ────────────────────────────────────────────────
+describe('event page payload — after the event', () => {
+  it('opens the wrap-up on the event day, not before', () => {
+    expect(view.wrap).toEqual({ open: false, actualGuests: null, leftoverNote: null, changeNote: null, wrappedAt: null })
+    expect(buildEventView(raw, rc, costs, parseDay('2026-12-19')!, perms).wrap.open).toBe(true)
+    expect(buildEventView(raw, rc, costs, parseDay('2026-12-22')!, perms).wrap.open).toBe(true)
+    expect(buildEventView({ ...raw, status: 'CANCELLED' }, rc, costs, parseDay('2026-12-22')!, perms).wrap.open).toBe(false)
+  })
+
+  it('carries what was written afterwards', () => {
+    const done = buildEventView({ ...raw, status: 'DONE', actualGuests: 46, leftoverNote: '6 portions of short rib', changeNote: 'Less bread', wrappedAt: new Date('2026-12-20T18:00:00.000Z') }, rc, costs, parseDay('2026-12-22')!, perms)
+    expect(done.wrap).toEqual({ open: true, actualGuests: 46, leftoverNote: '6 portions of short rib', changeNote: 'Less bread', wrappedAt: '2026-12-20T18:00:00.000Z' })
+  })
+})
+

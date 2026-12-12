@@ -5,12 +5,16 @@
 // stages. Staff see the same page without dollars and without edit controls.
 import { useState } from 'react'
 import Link from 'next/link'
+import { Copy, Printer } from 'lucide-react'
 import { PageHead } from '@/components/layout/PageHead'
 import { EVENT_TYPE_LABELS } from '@/lib/events/types'
 import type { Issue, JobView } from '@/lib/events/view'
 import { AddDishDrawer } from './AddDishDrawer'
 import { AddJobDrawer } from './AddJobDrawer'
 import { BTN, CARD, Pill } from './atoms'
+import { CopySheet } from './CopySheet'
+import { PrintSheet } from './PrintSheet'
+import { WrapUpCard } from './WrapUpCard'
 import { DayPlanCard } from './DayPlanCard'
 import { DetailsCard } from './DetailsCard'
 import { FactsStrip } from './FactsStrip'
@@ -19,10 +23,11 @@ import { JobSheet } from './JobSheet'
 import { MenuCard } from './MenuCard'
 import { NotesCard } from './NotesCard'
 import { PrepCard } from './PrepCard'
+import { ShoppingCard } from './ShoppingCard'
 import { ToSortCard } from './ToSortCard'
 import { useEvent } from './use-event'
 
-const JUMPS: Array<[string, string]> = [['menu', 'Menu and cost'], ['prep', 'Prep list'], ['guests', 'Guests'], ['plan', 'Day plan'], ['notes', 'Notes']]
+const JUMPS: Array<[string, string]> = [['menu', 'Menu and cost'], ['prep', 'Prep list'], ['shop', 'Shopping'], ['guests', 'Guests'], ['plan', 'Day plan'], ['notes', 'Notes'], ['wrap', 'After the event']]
 const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
 export function EventScreen({ id }: { id: string }) {
@@ -30,6 +35,7 @@ export function EventScreen({ id }: { id: string }) {
   const [adding, setAdding] = useState<{ courseId?: string; dietId?: string } | null>(null)
   const [addingJob, setAddingJob] = useState(false)
   const [openJobId, setOpenJobId] = useState<string | null>(null)
+  const [copying, setCopying] = useState(false)
 
   if (notFound) {
     return (
@@ -55,7 +61,8 @@ export function EventScreen({ id }: { id: string }) {
   const act = (issue: Issue) => {
     if (issue.action === 'PICK_SWAP' && issue.refId) setAdding({ dietId: issue.refId })
     else if (issue.action === 'JOB' && issue.refId) setOpenJobId(issue.refId)
-    else jumpTo(issue.action === 'GUESTS' ? 'guests' : 'menu')
+    else if (issue.action === 'JOB') jumpTo('prep')
+    else jumpTo(issue.action === 'GUESTS' ? 'guests' : issue.action === 'SHOP' ? 'shop' : 'menu')
   }
 
   return (
@@ -74,6 +81,12 @@ export function EventScreen({ id }: { id: string }) {
         )}
         title={event.name}
         sub={<>{event.summary.lead && <b>{event.summary.lead} </b>}{event.summary.rest}</>}
+        actions={(
+          <>
+            <button type="button" className={`${BTN} flex-1 md:flex-none`} onClick={() => window.print()}><Printer size={14} />Print kitchen sheet</button>
+            {event.canEdit && <button type="button" className={`${BTN} flex-1 md:flex-none`} onClick={() => setCopying(true)}><Copy size={14} />Copy event</button>}
+          </>
+        )}
       />
 
       <FactsStrip event={event} />
@@ -92,6 +105,8 @@ export function EventScreen({ id }: { id: string }) {
         <div className="flex flex-col gap-4 min-w-0">
           <MenuCard event={event} send={send} onAddDish={courseId => setAdding({ courseId })} />
           <PrepCard event={event} tick={tick} onOpenJob={j => setOpenJobId(j.id)} onAddJob={() => setAddingJob(true)} />
+          <ShoppingCard event={event} send={send} />
+          <WrapUpCard key={`${event.status}-${event.wrap.wrappedAt}`} event={event} send={send} onCopy={() => setCopying(true)} />
         </div>
         <div className="flex flex-col gap-4 min-w-0">
           <div className="hidden lg:block empty:hidden"><ToSortCard event={event} onAction={act} /></div>
@@ -105,6 +120,8 @@ export function EventScreen({ id }: { id: string }) {
       {adding && <AddDishDrawer event={event} send={send} onClose={() => setAdding(null)} initialCourseId={adding.courseId} initialDietId={adding.dietId} />}
       {addingJob && <AddJobDrawer event={event} send={send} onClose={() => setAddingJob(false)} />}
       {openJob && event.canEdit && <JobSheet job={openJob} event={event} send={send} onClose={() => setOpenJobId(null)} />}
+      {copying && <CopySheet eventId={event.id} eventName={event.name} guests={event.guests} onClose={() => setCopying(false)} />}
+      <PrintSheet event={event} />
     </div>
   )
 }
