@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { buildEventView, buildListRow, recipeAllowedForEvent, type RawEvent, type RecipeCostInfo, type DishOption } from '../events/view'
+import { buildEventView, buildListRow, dishRecipeIds, recipeAllowedForEvent, NO_EXTRAS, type EventExtras, type RawEvent, type RecipeCostInfo, type DishOption } from '../events/view'
+import type { NeedRecipe } from '../events/needs'
+import { applyTick } from '../events/jobs'
 import { redactEventView, redactListRow, redactDishOption } from '../events/redact'
 import { parseDay } from '../events/dates'
 
@@ -133,7 +135,7 @@ describe('event page payload', () => {
   })
 
   it('strips the list row and the dish picker too', () => {
-    const full = buildListRow(raw, rc, costs)
+    const full = buildListRow(raw, rc, costs, today)
     expect(full.costPerGuest).toBeCloseTo((100 * 0.85 + 46 * 9.6 + 4 * 5.2) / 48, 2)
     expect(full.guests).toBe(48)
     expect(full.guestsConfirmed).toBe(true)
@@ -151,3 +153,103 @@ describe('event page payload', () => {
     expect(recipeAllowedForEvent('rcB', 'rcA')).toBe(false)
   })
 })
+
+// ── stage 2: prep jobs, day plan, notes, To sort ────────────────────────────
+const nr = (id: string, type: 'MENU' | 'PREP', y: number, unit: string, lines: NeedRecipe['lines']): NeedRecipe =>
+  ({ id, name: id, type, baseYieldQty: y, yieldUnit: unit, portionSize: null, portionUnit: null, lines })
+const lk = (id: string, qty: number, unit: string) => ({ linkedRecipeId: id, inventoryItemId: null, qty, unit })
+const extras: EventExtras = {
+  needRecipes: new Map<string, NeedRecipe>([
+    nr('r1', 'MENU', 1, 'portion', [lk('goats', 15, 'g')]), // crostini: 15 g whipped goats cheese each
+    nr('r2', 'MENU', 1, 'portion', [lk('jus', 60, 'ml')]), // short rib: 60 ml jus a plate
+    nr('r3', 'MENU', 1, 'portion', [lk('dux', 2, 'each')]), // wellington: a line the app cannot convert
+    nr('goats', 'PREP', 1000, 'g', []), nr('jus', 'PREP', 2000, 'ml', []), nr('dux', 'PREP', 1, 'kg', []),
+  ].map(r => [r.id, r])),
+  jobRecipes: new Map([
+    ['goats', { id: 'goats', name: 'Whipped Goats Cheese', yieldUnit: 'g', baseYieldQty: 1000, shelfLifeDays: 3 }],
+    ['jus', { id: 'jus', name: 'Veal jus', yieldUnit: 'ml', baseYieldQty: 2000, shelfLifeDays: 5 }],
+    ['dux', { id: 'dux', name: 'Mushroom duxelles', yieldUnit: 'kg', baseYieldQty: 1, shelfLifeDays: 3 }],
+  ]),
+  cookNames: new Map([['c1', 'Jordan R.']]),
+  jobs: [
+    { id: 'j1', source: 'MENU', recipeId: 'jus', name: 'Veal jus', qtyText: null, qtyOverride: null, dayOffset: -3, byMinutes: null, cookId: 'c1', done: true, doneAt: '2026-12-16T22:10:00.000Z', doneByName: 'Jordan R.', sortOrder: 0 },
+    { id: 'j2', source: 'MENU', recipeId: 'goats', name: 'Whipped Goats Cheese', qtyText: null, qtyOverride: null, dayOffset: -2, byMinutes: null, cookId: null, done: false, doneAt: null, doneByName: null, sortOrder: 1 },
+    { id: 'j3', source: 'MENU', recipeId: 'dux', name: 'Mushroom duxelles', qtyText: null, qtyOverride: null, dayOffset: -1, byMinutes: null, cookId: 'c1', done: false, doneAt: null, doneByName: null, sortOrder: 2 },
+    { id: 'j4', source: 'MANUAL', recipeId: null, name: 'Bake sourdough', qtyText: '6 loaves', qtyOverride: null, dayOffset: 0, byMinutes: 840, cookId: 'c1', done: false, doneAt: null, doneByName: null, sortOrder: 3 },
+  ],
+  timeline: [{ id: 't1', timeMinutes: 840, title: 'Back room set', note: 'Tables for 48.', sortOrder: 0 }],
+  notes: [{ id: 'n1', body: 'The client brings their own cake.', authorName: 'Joshua', createdAt: '2026-12-14T18:00:00.000Z' }],
+}
+const v2 = buildEventView(raw, rc, costs, today, perms, extras)
+
+describe('event page payload — prep, day plan, notes, To sort', () => {
+  it('sizes the prep from the menu and groups it by day', () => {
+    expect(v2.prep).toEqual({ done: 1, total: 4 })
+    expect(v2.days.map(d => [d.day, d.rel, d.done, d.total])).toEqual([
+      ['2026-12-16', '3 days before', 1, 1], ['2026-12-17', '2 days before', 0, 1], ['2026-12-18', 'The day before', 0, 1], ['2026-12-19', 'Event day', 0, 1],
+    ])
+    const jobs = v2.days.flatMap(d => d.jobs)
+    expect(jobs.find(j => j.id === 'j1')!.qtyLabel).toBe('2760 ml · 1.5 batches') // 46 plates × 60 ml
+    expect(jobs.find(j => j.id === 'j2')!.qtyLabel).toBe('1500 g · 1.5 batches') // 100 crostini × 15 g
+    expect(jobs.find(j => j.id === 'j2')!.flags).toEqual(['NO_COOK']) // on today's list, nobody on it
+    expect(jobs.find(j => j.id === 'j3')!.flags).toEqual(['NO_AMOUNT'])
+    expect(v2.unresolvedPrep).toBe(1)
+  })
+
+  it('lists what needs sorting and sums the page up', () => {
+    expect(v2.issues.map(i => i.kind)).toEqual(['DIET', 'JOB_NO_COOK', 'JOB_NO_AMOUNT', 'NOT_COSTED'])
+    expect(v2.summary).toEqual({ lead: '2 days to go.', rest: '1 of 4 prep jobs done, 4 things to sort.' })
+    expect(v2.sortTitle).toBe('To sort before Saturday')
+  })
+
+  it('carries the day plan and the notes', () => {
+    expect(v2.dayPlan.map(l => [l.kind, l.title])).toEqual([['ITEM', 'Back room set'], ['ARRIVE', 'Guests arrive'], ['COURSE', 'Canapés'], ['COURSE', 'Main'], ['COURSE', 'Dessert']])
+    expect(v2.dayPlan[3].note).toBe('46 Braised short rib (renamed), 4 Mushroom Wellington')
+    expect(v2.notes).toEqual(extras.notes)
+  })
+
+  it('still works for an event with no prep, plan or notes', () => {
+    expect([view.prep, view.days, view.notes, view.unresolvedPrep]).toEqual([{ done: 0, total: 0 }, [], [], 0])
+    expect(view.summary.rest).toBe('2 things to sort.') // the gluten-free swap and the uncosted cake
+    expect(NO_EXTRAS.jobs).toEqual([])
+  })
+
+  it('never tells a cook a dish is not costed', () => {
+    const cook = buildEventView(raw, rc, costs, today, { canEdit: false, canSeeMoney: false }, extras)
+    expect(cook.issues.map(i => i.kind)).toEqual(['DIET', 'JOB_NO_COOK', 'JOB_NO_AMOUNT'])
+    const red = redactEventView(v2)
+    expect(red.issues.some(i => i.kind === 'NOT_COSTED')).toBe(false)
+    expect(red.prep).toEqual(v2.prep) // ticks and amounts are not money
+    expect(JSON.stringify(red)).not.toMatch(/9\.6|0\.85|5\.2|3120|441\.6/)
+  })
+
+  it('gives the list row its prep progress and issue count', () => {
+    const lead = buildListRow(raw, rc, costs, today, extras, true)
+    expect([lead.prepDone, lead.prepTotal]).toEqual([1, 4])
+    expect(lead.issues).toBe(3) // diet, no cook, not costed — the list does not walk the menu, so no "amount" issue
+    expect(buildListRow(raw, rc, costs, today, extras, false).issues).toBe(2)
+  })
+
+  it('names the recipes a menu walk starts from', () => {
+    expect(dishRecipeIds(raw).sort()).toEqual(['r1', 'r2', 'r3'])
+  })
+})
+
+describe('ticking a prep job on screen, before the server answers', () => {
+  it('moves the job, its day and the page total together', () => {
+    const t = applyTick(v2, 'j2', true)
+    const day = t.days.find(d => d.jobs.some(j => j.id === 'j2'))!
+    expect(day.jobs.find(j => j.id === 'j2')!.done).toBe(true)
+    expect(day.jobs.find(j => j.id === 'j2')!.flags).toEqual([]) // a done job needs nothing
+    expect([day.done, day.total]).toEqual([1, 1])
+    expect(t.prep).toEqual({ done: 2, total: 4 })
+    expect(v2.prep).toEqual({ done: 1, total: 4 }) // the original is untouched
+  })
+
+  it('un-ticks, and ignores a tick that changes nothing or names no job', () => {
+    expect(applyTick(v2, 'j1', false).prep).toEqual({ done: 0, total: 4 })
+    expect(applyTick(v2, 'j1', true)).toBe(v2)
+    expect(applyTick(v2, 'nope', true)).toBe(v2)
+  })
+})
+

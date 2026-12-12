@@ -26,22 +26,47 @@ const eventRow = {
   courses: [{ id: 'c1', name: 'Main', timeMinutes: null, sortOrder: 0 }],
   dishes: [{ id: 'd1', courseId: 'c1', sortOrder: 0, name: 'Brisket & Eggs', recipeId: 'r1', customCostEach: null, dietId: null, perGuest: 1, qtyOverride: null, unitLabel: 'portions' }],
   diets: [],
+  jobs: [] as unknown[],
+  timeline: [],
+  notes: [],
   revenueCenter: { name: 'KITCHEN', color: 'rose', targetFoodCostPct: 28 },
 }
+const jobRow = (id: string, over: Record<string, unknown> = {}) => ({
+  id, eventId: 'e1', source: 'MENU', recipeId: 'p1', name: 'Hollandaise', qtyText: null, qtyOverride: null, dayOffset: -1, byMinutes: null,
+  cookId: null, cook: null, done: false, doneAt: null, doneByName: null, sortOrder: 0, createdAt: new Date('2026-12-10T00:00:00Z'), ...over,
+})
+// Brisket & Eggs (r1) uses 60 ml of Hollandaise (p1) a plate.
+const recipeBook = [
+  { id: 'r1', name: 'Brisket & Eggs', type: 'MENU', isActive: true, revenueCenterId: 'rc1', category: { name: 'Signatures' }, baseYieldQty: 1, menuPrice: null, portionSize: null, portionUnit: null, yieldUnit: 'portion', byproducts: [], prepItems: [], ingredients: [{ linkedRecipeId: 'p1', inventoryItemId: null, qtyBase: 60, unit: 'ml' }] },
+  { id: 'p1', name: 'Hollandaise', type: 'PREP', isActive: true, revenueCenterId: null, category: { name: 'Sauces' }, baseYieldQty: 1000, menuPrice: null, portionSize: null, portionUnit: null, yieldUnit: 'ml', byproducts: [], prepItems: [{ shelfLifeDays: 3 }], ingredients: [] },
+]
 const eventFindUnique = vi.fn(async () => eventRow as typeof eventRow | null)
 const eventUpdate = vi.fn(async (a: unknown) => a)
 const dietFindFirst = vi.fn()
 const dietDelete = vi.fn(async (a: unknown) => a)
+const jobFindFirst = vi.fn()
+const jobFindMany = vi.fn(async () => [] as unknown[])
+const jobUpdate = vi.fn(async (a: unknown) => a)
+const jobCreate = vi.fn(async (a: unknown) => a)
+const jobCreateMany = vi.fn(async (a: unknown) => a)
+const jobDelete = vi.fn(async (a: unknown) => a)
+const noteCreate = vi.fn(async (a: unknown) => a)
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     event: { findUnique: (...a: unknown[]) => eventFindUnique(...(a as [])), update: (...a: unknown[]) => eventUpdate(...(a as [unknown])) },
     eventDiet: { findFirst: (...a: unknown[]) => dietFindFirst(...a), delete: (...a: unknown[]) => dietDelete(...(a as [unknown])) },
+    eventJob: {
+      findFirst: (...a: unknown[]) => jobFindFirst(...a), findMany: (...a: unknown[]) => jobFindMany(...(a as [])),
+      update: (...a: unknown[]) => jobUpdate(...(a as [unknown])), create: (...a: unknown[]) => jobCreate(...(a as [unknown])),
+      createMany: (...a: unknown[]) => jobCreateMany(...(a as [unknown])), delete: (...a: unknown[]) => jobDelete(...(a as [unknown])),
+      aggregate: async () => ({ _max: { sortOrder: 0 } }),
+    },
+    eventNote: { create: (...a: unknown[]) => noteCreate(...(a as [unknown])) },
+    cook: { findFirst: async () => ({ id: 'c1' }) },
     recipe: {
-      findMany: async () => [{
-        id: 'r1', name: 'Brisket & Eggs', type: 'MENU', isActive: true, revenueCenterId: 'rc1', category: { name: 'Signatures' },
-        baseYieldQty: 1, menuPrice: null, portionSize: null, portionUnit: null, yieldUnit: 'portion', ingredients: [], byproducts: [],
-      }],
+      findMany: async (a: { where: { id?: { in: string[] } } }) => recipeBook.filter(r => !a.where.id || a.where.id.in.includes(r.id)),
+      findFirst: async (a: { where: { id: string } }) => recipeBook.find(r => r.id === a.where.id) ?? null,
     },
   },
 }))
@@ -67,16 +92,22 @@ vi.mock('@/lib/recipeCosts', () => ({
 
 const eventRoute = await import('@/app/api/events/[id]/route')
 const dietRoute = await import('@/app/api/events/[id]/diets/[dietId]/route')
+const jobsRoute = await import('@/app/api/events/[id]/jobs/route')
+const jobRoute = await import('@/app/api/events/[id]/jobs/[jobId]/route')
+const notesRoute = await import('@/app/api/events/[id]/notes/route')
 
 const req = (body?: unknown) => ({ json: async () => body, url: 'http://x/api/events/e1' }) as unknown as NextRequest
 const ctx = { params: { id: 'e1' } }
 const dietCtx = { params: { id: 'e1', dietId: 'gf' } }
+const jobCtx = (jobId: string) => ({ params: { id: 'e1', jobId } })
 
 beforeEach(() => {
   vi.clearAllMocks()
   role = 'MANAGER'
   isRcInScope.mockResolvedValue(true)
+  eventRow.jobs = [jobRow('j1')]
   eventFindUnique.mockResolvedValue(eventRow)
+  jobFindFirst.mockImplementation(async (a: { where: { id: string } }) => (['j1', 'j2'].includes(a.where.id) ? jobRow(a.where.id) : null))
 })
 
 describe('GET /api/events/[id]', () => {
@@ -168,3 +199,109 @@ describe('DELETE /api/events/[id]/diets/[dietId]', () => {
     expect((await dietRoute.DELETE(req(), dietCtx)).status).toBe(404)
   })
 })
+
+describe('prep jobs on an event', () => {
+  it('puts the prep the menu needs on the list by itself, once', async () => {
+    eventRow.jobs = []
+    jobFindMany.mockResolvedValue([jobRow('new')])
+    const res = await eventRoute.GET(req(), ctx)
+    expect(jobCreateMany).toHaveBeenCalledWith({
+      data: [{ eventId: 'e1', source: 'MENU', recipeId: 'p1', name: 'Hollandaise', dayOffset: -1, sortOrder: 0 }],
+      skipDuplicates: true,
+    })
+    const { event } = await res.json()
+    expect(event.prep).toEqual({ done: 0, total: 1 })
+    expect(event.days[0].jobs[0].qtyLabel).toBe('3000 ml · 3 batches') // 50 plates × 60 ml
+  })
+
+  it('creates nothing when the list already has it', async () => {
+    await eventRoute.GET(req(), ctx)
+    expect(jobCreateMany).not.toHaveBeenCalled()
+  })
+
+  it('lets a cook tick a job, and records who and when', async () => {
+    role = 'STAFF'
+    const res = await jobRoute.PATCH(req({ done: true }), jobCtx('j1'))
+    expect(res.status).toBe(200)
+    const arg = jobUpdate.mock.calls[0][0] as { where: unknown; data: { done: boolean; doneAt: Date; doneByName: string } }
+    expect(arg.where).toEqual({ id: 'j1' })
+    expect(arg.data.done).toBe(true)
+    expect(arg.data.doneAt).toBeInstanceOf(Date)
+    expect(arg.data.doneByName).toBe('Sam Lee')
+  })
+
+  it('clears who and when on an un-tick', async () => {
+    role = 'STAFF'
+    await jobRoute.PATCH(req({ done: false }), jobCtx('j1'))
+    expect(jobUpdate).toHaveBeenCalledWith({ where: { id: 'j1' }, data: { done: false, doneAt: null, doneByName: null } })
+  })
+
+  it('does not let a cook move, assign or re-size a job — even alongside a tick', async () => {
+    role = 'STAFF'
+    for (const body of [{ cookId: 'c1' }, { dayOffset: -2 }, { qtyOverride: 4000 }, { done: true, dayOffset: -2 }]) {
+      const res = await jobRoute.PATCH(req(body), jobCtx('j1'))
+      expect(res.status).toBe(403)
+    }
+    expect(jobUpdate).not.toHaveBeenCalled()
+    expect((await jobsRoute.POST(req({ name: 'Polish platters' }), ctx)).status).toBe(403)
+    expect((await jobRoute.DELETE(req(), jobCtx('j1'))).status).toBe(403)
+  })
+
+  it('keeps two cooks\' ticks apart: each write touches only its own job', async () => {
+    role = 'STAFF'
+    await Promise.all([jobRoute.PATCH(req({ done: true }), jobCtx('j1')), jobRoute.PATCH(req({ done: true }), jobCtx('j2'))])
+    expect(jobUpdate.mock.calls.map(c => (c[0] as { where: { id: string } }).where.id).sort()).toEqual(['j1', 'j2'])
+  })
+
+  it('lets a Shift Lead move and assign a job', async () => {
+    role = 'LEAD'
+    const res = await jobRoute.PATCH(req({ dayOffset: -2, cookId: 'c1', qtyOverride: 4000 }), jobCtx('j1'))
+    expect(res.status).toBe(200)
+    expect(jobUpdate).toHaveBeenCalledWith({ where: { id: 'j1' }, data: { dayOffset: -2, cookId: 'c1', qtyOverride: 4000 } })
+  })
+
+  it('will not remove a job the menu still needs', async () => {
+    role = 'LEAD'
+    const res = await jobRoute.DELETE(req(), jobCtx('j1'))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('The menu still needs this')
+    expect(jobDelete).not.toHaveBeenCalled()
+  })
+
+  it('removes a job typed in by hand', async () => {
+    role = 'LEAD'
+    jobFindFirst.mockResolvedValue(jobRow('m1', { source: 'MANUAL', recipeId: null, name: 'Polish platters' }))
+    expect((await jobRoute.DELETE(req(), jobCtx('m1'))).status).toBe(200)
+    expect(jobDelete).toHaveBeenCalledWith({ where: { id: 'm1' } })
+  })
+
+  it('is a 404 for a job that is not on this event', async () => {
+    expect((await jobRoute.PATCH(req({ done: true }), jobCtx('elsewhere'))).status).toBe(404)
+  })
+
+  it('adds a job typed in by a Shift Lead', async () => {
+    role = 'LEAD'
+    const res = await jobsRoute.POST(req({ name: 'Polish platters', qtyText: '12 platters', dayOffset: 0 }), ctx)
+    expect(res.status).toBe(201)
+    expect(jobCreate).toHaveBeenCalledWith({ data: { eventId: 'e1', source: 'MANUAL', recipeId: null, name: 'Polish platters', qtyText: '12 platters', dayOffset: 0, byMinutes: null, cookId: null, sortOrder: 1 } })
+  })
+})
+
+describe('notes and the cook\'s To sort', () => {
+  it('lets a cook add a note, signed with their name', async () => {
+    role = 'STAFF'
+    const res = await notesRoute.POST(req({ body: ' Sauce on the side for the head table. ' }), ctx)
+    expect(res.status).toBe(201)
+    expect(noteCreate).toHaveBeenCalledWith({ data: { eventId: 'e1', body: 'Sauce on the side for the head table.', authorName: 'Sam Lee' } })
+  })
+
+  it('never lists an uncosted dish for a cook', async () => {
+    const uncosted = { ...eventRow, dishes: [...eventRow.dishes, { id: 'd2', courseId: 'c1', sortOrder: 1, name: 'Client cake', recipeId: null, customCostEach: null, dietId: null, perGuest: 1, qtyOverride: null, unitLabel: 'portions' }] }
+    eventFindUnique.mockResolvedValue(uncosted as typeof eventRow)
+    const kinds = async () => ((await (await eventRoute.GET(req(), ctx)).json()).event.issues as Array<{ kind: string }>).map(i => i.kind)
+    expect(await kinds()).toContain('NOT_COSTED')
+    role = 'STAFF'
+    expect(await kinds()).not.toContain('NOT_COSTED')
+  })
+})
+

@@ -4,7 +4,7 @@ import { requireSession } from '@/lib/auth'
 import { assertRcWritable } from '@/lib/rc-scope'
 import { caught, fail, readBody } from '@/lib/checklists/edit-server'
 import { parseEventInput } from '@/lib/events/input'
-import { listEvents } from '@/lib/events/server'
+import { actorName, listEvents } from '@/lib/events/server'
 import { defaultCourses } from '@/lib/events/types'
 
 export const dynamic = 'force-dynamic'
@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
         expectedGuests: d.expectedGuests ?? 0, confirmedGuests: d.confirmedGuests ?? null, finalCountDue: d.finalCountDue ?? null,
         ...(d.spareCovers !== undefined ? { spareCovers: d.spareCovers } : {}),
         pricePerGuest: d.pricePerGuest ?? null, contactName: d.contactName ?? null, contactPhone: d.contactPhone ?? null,
-        createdByName: user.name?.trim() || user.email.split('@')[0],
+        createdByName: actorName(user),
         courses: { create: defaultCourses(d.type!).map((name, sortOrder) => ({ name, sortOrder })) },
       },
       select: { id: true },

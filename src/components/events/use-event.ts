@@ -1,5 +1,6 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { applyTick } from '@/lib/events/jobs'
 import type { EventView } from '@/lib/events/view'
 
 const SAVE_FAILED = 'Could not save — try again.'
@@ -14,7 +15,7 @@ export function useEvent(id: string) {
   const [error, setError] = useState<string | null>(null)
   const [notFound, setNotFound] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [tick, setTick] = useState(0)
+  const [nonce, setNonce] = useState(0)
   const pending = useRef(0)
 
   useEffect(() => {
@@ -30,7 +31,7 @@ export function useEvent(id: string) {
       })
       .catch(() => { if (live) setError('Could not load the event — try again.') })
     return () => { live = false }
-  }, [id, tick])
+  }, [id, nonce])
 
   /** Resolves to an error message, or null when it saved. */
   const send = useCallback(async (method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<string | null> => {
@@ -53,8 +54,20 @@ export function useEvent(id: string) {
     }
   }, [id])
 
-  const reload = useCallback(() => setTick(t => t + 1), [])
-  return { event, error, notFound, busy, send, reload }
+  /**
+   * Tick a prep job. The page moves at once; if the save fails the tick is put
+   * back and the error comes back to show. Resolves to an error message or null.
+   */
+  const tick = useCallback(async (jobId: string, done: boolean): Promise<string | null> => {
+    setEvent(e => (e ? applyTick(e, jobId, done) : e))
+    const err = await send('PATCH', `/jobs/${jobId}`, { done })
+    if (err) setEvent(e => (e ? applyTick(e, jobId, !done) : e))
+    return err
+  }, [send])
+
+  const reload = useCallback(() => setNonce(n => n + 1), [])
+  return { event, error, notFound, busy, send, tick, reload }
 }
 
 export type SendFn = ReturnType<typeof useEvent>['send']
+export type TickFn = ReturnType<typeof useEvent>['tick']

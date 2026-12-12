@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseEventInput, parseCourseInput, parseDishInput, parseDietInput } from '../events/input'
+import { parseEventInput, parseCourseInput, parseDishInput, parseDietInput, parseJobInput, parseTimelineInput, parseNoteInput, isTickOnly } from '../events/input'
 import { dayKey } from '../events/dates'
 
 const ok = { name: ' Morrison holiday party ', type: 'PRIVATE_PARTY', eventDate: '2026-12-19', revenueCenterId: 'rc1', expectedGuests: 45, pricePerGuest: 65, arriveMinutes: 1080 }
@@ -79,3 +79,47 @@ describe('event input', () => {
     expect(parseDietInput({ label: 'Vegetarian' }, 'create')).toEqual({ ok: true, data: { label: 'Vegetarian', allergenKey: null, count: 0 } })
   })
 })
+
+describe('prep job, day plan and note input', () => {
+  it('takes a typed job or a recipe', () => {
+    expect(parseJobInput({ name: ' Polish the platters ', qtyText: '12 platters', dayOffset: 0, byMinutes: 840, cookId: 'c1' }, 'create'))
+      .toEqual({ ok: true, data: { name: 'Polish the platters', recipeId: null, qtyText: '12 platters', dayOffset: 0, byMinutes: 840, cookId: 'c1' } })
+    expect(parseJobInput({ recipeId: 'r9' }, 'create')).toEqual({ ok: true, data: { recipeId: 'r9' } })
+    expect(parseJobInput({}, 'create')).toEqual({ ok: false, error: 'Give the job a name' })
+    expect(parseJobInput({ name: 'x', dayOffset: 1 }, 'create')).toEqual({ ok: false, error: 'Pick a day' })
+    expect(parseJobInput({ name: 'x', dayOffset: -31 }, 'create')).toEqual({ ok: false, error: 'Pick a day' })
+    expect(parseJobInput({ name: 'x', byMinutes: 1440 }, 'create')).toEqual({ ok: false, error: 'Pick a time' })
+  })
+
+  it('patches a job, including clearing things', () => {
+    expect(parseJobInput({ cookId: null, byMinutes: null, qtyOverride: null }, 'patch')).toEqual({ ok: true, data: { cookId: null, byMinutes: null, qtyOverride: null } })
+    expect(parseJobInput({ dayOffset: -2, qtyOverride: '4000' }, 'patch')).toEqual({ ok: true, data: { dayOffset: -2, qtyOverride: 4000 } })
+    expect(parseJobInput({ qtyOverride: -1 }, 'patch')).toEqual({ ok: false, error: 'The amount must be a number' })
+    expect(parseJobInput({ done: 'yes' }, 'patch')).toEqual({ ok: false, error: 'Could not save that' })
+    expect(parseJobInput({ name: '' }, 'patch')).toEqual({ ok: false, error: 'Give the job a name' })
+  })
+
+  it('knows a plain tick from anything more', () => {
+    const tick = parseJobInput({ done: true }, 'patch')
+    expect(tick).toEqual({ ok: true, data: { done: true } })
+    expect(tick.ok && isTickOnly(tick.data)).toBe(true)
+    expect(isTickOnly({ done: false })).toBe(true)
+    expect(isTickOnly({ done: true, cookId: 'c1' })).toBe(false)
+    expect(isTickOnly({ dayOffset: -1 })).toBe(false)
+    expect(isTickOnly({})).toBe(false)
+  })
+
+  it('checks a day-plan line', () => {
+    expect(parseTimelineInput({ timeMinutes: 840, title: ' Back room set ', note: 'Tables for 48.' }, 'create')).toEqual({ ok: true, data: { timeMinutes: 840, title: 'Back room set', note: 'Tables for 48.' } })
+    expect(parseTimelineInput({ title: 'x' }, 'create')).toEqual({ ok: false, error: 'Pick a time' })
+    expect(parseTimelineInput({ timeMinutes: 840, title: ' ' }, 'create')).toEqual({ ok: false, error: 'Give it a name' })
+    expect(parseTimelineInput({ note: '' }, 'patch')).toEqual({ ok: true, data: { note: null } })
+  })
+
+  it('needs something written for a note', () => {
+    expect(parseNoteInput({ body: '  The client brings their own cake. ' })).toEqual({ ok: true, data: { body: 'The client brings their own cake.' } })
+    expect(parseNoteInput({ body: '   ' })).toEqual({ ok: false, error: 'Write the note first' })
+    expect(parseNoteInput({ body: 'x'.repeat(1001) })).toEqual({ ok: false, error: 'Write the note first' })
+  })
+})
+

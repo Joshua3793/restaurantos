@@ -6,8 +6,12 @@ import { dayKey, daysToGo } from './dates'
 import { coverCount, dishMakes, guestCount, suggestedMakes } from './covers'
 import { eventMoney, lineTotal, type MoneyBlock } from './cost'
 import { checkDiet, dishClashes, type DietCheck, type DietInput } from './diets'
+import { dayPlan, type PlanLine, type RawTimelineItem } from './dayplan'
+import { eventIssues, eventSummary, sortTitle, type Issue } from './issues'
+import { buildJobViews, daySections, prepProgress, type DaySection, type JobRecipeInfo, type JobView, type RawJob } from './jobs'
+import { prepNeeds, type NeedRecipe, type NeedsResult } from './needs'
 
-export type { MoneyBlock, DietCheck }
+export type { MoneyBlock, DietCheck, DaySection, JobView, PlanLine, Issue }
 
 /** What the costing path knows about one recipe (src/lib/events/server.ts → costRecipes). */
 export interface RecipeCostInfo {
@@ -68,7 +72,40 @@ export interface EventView {
   /** Both null for a sign-in below Shift Lead. */
   pricePerGuest: number | null; money: MoneyBlock | null
   courses: CourseView[]; diets: DietView[]
+  /** Prep jobs: how many are ticked, and the list grouped by day. */
+  prep: { done: number; total: number }; days: DaySection[]
+  /** Prep recipes whose amount could not be worked out (a unit the app cannot convert). */
+  unresolvedPrep: number
+  dayPlan: PlanLine[]; notes: RawNote[]
+  /** "To sort": what still needs attention, most pressing first. */
+  issues: Issue[]; sortTitle: string; summary: { lead: string; rest: string }
   canEdit: boolean; canSeeMoney: boolean
+}
+
+export interface RawNote { id: string; body: string; authorName: string; createdAt: string }
+
+/** Everything beyond the menu that an event's page is built from. */
+export interface EventExtras {
+  jobs: RawJob[]
+  /** Every recipe reachable from the menu's dishes — empty when the menu was not walked (the list). */
+  needRecipes: Map<string, NeedRecipe>
+  jobRecipes: Map<string, JobRecipeInfo>
+  cookNames: Map<string, string>
+  timeline: RawTimelineItem[]
+  notes: RawNote[]
+}
+
+export const NO_EXTRAS: EventExtras = { jobs: [], needRecipes: new Map(), jobRecipes: new Map(), cookNames: new Map(), timeline: [], notes: [] }
+
+/** What this menu needs prepped — amounts follow the guest count, exactly as the page shows them. */
+export function menuNeeds(raw: RawEvent, needRecipes: Map<string, NeedRecipe>): NeedsResult {
+  // A dish's amount does not depend on its cost, so no costs are needed here.
+  return prepNeeds(dishViews(raw, new Map()).map(d => ({ id: d.id, recipeId: d.recipeId, makes: d.makes })), needRecipes)
+}
+
+/** The recipes a menu's prep needs are walked from. */
+export function dishRecipeIds(raw: RawEvent): string[] {
+  return [...new Set(raw.dishes.flatMap(d => (d.recipeId ? [d.recipeId] : [])))]
 }
 
 export interface EventListRow {
@@ -77,6 +114,8 @@ export interface EventListRow {
   guests: number; guestsConfirmed: boolean; finalCountDue: string | null; serviceStyle: string | null; dishCount: number
   /** Money fields are null (and uncosted 0) for a sign-in below Shift Lead. */
   costPerGuest: number | null; foodCostPct: number | null; targetPct: number | null; uncosted: number
+  /** Prep jobs ticked / on the list, and how many things still need sorting. */
+  prepDone: number; prepTotal: number; issues: number
 }
 
 /** One row of the Add-dish picker. */
@@ -140,29 +179,71 @@ function money(raw: RawEvent, dishes: DishView[], targetPct: number | null): Mon
 export function buildEventView(
   raw: RawEvent, rc: RcInfo, costs: Map<string, RecipeCostInfo>, today: Date,
   perms: { canEdit: boolean; canSeeMoney: boolean },
+  extras: EventExtras = NO_EXTRAS,
 ): EventView {
   const dishes = dishViews(raw, costs)
   const forDiet = dishes.map(d => ({ id: d.id, name: d.name, courseId: d.courseId, dietId: d.dietId, allergens: d.allergens }))
+  const courses: CourseView[] = [...raw.courses].sort(bySort).map(c => ({
+    id: c.id, name: c.name, timeMinutes: c.timeMinutes, sortOrder: c.sortOrder,
+    dishes: dishes.filter(d => d.courseId === c.id).sort(bySort),
+  }))
+  const diets: DietView[] = [...raw.diets].sort(bySort).map(d => ({ id: d.id, label: d.label, allergenKey: d.allergenKey, count: d.count, check: checkDiet(d, forDiet) }))
+  const m = money(raw, dishes, rc.targetPct)
+
+  // Prep: walk the menu for what it needs, then lay the stored jobs over that.
+  const needs = prepNeeds(dishes.map(d => ({ id: d.id, recipeId: d.recipeId, makes: d.makes })), extras.needRecipes)
+  const jobs = buildJobViews(extras.jobs, needs, extras.jobRecipes, extras.cookNames, raw.eventDate, today)
+  const prep = prepProgress(jobs)
+  const status = asStatus(raw.status)
+  const left = daysToGo(raw.eventDate, today)
+  // A cook's payload carries no money, so it must carry no money ISSUE either.
+  const issues = eventIssues({
+    status, eventDate: dayKey(raw.eventDate), confirmedGuests: raw.confirmedGuests,
+    finalCountDue: raw.finalCountDue ? dayKey(raw.finalCountDue) : null,
+    courses, diets, jobs, money: perms.canSeeMoney ? m : null,
+  }, today)
+
   return {
-    id: raw.id, name: raw.name, type: asType(raw.type), status: asStatus(raw.status),
+    id: raw.id, name: raw.name, type: asType(raw.type), status,
     revenueCenterId: raw.revenueCenterId, revenueCenterName: rc.name, revenueCenterColor: rc.color,
     eventDate: dayKey(raw.eventDate), arriveMinutes: raw.arriveMinutes, place: raw.place, serviceStyle: raw.serviceStyle,
     expectedGuests: raw.expectedGuests, confirmedGuests: raw.confirmedGuests,
     finalCountDue: raw.finalCountDue ? dayKey(raw.finalCountDue) : null, spareCovers: raw.spareCovers,
-    guests: guestCount(raw), covers: coverCount(raw), daysToGo: daysToGo(raw.eventDate, today),
+    guests: guestCount(raw), covers: coverCount(raw), daysToGo: left,
     contactName: raw.contactName, contactPhone: raw.contactPhone, createdByName: raw.createdByName,
-    pricePerGuest: raw.pricePerGuest, money: money(raw, dishes, rc.targetPct),
-    courses: [...raw.courses].sort(bySort).map(c => ({
-      id: c.id, name: c.name, timeMinutes: c.timeMinutes, sortOrder: c.sortOrder,
-      dishes: dishes.filter(d => d.courseId === c.id).sort(bySort),
-    })),
-    diets: [...raw.diets].sort(bySort).map(d => ({ id: d.id, label: d.label, allergenKey: d.allergenKey, count: d.count, check: checkDiet(d, forDiet) })),
+    pricePerGuest: raw.pricePerGuest, money: m,
+    courses, diets,
+    prep, days: daySections(jobs, raw.eventDate, today),
+    unresolvedPrep: needs.unresolved.filter(u => u.reason === 'UNIT').length,
+    dayPlan: dayPlan({ type: asType(raw.type), arriveMinutes: raw.arriveMinutes, courses, timeline: extras.timeline }),
+    notes: extras.notes,
+    issues, sortTitle: sortTitle(dayKey(raw.eventDate), left),
+    summary: eventSummary({ status, daysToGo: left, prep, issues: issues.length, dishCount: dishes.length }),
     canEdit: perms.canEdit, canSeeMoney: perms.canSeeMoney,
   }
 }
 
-export function buildListRow(raw: RawEvent, rc: RcInfo, costs: Map<string, RecipeCostInfo>): EventListRow {
-  const m = money(raw, dishViews(raw, costs), rc.targetPct)
+/**
+ * One row of the events list. The list does not walk each menu's recipes (that
+ * is the event page's job), so a job's AMOUNT is unknown here — but late and
+ * unassigned jobs, diets and the final count still count as things to sort.
+ */
+export function buildListRow(
+  raw: RawEvent, rc: RcInfo, costs: Map<string, RecipeCostInfo>, today: Date,
+  extras: EventExtras = NO_EXTRAS, canSeeMoney = true,
+): EventListRow {
+  const dishes = dishViews(raw, costs)
+  const m = money(raw, dishes, rc.targetPct)
+  const forDiet = dishes.map(d => ({ id: d.id, name: d.name, courseId: d.courseId, dietId: d.dietId, allergens: d.allergens }))
+  const jobs = buildJobViews(extras.jobs, null, extras.jobRecipes, extras.cookNames, raw.eventDate, today)
+  const prep = prepProgress(jobs)
+  const issues = eventIssues({
+    status: asStatus(raw.status), eventDate: dayKey(raw.eventDate), confirmedGuests: raw.confirmedGuests,
+    finalCountDue: raw.finalCountDue ? dayKey(raw.finalCountDue) : null,
+    courses: raw.courses.map(c => ({ id: c.id, name: c.name })),
+    diets: raw.diets.map(d => ({ id: d.id, label: d.label, allergenKey: d.allergenKey, count: d.count, check: checkDiet(d, forDiet) })),
+    jobs, money: canSeeMoney ? m : null,
+  }, today)
   return {
     id: raw.id, name: raw.name, type: asType(raw.type), status: asStatus(raw.status),
     eventDate: dayKey(raw.eventDate), arriveMinutes: raw.arriveMinutes,
@@ -170,6 +251,7 @@ export function buildListRow(raw: RawEvent, rc: RcInfo, costs: Map<string, Recip
     guests: guestCount(raw), guestsConfirmed: raw.confirmedGuests !== null,
     finalCountDue: raw.finalCountDue ? dayKey(raw.finalCountDue) : null, serviceStyle: raw.serviceStyle, dishCount: raw.dishes.length,
     costPerGuest: m.costPerGuest, foodCostPct: m.foodCostPct, targetPct: m.targetPct, uncosted: m.uncosted,
+    prepDone: prep.done, prepTotal: prep.total, issues: issues.length,
   }
 }
 

@@ -175,7 +175,7 @@ export function AddDishDrawer({ event, send, onClose, initialCourseId, initialDi
           ) : (
             <>
               <Field label="Dish name" htmlFor="oneoff-name"><input id="oneoff-name" className={INPUT} value={name} onChange={e => setName(e.target.value)} placeholder="Client's own cake" maxLength={120} autoFocus /></Field>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 mt-4 [&>div]:!mt-0">
                 <Field label="Cost each" htmlFor="oneoff-cost" hint="Leave blank if you don't know it."><input id="oneoff-cost" inputMode="decimal" className={INPUT} value={cost} onChange={e => setCost(e.target.value)} placeholder="$0.00" /></Field>
                 <Field label="Counted in">
                   <div className="flex gap-1.5">
