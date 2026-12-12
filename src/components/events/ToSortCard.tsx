@@ -17,7 +17,9 @@ export function ToSortCard({ event, onAction }: { event: EventView; onAction: (i
       </div>
       {event.issues.map(i => {
         // A cook can see a job needs attention, but only a Shift Lead can open it to change it.
-        const canAct = i.action === 'MENU' || i.action === 'SHOP' || event.canEdit
+        // A folded "N prep jobs…" line has no single job to open: it just scrolls to the list.
+        const folded = i.action === 'JOB' && i.refId === null
+        const canAct = i.action === 'MENU' || i.action === 'SHOP' || folded || event.canEdit
         return (
           <div key={i.key} className="flex items-start gap-3 px-3.5 md:px-[18px] py-[11px] border-t border-line">
             <div className="flex-1 min-w-0 text-[14px] text-ink [overflow-wrap:anywhere]">
@@ -25,7 +27,7 @@ export function ToSortCard({ event, onAction }: { event: EventView; onAction: (i
               {i.text}
               <small className="block text-[12.5px] text-ink-3 mt-px">{i.detail}</small>
             </div>
-            {canAct && <button type="button" className={`${LINK} shrink-0`} onClick={() => onAction(i)}>{ACTION_LABEL[i.action]}</button>}
+            {canAct && <button type="button" className={`${LINK} shrink-0`} onClick={() => onAction(i)}>{folded ? 'See list' : ACTION_LABEL[i.action]}</button>}
           </div>
         )
       })}

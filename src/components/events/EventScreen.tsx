@@ -61,6 +61,7 @@ export function EventScreen({ id }: { id: string }) {
   const act = (issue: Issue) => {
     if (issue.action === 'PICK_SWAP' && issue.refId) setAdding({ dietId: issue.refId })
     else if (issue.action === 'JOB' && issue.refId) setOpenJobId(issue.refId)
+    else if (issue.action === 'JOB') jumpTo('prep')
     else jumpTo(issue.action === 'GUESTS' ? 'guests' : issue.action === 'SHOP' ? 'shop' : 'menu')
   }
 

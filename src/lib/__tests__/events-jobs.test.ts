@@ -89,6 +89,8 @@ describe('event prep jobs', () => {
 
   it('picks a default day from shelf life, finds missing menu jobs, rounds batches, formats', () => {
     expect([defaultDayOffset(null), defaultDayOffset(3), defaultDayOffset(1), defaultDayOffset(0)]).toEqual([-1, -1, 0, 0])
+    // never on a day that has already gone: an event that is today gets its prep today, not "yesterday"
+    expect([defaultDayOffset(3, 0), defaultDayOffset(3, 1), defaultDayOffset(3, 5), defaultDayOffset(1, 0), defaultDayOffset(3, -2)]).toEqual([0, -1, -1, 0, -1])
     expect(missingMenuJobs(needs.preps, ['holl', null])).toEqual(['butter'])
     expect([halfBatches(3000, 1000), halfBatches(1500, 800), halfBatches(100, 1000), halfBatches(5, 0)]).toEqual([3, 2, 0.5, null])
     expect([fmtQty(3000), fmtQty(1.5), fmtQty(2.666)]).toEqual(['3000', '1.5', '2.67'])

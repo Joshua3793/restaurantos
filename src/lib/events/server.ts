@@ -11,7 +11,7 @@ import {
   BYPRODUCT_COST_INCLUDE, computeRecipeCost, costContext, dishServingCost, prefetchRecipes, resolveLinkedRecipes, unionAllergens,
 } from '@/lib/recipeCosts'
 import { notFound } from '@/lib/checklists/edit-server'
-import { addDays, todayMarker } from './dates'
+import { addDays, daysToGo, todayMarker } from './dates'
 import { defaultDayOffset, missingMenuJobs, type JobRecipeInfo, type RawJob } from './jobs'
 import type { NeedRecipe } from './needs'
 import { SHOP_STATUSES, type RawShopRow, type ShopItemInfo, type ShopStatus } from './shopping'
@@ -218,13 +218,13 @@ export async function loadJobRecipes(recipeIds: string[]): Promise<Map<string, J
  * double call harmless — and it never deletes: a job the menu stops needing is
  * kept and shown as "No longer needed", so a tick or a cook is never lost.
  */
-export async function ensureMenuJobs(eventId: string, missing: string[], recipes: Map<string, JobRecipeInfo>, startAt: number): Promise<number> {
+export async function ensureMenuJobs(eventId: string, missing: string[], recipes: Map<string, JobRecipeInfo>, startAt: number, daysToGo?: number): Promise<number> {
   if (missing.length === 0) return 0
   await prisma.eventJob.createMany({
     data: missing.map((recipeId, i) => ({
       eventId, source: 'MENU', recipeId,
       name: recipes.get(recipeId)?.name ?? 'Prep',
-      dayOffset: defaultDayOffset(recipes.get(recipeId)?.shelfLifeDays ?? null),
+      dayOffset: defaultDayOffset(recipes.get(recipeId)?.shelfLifeDays ?? null, daysToGo),
       sortOrder: startAt + i,
     })),
     skipDuplicates: true,
@@ -294,7 +294,7 @@ export async function loadEventView(id: string, user: User): Promise<EventView |
   const missing = live ? missingMenuJobs(needs.preps, jobs.map(j => j.recipeId)) : []
   if (missing.length > 0) {
     const next = jobs.reduce((m, j) => Math.max(m, j.sortOrder + 1), 0)
-    await ensureMenuJobs(e.id, missing, await loadJobRecipes(missing), next)
+    await ensureMenuJobs(e.id, missing, await loadJobRecipes(missing), next, daysToGo(e.eventDate, todayMarker()))
     jobs = await prisma.eventJob.findMany({ where: { eventId: e.id }, ...JOB_ROW })
   }
 

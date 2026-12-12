@@ -117,3 +117,19 @@ describe('shopping in To sort', () => {
     expect(kinds).toEqual(['JOB_OVERDUE', 'TO_BUY', 'NOT_COSTED'])
   })
 })
+
+describe('many prep jobs in the same state', () => {
+  const late = (n: number) => Array.from({ length: n }, (_, i) => jobView(`l${i}`, `Job ${i}`, { day: '2026-12-16', dayOffset: -3, flags: ['OVERDUE'] }))
+  const noCook = (n: number) => Array.from({ length: n }, (_, i) => jobView(`n${i}`, `Job ${i}`, { day: '2026-12-17', dayOffset: -2, flags: ['NO_COOK'], cookId: null }))
+
+  it('lists up to three one by one', () => {
+    expect(one({ jobs: late(3) }).map(i => i.key)).toEqual(['job-l0', 'job-l1', 'job-l2'])
+  })
+
+  it('folds more than three into one line, so the list stays readable', () => {
+    expect(one({ jobs: late(18) })).toEqual([{ key: 'jobs-overdue', kind: 'JOB_OVERDUE', tone: 'red', text: '18 prep jobs are not done', detail: 'They are from earlier days.', action: 'JOB', refId: null }])
+    expect(one({ jobs: noCook(4) })).toEqual([{ key: 'jobs-nocook', kind: 'JOB_NO_COOK', tone: 'gold', text: '4 prep jobs have no cook', detail: "They are on today's list.", action: 'JOB', refId: null }])
+    expect(one({ jobs: [...late(4), ...noCook(2)] }).map(i => i.key)).toEqual(['jobs-overdue', 'job-n0', 'job-n1'])
+  })
+})
+

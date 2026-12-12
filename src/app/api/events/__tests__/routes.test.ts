@@ -20,7 +20,7 @@ const isRcInScope = vi.fn(async () => true)
 
 const eventRow = {
   id: 'e1', name: 'Morrison holiday party', type: 'PRIVATE_PARTY', status: 'CONFIRMED', revenueCenterId: 'rc1',
-  eventDate: new Date('2026-12-19T00:00:00.000Z'), arriveMinutes: 1080, place: null, serviceStyle: null,
+  eventDate: new Date('2099-06-15T00:00:00.000Z'), arriveMinutes: 1080, place: null, serviceStyle: null,
   expectedGuests: 45, confirmedGuests: 48, finalCountDue: null, spareCovers: 2, pricePerGuest: 65,
   contactName: null, contactPhone: null, createdByName: 'Joshua',
   courses: [{ id: 'c1', name: 'Main', timeMinutes: null, sortOrder: 0 }],

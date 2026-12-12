@@ -90,7 +90,15 @@ export function eventIssues(e: {
   }
 
   const jobIssues = e.jobs.map(j => jobIssue(j, todayKey)).filter((x): x is Issue => x !== null)
-  for (const kind of JOB_ORDER) out.push(...jobIssues.filter(i => i.kind === kind))
+  for (const kind of JOB_ORDER) {
+    const same = jobIssues.filter(i => i.kind === kind)
+    // More than three in the same state read better as one line than as a wall of them.
+    if (same.length > 3 && kind === 'JOB_OVERDUE') {
+      out.push({ key: 'jobs-overdue', kind, tone: 'red', text: `${same.length} prep jobs are not done`, detail: 'They are from earlier days.', action: 'JOB', refId: null })
+    } else if (same.length > 3 && kind === 'JOB_NO_COOK') {
+      out.push({ key: 'jobs-nocook', kind, tone: 'gold', text: `${same.length} prep jobs have no cook`, detail: "They are on today's list.", action: 'JOB', refId: null })
+    } else out.push(...same)
+  }
 
   // Still to buy with the event three days away or less: one line, not one per item.
   const left = daysToGo(parseDay(e.eventDate)!, today)
