@@ -16,6 +16,7 @@ import { defaultDayOffset, missingMenuJobs, type JobRecipeInfo, type RawJob } fr
 import type { NeedRecipe } from './needs'
 import { SHOP_STATUSES, type RawShopRow, type ShopItemInfo, type ShopStatus } from './shopping'
 import { dishClashes } from './diets'
+import { buildCopy } from './copy'
 import { redactDishOption, redactEventView, redactListRow } from './redact'
 import {
   buildEventView, buildListRow, dishRecipeIds, menuNeeds,
@@ -125,6 +126,7 @@ function toRaw(e: EventRow): RawEvent {
     eventDate: e.eventDate, arriveMinutes: e.arriveMinutes, place: e.place, serviceStyle: e.serviceStyle,
     expectedGuests: e.expectedGuests, confirmedGuests: e.confirmedGuests, finalCountDue: e.finalCountDue, spareCovers: e.spareCovers,
     pricePerGuest: numOrNull(e.pricePerGuest), contactName: e.contactName, contactPhone: e.contactPhone, createdByName: e.createdByName,
+    actualGuests: e.actualGuests, leftoverNote: e.leftoverNote, changeNote: e.changeNote, wrappedAt: e.wrappedAt,
     courses: e.courses.map(c => ({ id: c.id, name: c.name, timeMinutes: c.timeMinutes, sortOrder: c.sortOrder })),
     dishes: e.dishes.map(d => ({
       id: d.id, courseId: d.courseId, sortOrder: d.sortOrder, name: d.name, recipeId: d.recipeId,
@@ -390,4 +392,57 @@ export async function dishOptions(
     }
     return [money ? opt : redactDishOption(opt)]
   })
+}
+
+/**
+ * A new draft event from an existing one: its plan comes along (see copy.ts for
+ * what does and does not). null = the source does not exist or is out of reach.
+ * One nested create makes the event with its courses, diets, jobs and day plan;
+ * the dishes follow once the new course and diet ids exist. If the dishes fail,
+ * the half-made event is removed rather than left behind.
+ */
+export async function copyEvent(
+  sourceId: string, user: User, input: { name?: string; eventDate: Date; expectedGuests?: number },
+): Promise<string | null> {
+  const src = await prisma.event.findUnique({ where: { id: sourceId }, include: EVENT_ROW })
+  if (!src || !(await isRcInScope(user, src.revenueCenterId))) return null
+  await assertRcWritable(user, src.revenueCenterId)
+  const raw = toRaw(src)
+  const plan = buildCopy({
+    id: src.id, name: src.name, type: src.type, revenueCenterId: src.revenueCenterId,
+    arriveMinutes: src.arriveMinutes, place: src.place, serviceStyle: src.serviceStyle, spareCovers: src.spareCovers,
+    pricePerGuest: raw.pricePerGuest, courses: raw.courses, diets: raw.diets, dishes: raw.dishes,
+    jobs: src.jobs.map(j => ({ source: j.source, recipeId: j.recipeId, name: j.name, qtyText: j.qtyText, dayOffset: j.dayOffset, byMinutes: j.byMinutes, sortOrder: j.sortOrder })),
+    timeline: src.timeline.map(t => ({ timeMinutes: t.timeMinutes, title: t.title, note: t.note, sortOrder: t.sortOrder })),
+  }, {
+    name: input.name ?? `${src.name} (copy)`, eventDate: input.eventDate, expectedGuests: input.expectedGuests ?? src.expectedGuests,
+  }, actorName(user))
+
+  const made = await prisma.event.create({
+    data: {
+      ...plan.event,
+      courses: { create: plan.courses.map(({ key: _key, ...c }) => c) },
+      diets: { create: plan.diets.map(({ key: _key, ...d }) => d) },
+      jobs: { create: plan.jobs },
+      timeline: { create: plan.timeline },
+    },
+    include: { courses: { select: { id: true, name: true, sortOrder: true } }, diets: { select: { id: true, label: true, sortOrder: true } } },
+  })
+  // Match each new course / diet to the one it was copied from by its place and name.
+  const courseId = new Map(plan.courses.map(c => [c.key, made.courses.find(n => n.sortOrder === c.sortOrder && n.name === c.name)?.id]))
+  const dietId = new Map(plan.diets.map(d => [d.key, made.diets.find(n => n.sortOrder === d.sortOrder && n.label === d.label)?.id]))
+  const dishes = plan.dishes.flatMap(d => {
+    const course = courseId.get(d.courseKey)
+    return course ? [{
+      eventId: made.id, courseId: course, dietId: d.dietKey ? dietId.get(d.dietKey) ?? null : null, sortOrder: d.sortOrder,
+      name: d.name, recipeId: d.recipeId, customCostEach: d.customCostEach, perGuest: d.perGuest, unitLabel: d.unitLabel,
+    }] : []
+  })
+  try {
+    if (dishes.length > 0) await prisma.eventDish.createMany({ data: dishes })
+  } catch (err) {
+    await prisma.event.delete({ where: { id: made.id } }).catch(() => {})
+    throw err
+  }
+  return made.id
 }

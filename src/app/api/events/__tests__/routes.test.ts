@@ -44,6 +44,8 @@ const recipeBook = [
 ]
 const eventFindUnique = vi.fn(async () => eventRow as typeof eventRow | null)
 const eventUpdate = vi.fn(async (a: unknown) => a)
+const eventCreate = vi.fn()
+const dishCreateMany = vi.fn(async (a: unknown) => a)
 const dietFindFirst = vi.fn()
 const dietDelete = vi.fn(async (a: unknown) => a)
 const jobFindFirst = vi.fn()
@@ -61,7 +63,11 @@ const shopCreate = vi.fn(async (a: unknown) => a)
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    event: { findUnique: (...a: unknown[]) => eventFindUnique(...(a as [])), update: (...a: unknown[]) => eventUpdate(...(a as [unknown])) },
+    event: {
+      findUnique: (...a: unknown[]) => eventFindUnique(...(a as [])), update: (...a: unknown[]) => eventUpdate(...(a as [unknown])),
+      create: (...a: unknown[]) => eventCreate(...a),
+    },
+    eventDish: { createMany: (...a: unknown[]) => dishCreateMany(...(a as [unknown])) },
     eventDiet: { findFirst: (...a: unknown[]) => dietFindFirst(...a), delete: (...a: unknown[]) => dietDelete(...(a as [unknown])) },
     eventJob: {
       findFirst: (...a: unknown[]) => jobFindFirst(...a), findMany: (...a: unknown[]) => jobFindMany(...(a as [])),
@@ -118,6 +124,8 @@ const jobsRoute = await import('@/app/api/events/[id]/jobs/route')
 const jobRoute = await import('@/app/api/events/[id]/jobs/[jobId]/route')
 const notesRoute = await import('@/app/api/events/[id]/notes/route')
 const shopRoute = await import('@/app/api/events/[id]/shopping/route')
+const wrapRoute = await import('@/app/api/events/[id]/wrap-up/route')
+const copyRoute = await import('@/app/api/events/[id]/copy/route')
 
 const req = (body?: unknown) => ({ json: async () => body, url: 'http://x/api/events/e1' }) as unknown as NextRequest
 const ctx = { params: { id: 'e1' } }
@@ -384,6 +392,70 @@ describe('the shopping list', () => {
     shopFindFirst.mockResolvedValue(null)
     expect((await shopRoute.PUT(req({ rowId: 'elsewhere', status: 'ARRIVED' }), ctx)).status).toBe(404)
     expect((await shopRoute.PUT(req({ inventoryItemId: 'nope', status: 'ARRIVED' }), ctx)).status).toBe(404)
+  })
+})
+
+describe('after the event', () => {
+  it('does not open before the event day', async () => {
+    const res = await wrapRoute.POST(req({ actualGuests: 46, done: true }), ctx)
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('This opens on the day of the event')
+    expect(eventUpdate).not.toHaveBeenCalled()
+  })
+
+  it('saves the write-up and marks the event done', async () => {
+    eventFindUnique.mockResolvedValue({ ...eventRow, eventDate: new Date('2026-12-01T00:00:00.000Z') })
+    const res = await wrapRoute.POST(req({ actualGuests: 46, leftoverNote: '6 portions of short rib', done: true }), ctx)
+    expect(res.status).toBe(200)
+    const arg = eventUpdate.mock.calls[0][0] as { where: unknown; data: Record<string, unknown> }
+    expect(arg.where).toEqual({ id: 'e1' })
+    expect(arg.data).toMatchObject({ actualGuests: 46, leftoverNote: '6 portions of short rib', status: 'DONE' })
+    expect(arg.data.wrappedAt).toBeInstanceOf(Date)
+  })
+
+  it('can be reopened, and is not for cooks', async () => {
+    eventFindUnique.mockResolvedValue({ ...eventRow, eventDate: new Date('2026-12-01T00:00:00.000Z') })
+    await wrapRoute.POST(req({ done: false }), ctx)
+    expect((eventUpdate.mock.calls[0][0] as { data: unknown }).data).toEqual({ status: 'CONFIRMED', wrappedAt: null })
+    role = 'STAFF'
+    expect((await wrapRoute.POST(req({ actualGuests: 46 }), ctx)).status).toBe(403)
+  })
+})
+
+describe('copying an event', () => {
+  it('makes a new draft with the menu, the prep days and the day plan', async () => {
+    role = 'LEAD'
+    eventCreate.mockResolvedValue({ id: 'new1', courses: [{ id: 'nc1', name: 'Main', sortOrder: 0 }], diets: [] })
+    const res = await copyRoute.POST(req({ name: 'Chen anniversary', eventDate: '2027-02-14', expectedGuests: 30 }), ctx)
+    expect(res.status).toBe(201)
+    expect(await res.json()).toEqual({ id: 'new1' })
+    const { data } = eventCreate.mock.calls[0][0] as { data: Record<string, any> }
+    expect(data).toMatchObject({ name: 'Chen anniversary', status: 'DRAFT', revenueCenterId: 'rc1', expectedGuests: 30, copiedFromId: 'e1', createdByName: 'Sam Lee', pricePerGuest: 65 })
+    expect(data.eventDate.toISOString()).toBe('2027-02-14T00:00:00.000Z')
+    expect(data).not.toHaveProperty('confirmedGuests')
+    expect(data.courses.create).toEqual([{ name: 'Main', timeMinutes: null, sortOrder: 0 }])
+    expect(data.jobs.create).toEqual([{ source: 'MENU', recipeId: 'p1', name: 'Hollandaise', qtyText: null, dayOffset: -1, byMinutes: null, sortOrder: 0 }])
+    expect(dishCreateMany).toHaveBeenCalledWith({
+      data: [{ eventId: 'new1', courseId: 'nc1', dietId: null, sortOrder: 0, name: 'Brisket & Eggs', recipeId: 'r1', customCostEach: null, perGuest: 1, unitLabel: 'portions' }],
+    })
+  })
+
+  it('names the copy after the original when no name is given, and keeps its guest count', async () => {
+    role = 'LEAD'
+    eventCreate.mockResolvedValue({ id: 'new2', courses: [{ id: 'nc1', name: 'Main', sortOrder: 0 }], diets: [] })
+    await copyRoute.POST(req({ eventDate: '2027-02-14' }), ctx)
+    expect((eventCreate.mock.calls[0][0] as { data: Record<string, unknown> }).data).toMatchObject({ name: 'Morrison holiday party (copy)', expectedGuests: 45 })
+  })
+
+  it('needs a date, a Shift Lead, and an event you can open', async () => {
+    role = 'LEAD'
+    expect((await copyRoute.POST(req({ name: 'x' }), ctx)).status).toBe(400)
+    isRcInScope.mockResolvedValue(false)
+    expect((await copyRoute.POST(req({ eventDate: '2027-02-14' }), ctx)).status).toBe(404)
+    isRcInScope.mockResolvedValue(true)
+    role = 'STAFF'
+    expect((await copyRoute.POST(req({ eventDate: '2027-02-14' }), ctx)).status).toBe(403)
+    expect(eventCreate).not.toHaveBeenCalled()
   })
 })
 
