@@ -56,6 +56,13 @@ describe('event prep jobs', () => {
     expect(views([job('f', { recipeId: 'holl', dayOffset: -3, done: true })])[0].flags).toEqual([]) // done clears them
   })
 
+  it('without a menu walk (the events list) still flags late and unassigned jobs, and says nothing about amounts', () => {
+    const [late, fine] = buildJobViews([job('a', { recipeId: 'holl', dayOffset: -3 }), job('b', { recipeId: 'aioli', dayOffset: -1, cookId: 'c1' })], null, recipes, cooks, event, today)
+    expect(late.flags).toEqual(['OVERDUE', 'NO_COOK'])
+    expect([late.qty, late.qtyLabel]).toEqual([null, ''])
+    expect(fine.flags).toEqual([])
+  })
+
   it('shows a manual job as typed, with its cook', () => {
     const [j] = views([job('m', { source: 'MANUAL', name: 'Polish the platters', qtyText: '12 platters', cookId: 'c1', dayOffset: 0, byMinutes: 840 })])
     expect([j.name, j.qtyLabel, j.qty, j.cookName, j.day, j.keepsDays]).toEqual(['Polish the platters', '12 platters', null, 'Jordan R.', '2026-12-19', null])

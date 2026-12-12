@@ -104,11 +104,13 @@ export function relLabel(dayOffset: number): string {
 }
 
 export function buildJobViews(
-  raw: RawJob[], needs: NeedsResult, recipes: Map<string, JobRecipeInfo>, cookNames: Map<string, string>,
+  raw: RawJob[], needs: NeedsResult | null, recipes: Map<string, JobRecipeInfo>, cookNames: Map<string, string>,
   eventDate: Date, today: Date,
 ): JobView[] {
-  const need = new Map(needs.preps.map(p => [p.recipeId, p.qty]))
-  const noUnit = new Set(needs.unresolved.filter(u => u.reason === 'UNIT').map(u => u.recipeId))
+  // `needs` null = the menu was not walked (the events list): amounts are unknown,
+  // so nothing is said about them — but late and unassigned jobs are still flagged.
+  const need = new Map((needs?.preps ?? []).map(p => [p.recipeId, p.qty]))
+  const noUnit = new Set((needs?.unresolved ?? []).filter(u => u.reason === 'UNIT').map(u => u.recipeId))
   const todayKey = dayKey(today)
 
   return raw.map(j => {
@@ -128,7 +130,9 @@ export function buildJobViews(
       suggestedQty = j.recipeId ? need.get(j.recipeId) ?? null : null
       qty = j.qtyOverride ?? suggestedQty
       unit = recipe?.yieldUnit ?? null
-      if (qty === null) {
+      if (qty === null && needs === null) {
+        qtyLabel = ''
+      } else if (qty === null) {
         if (j.recipeId && noUnit.has(j.recipeId)) { flags.push('NO_AMOUNT'); qtyLabel = 'Amount not worked out' }
         else { flags.push('NOT_NEEDED'); qtyLabel = 'No longer needed by the menu' }
       } else {

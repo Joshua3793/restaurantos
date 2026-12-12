@@ -9,6 +9,8 @@ export function redactEventView(v: EventView): EventView {
     pricePerGuest: null,
     money: null,
     canSeeMoney: false,
+    // Belt and braces: buildEventView already leaves it out for a cook.
+    issues: v.issues.filter(i => i.kind !== 'NOT_COSTED'),
     courses: v.courses.map(c => ({
       ...c,
       // costState would leak "this has no price" — a cook just sees the dish.

@@ -247,3 +247,110 @@ export function parseDietInput(b: Body, mode: 'create' | 'patch'): Parsed<DietWr
   } else if (create) d.count = 0
   return { ok: true, data: d }
 }
+
+// ── stage 2: prep jobs, day-plan lines, notes ────────────────────────────────
+
+export type JobWrite = Partial<{
+  name: string; recipeId: string | null; qtyText: string | null; qtyOverride: number | null
+  dayOffset: number; byMinutes: number | null; cookId: string | null; done: boolean; sortOrder: number
+}>
+export type TimelineWrite = Partial<{ timeMinutes: number; title: string; note: string | null; sortOrder: number }>
+
+export function parseJobInput(b: Body, mode: 'create' | 'patch'): Parsed<JobWrite> {
+  const create = mode === 'create'
+  const d: JobWrite = {}
+
+  if (create) {
+    // A job is something typed in, or a prep recipe picked from Recipes (its name comes from the recipe).
+    const recipeId = idOf(b.recipeId) ?? null
+    const name = text(b.name, 120)
+    if (recipeId === null && name === undefined) return fail('Give the job a name')
+    if (name !== undefined) d.name = name
+    d.recipeId = recipeId
+  } else if (has(b, 'name')) {
+    const v = text(b.name, 120)
+    if (v === undefined) return fail('Give the job a name')
+    d.name = v
+  }
+  if (has(b, 'qtyText')) {
+    const v = optText(b.qtyText, 60)
+    if (v === undefined) return fail('That is too long')
+    d.qtyText = v
+  }
+  if (has(b, 'qtyOverride')) {
+    if (b.qtyOverride === null) d.qtyOverride = null
+    else {
+      const v = numIn(b.qtyOverride, 0, 1_000_000)
+      if (v === undefined) return fail('The amount must be a number')
+      d.qtyOverride = v
+    }
+  }
+  if (has(b, 'dayOffset')) {
+    const v = intIn(b.dayOffset, -30, 0)
+    if (v === undefined) return fail('Pick a day')
+    d.dayOffset = v
+  }
+  if (has(b, 'byMinutes')) {
+    if (b.byMinutes === null) d.byMinutes = null
+    else {
+      const v = intIn(b.byMinutes, 0, 1439)
+      if (v === undefined) return fail('Pick a time')
+      d.byMinutes = v
+    }
+  }
+  if (has(b, 'cookId')) {
+    if (b.cookId === null) d.cookId = null
+    else {
+      const v = idOf(b.cookId)
+      if (!v) return fail('Pick a cook')
+      d.cookId = v
+    }
+  }
+  if (has(b, 'done')) {
+    if (typeof b.done !== 'boolean') return fail('Could not save that')
+    d.done = b.done
+  }
+  if (has(b, 'sortOrder')) {
+    const v = intIn(b.sortOrder, 0, 10000)
+    if (v === undefined) return fail('Could not move that')
+    d.sortOrder = v
+  }
+  return { ok: true, data: d }
+}
+
+/** Exactly a tick or an un-tick — the one job write a cook may make. */
+export function isTickOnly(d: JobWrite): boolean {
+  const keys = Object.keys(d)
+  return keys.length === 1 && keys[0] === 'done'
+}
+
+export function parseTimelineInput(b: Body, mode: 'create' | 'patch'): Parsed<TimelineWrite> {
+  const create = mode === 'create'
+  const d: TimelineWrite = {}
+  if (create || has(b, 'timeMinutes')) {
+    const v = intIn(b.timeMinutes, 0, 1439)
+    if (v === undefined) return fail('Pick a time')
+    d.timeMinutes = v
+  }
+  if (create || has(b, 'title')) {
+    const v = text(b.title, 120)
+    if (v === undefined) return fail('Give it a name')
+    d.title = v
+  }
+  if (has(b, 'note')) {
+    const v = optText(b.note, 200)
+    if (v === undefined) return fail('That is too long')
+    d.note = v
+  }
+  if (has(b, 'sortOrder')) {
+    const v = intIn(b.sortOrder, 0, 10000)
+    if (v === undefined) return fail('Could not move that')
+    d.sortOrder = v
+  }
+  return { ok: true, data: d }
+}
+
+export function parseNoteInput(b: Body): Parsed<{ body: string }> {
+  const v = text(b.body, 1000)
+  return v === undefined ? fail('Write the note first') : { ok: true, data: { body: v } }
+}
