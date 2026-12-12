@@ -17,6 +17,7 @@ export function redactEventView(v: EventView): EventView {
       total: 0,
       lines: v.shopping.lines.map(l => ({ ...l, about: null })),
       covered: v.shopping.covered.map(l => ({ ...l, about: null })),
+      tiny: v.shopping.tiny.map(l => ({ ...l, about: null })),
     },
     courses: v.courses.map(c => ({
       ...c,

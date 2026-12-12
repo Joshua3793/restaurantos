@@ -273,7 +273,7 @@ describe('event page payload — shopping', () => {
   })
 
   it('has an empty list when nothing is known', () => {
-    expect(view.shopping).toEqual({ lines: [], covered: [], total: 0, toBuy: 0, unresolved: 0 })
+    expect(view.shopping).toEqual({ lines: [], covered: [], tiny: [], total: 0, toBuy: 0, unresolved: 0 })
   })
 
   it('strips the shopping costs for a cook, and keeps the amounts and statuses', () => {
@@ -282,6 +282,18 @@ describe('event page payload — shopping', () => {
     expect(red.shopping.lines.every(l => l.about === null)).toBe(true)
     expect(red.shopping.lines.find(l => l.inventoryItemId === 'rib')!.suggested).toBe(14100)
     expect(JSON.stringify(red)).not.toMatch(/267\.1|0\.01895/)
+  })
+
+  it('strips the cost of a folded pinch for a cook too', () => {
+    const pinch: EventExtras = {
+      ...shopExtras,
+      needRecipes: new Map([...shopExtras.needRecipes, ['r2', nr('r2', 'MENU', 1, 'portion', [{ linkedRecipeId: null, inventoryItemId: 'vanilla', qty: 0.1, unit: 'ml' }])]]),
+      shopItems: new Map([['vanilla', { id: 'vanilla', name: 'Vanilla extract', baseUnit: 'ml', bridge: null, density: null, pricePerBase: 0.05, supplier: null, onShelf: 0, invoiceDay: null }]]),
+    }
+    const v = buildEventView(raw, rc, costs, today, perms, pinch)
+    expect(v.shopping.tiny.map(l => [l.name, l.about])).toEqual([['Vanilla extract', expect.closeTo(0.23, 2)]]) // 46 plates × 0.1 ml at 5¢
+    const red = redactEventView(v)
+    expect(red.shopping.tiny.map(l => [l.name, l.about, l.need])).toEqual([['Vanilla extract', null, expect.closeTo(4.6, 5)]])
   })
 })
 

@@ -4,6 +4,8 @@
 // add one by hand. The status is a drop-down a person picks. The lines under a
 // name are HINTS (what the shelf holds, an invoice that carried the item); a
 // hint turns gold when it points at a different status, and never changes one.
+// Two groups sit folded under the list: what the shelf covers, and pinches
+// (1 g of baking soda). "Add to list" puts either back in the chef's hands.
 import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react'
 import { fmtQty } from '@/lib/events/jobs'
@@ -93,13 +95,37 @@ function Row({ line, event, send, onError }: { line: ShopLine; event: EventView;
   )
 }
 
+const have = (l: ShopLine) => (l.onShelf === null ? 'stock not known' : l.onShelf <= 0 ? 'have none' : `have ${shown(l.onShelf, l)} ${l.unit}`)
+
+/** A folded group of lines the app left off the list. Opening it shows each with "Add to list". */
+function Folded({ title, lines, send, onError }: { title: string; lines: ShopLine[]; send: SendFn; onError: (e: string | null) => void }) {
+  const [open, setOpen] = useState(false)
+  if (lines.length === 0) return null
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className="flex items-center gap-1.5 w-full min-h-[44px] px-3.5 md:px-[18px] border-t border-line text-left text-[13px] text-ink-3 hover:text-ink">
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        {title} ({lines.length})
+      </button>
+      {open && lines.map(l => (
+        <div key={l.key} className="flex items-center gap-3 px-3.5 md:px-[18px] py-[9px] border-t border-line">
+          <div className="flex-1 min-w-0">
+            <span className="text-[13.5px] text-ink-2 [overflow-wrap:anywhere]">{l.name}</span>
+            <span className={`${ME} block uppercase`}>Needs {shown(l.need, l)} {l.unit} · {have(l)}</span>
+          </div>
+          <button type="button" className={LINK} onClick={async () => onError(await send('PUT', '/shopping', { inventoryItemId: l.inventoryItemId, status: 'TO_BUY' }))}>Add to list</button>
+        </div>
+      ))}
+    </>
+  )
+}
+
 export function ShoppingCard({ event, send }: { event: EventView; send: SendFn }) {
   const { shopping: s, canEdit, canSeeMoney } = event
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [qty, setQty] = useState('')
-  const [open, setOpen] = useState(false)
 
   async function add() {
     const e = await send('POST', '/shopping', { customName: name, qtyText: qty })
@@ -122,7 +148,7 @@ export function ShoppingCard({ event, send }: { event: EventView; send: SendFn }
           <span>Item</span><span className="text-right">To buy</span>{canSeeMoney && <span className="text-right">About</span>}<span className="text-right">Status</span><span />
         </div>
       )}
-      {s.lines.length === 0 && s.covered.length === 0 && !adding && (
+      {s.lines.length === 0 && s.covered.length === 0 && s.tiny.length === 0 && !adding && (
         <p className="px-3.5 md:px-[18px] py-4 border-t border-line text-[13px] text-ink-3">Nothing to buy yet. Add dishes to the menu and what they need shows up here.</p>
       )}
       {s.lines.map(l => <Row key={l.key} line={l} event={event} send={send} onError={setError} />)}
@@ -136,23 +162,8 @@ export function ShoppingCard({ event, send }: { event: EventView; send: SendFn }
         </div>
       )}
 
-      {s.covered.length > 0 && (
-        <>
-          <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className="flex items-center gap-1.5 w-full min-h-[44px] px-3.5 md:px-[18px] border-t border-line text-left text-[13px] text-ink-3 hover:text-ink">
-            {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            Covered by the shelf ({s.covered.length})
-          </button>
-          {open && s.covered.map(l => (
-            <div key={l.key} className="flex items-center gap-3 px-3.5 md:px-[18px] py-[9px] border-t border-line">
-              <div className="flex-1 min-w-0">
-                <span className="text-[13.5px] text-ink-2 [overflow-wrap:anywhere]">{l.name}</span>
-                <span className={`${ME} block uppercase`}>Needs {shown(l.need, l)} {l.unit} · have {shown(l.onShelf, l)} {l.unit}</span>
-              </div>
-              <button type="button" className={LINK} onClick={async () => setError(await send('PUT', '/shopping', { inventoryItemId: l.inventoryItemId, status: 'TO_BUY' }))}>Add to list</button>
-            </div>
-          ))}
-        </>
-      )}
+      <Folded title="Covered by the shelf" lines={s.covered} send={send} onError={setError} />
+      <Folded title="Tiny amounts, under 10 g or 10 ml" lines={s.tiny} send={send} onError={setError} />
 
       {(s.lines.length > 0 || s.unresolved > 0) && (
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 px-3.5 md:px-[18px] py-3 border-t border-line bg-bg rounded-b-xl text-[13px] text-ink-3">

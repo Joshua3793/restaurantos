@@ -74,9 +74,11 @@ export interface Shopping {
   lines: ShopLine[]
   /** Fully covered by the shelf and untouched — shown folded away. */
   covered: ShopLine[]
-  /** $ over lines not marked "Enough on shelf". */
+  /** A pinch the menu needs (see `isTiny`), untouched — shown folded away, like `covered`. */
+  tiny: ShopLine[]
+  /** $ over `lines` not marked "Enough on shelf" (a folded pinch is not counted). */
   total: number
-  /** Lines still marked "To buy". */
+  /** `lines` still marked "To buy". */
   toBuy: number
   /** Ingredient lines that could not be converted, or whose item is gone. */
   unresolved: number
@@ -87,6 +89,22 @@ export function displayUnit(baseUnit: string, qty: number): { unit: string; fact
   if (baseUnit === 'g' && qty >= 1000) return { unit: 'kg', factor: 1000 }
   if (baseUnit === 'ml' && qty >= 1000) return { unit: 'l', factor: 1000 }
   return { unit: baseUnit, factor: 1 }
+}
+
+/** A weighed or poured amount the menu needs under this many g / ml is a pinch. */
+export const TINY_NEED = 10
+/** …unless that pinch is worth this many dollars or more (saffron), which is a real thing to buy. */
+export const TINY_WORTH = 1
+
+/**
+ * A real menu calls for 1 g of baking soda. Such a line is folded away, not shown
+ * as something to buy. It goes by what the menu NEEDS, never by the gap on the
+ * shelf (500 g needed with 495 g in is "nearly out", not a pinch); a count is
+ * never tiny (one lemon is a real thing to buy); and a pinch with no price folds.
+ */
+export function isTiny(baseUnit: string, need: number, about: number | null): boolean {
+  if (baseUnit !== 'g' && baseUnit !== 'ml') return false
+  return need < TINY_NEED && (about === null || about < TINY_WORTH)
 }
 
 const byName = (a: ShopLine, b: ShopLine) => a.name.localeCompare(b.name)
@@ -107,6 +125,7 @@ export function buildShopping(itemLines: ItemLine[], items: Map<string, ShopItem
   const rowByItem = new Map(rows.filter(r => r.inventoryItemId).map(r => [r.inventoryItemId!, r]))
   const lines: ShopLine[] = []
   const covered: ShopLine[] = []
+  const tiny: ShopLine[] = []
 
   const itemLine = (info: ShopItemInfo, needed: number | null, row: RawShopRow | undefined): ShopLine => {
     const suggested = needed === null ? null : Math.max(0, needed - (info.onShelf ?? 0))
@@ -126,13 +145,18 @@ export function buildShopping(itemLines: ItemLine[], items: Map<string, ShopItem
     }
   }
 
-  // 2. What the menu needs. A line the chef took off stays off.
+  // 2. What the menu needs. A line the chef took off stays off; one the chef
+  //    touched is on the list; the rest fold away when the shelf covers them or
+  //    when they are a pinch.
   for (const [itemId, needed] of need) {
     const row = rowByItem.get(itemId)
     if (row?.removed) continue
-    const l = itemLine(items.get(itemId)!, needed, row)
-    if (row || (l.suggested ?? 0) > 0) lines.push(l)
-    else covered.push(l)
+    const info = items.get(itemId)!
+    const l = itemLine(info, needed, row)
+    if (row) lines.push(l)
+    else if ((l.suggested ?? 0) <= 0) covered.push(l)
+    else if (isTiny(info.baseUnit, needed, l.about)) tiny.push(l)
+    else lines.push(l)
   }
   // 3. Lines the chef set that the menu no longer calls for — kept, and said so.
   for (const row of rows) {
@@ -153,8 +177,9 @@ export function buildShopping(itemLines: ItemLine[], items: Map<string, ShopItem
 
   lines.sort(byName)
   covered.sort(byName)
+  tiny.sort(byName)
   return {
-    lines, covered, unresolved,
+    lines, covered, tiny, unresolved,
     total: lines.reduce((sum, l) => sum + (l.about ?? 0), 0),
     toBuy: lines.filter(l => l.status === 'TO_BUY' && (l.manual || (l.qty ?? 0) > 0)).length,
   }
