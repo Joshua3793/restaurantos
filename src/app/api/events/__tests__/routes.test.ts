@@ -104,9 +104,8 @@ vi.mock('@/lib/rc-scope', () => ({
 }))
 // Stock and item prices: nothing on the shelf, 2 cents a gram.
 vi.mock('@/lib/count-expected', () => ({ getTheoreticalStockMap: async () => new Map() }))
-vi.mock('@/lib/item-model', () => ({
-  PRICING_SELECT: {}, asChainItem: (r: unknown) => r, pricePerBaseUnit: () => 0.02, eachMeasureOf: () => null, densityOf: () => null,
-}))
+vi.mock('@/lib/item-model', () => ({ PRICING_SELECT: {}, eachMeasureOf: () => null, densityOf: () => null }))
+vi.mock('@/lib/cost-basis', () => ({ lastCost: () => 0.02 }))
 // One recipe that costs $7.90 a portion and contains milk.
 vi.mock('@/lib/recipeCosts', () => ({
   BYPRODUCT_COST_INCLUDE: {},

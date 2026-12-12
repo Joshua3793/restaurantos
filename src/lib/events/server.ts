@@ -4,7 +4,8 @@ import type { Prisma, User } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { atLeast } from '@/lib/roles'
 import { isRcInScope, resolveScopedRcIds, assertRcWritable } from '@/lib/rc-scope'
-import { PRICING_SELECT, asChainItem, densityOf, eachMeasureOf, pricePerBaseUnit } from '@/lib/item-model'
+import { PRICING_SELECT, densityOf, eachMeasureOf } from '@/lib/item-model'
+import { lastCost } from '@/lib/cost-basis'
 import { getTheoreticalStockMap } from '@/lib/count-expected'
 import { displayDayKey } from '@/lib/prep-day'
 import {
@@ -264,7 +265,8 @@ export async function loadShopItems(itemIds: string[], rcId: string, since: Date
     if (!latest.has(l.inventoryItemId) || latest.get(l.inventoryItemId)! < d) latest.set(l.inventoryItemId, d)
   }
   for (const it of items) {
-    const price = pricePerBaseUnit(asChainItem(it))
+    // What it costs to buy now. Read through cost-basis — the one cost function — never the engine directly.
+    const price = lastCost(it)
     const shelf = stock.get(it.id)
     out.set(it.id, {
       id: it.id, name: it.itemName, baseUnit: it.baseUnit,
