@@ -8,7 +8,7 @@ import type { DietCheck } from './diets'
 import type { JobView } from './jobs'
 import type { EventStatus } from './types'
 
-export type IssueKind = 'FINAL_COUNT' | 'DIET' | 'JOB_OVERDUE' | 'JOB_NO_COOK' | 'JOB_NO_AMOUNT' | 'JOB_TOO_EARLY' | 'NOT_COSTED'
+export type IssueKind = 'FINAL_COUNT' | 'DIET' | 'JOB_OVERDUE' | 'JOB_NO_COOK' | 'JOB_NO_AMOUNT' | 'JOB_TOO_EARLY' | 'TO_BUY' | 'NOT_COSTED'
 
 export interface Issue {
   key: string
@@ -17,7 +17,7 @@ export interface Issue {
   text: string
   detail: string
   /** What the page opens when the chef acts on it. */
-  action: 'GUESTS' | 'PICK_SWAP' | 'JOB' | 'MENU'
+  action: 'GUESTS' | 'PICK_SWAP' | 'JOB' | 'SHOP' | 'MENU'
   refId: string | null
 }
 
@@ -54,6 +54,8 @@ export function eventIssues(e: {
   diets: DietLike[]
   jobs: JobView[]
   money: MoneyBlock | null
+  /** Lines still marked "To buy"; omitted or null where the shopping list was not worked out (the events list). */
+  shopping?: { toBuy: number } | null
 }, today: Date): Issue[] {
   if (e.status === 'DONE' || e.status === 'CANCELLED') return []
   const out: Issue[] = []
@@ -89,6 +91,16 @@ export function eventIssues(e: {
 
   const jobIssues = e.jobs.map(j => jobIssue(j, todayKey)).filter((x): x is Issue => x !== null)
   for (const kind of JOB_ORDER) out.push(...jobIssues.filter(i => i.kind === kind))
+
+  // Still to buy with the event three days away or less: one line, not one per item.
+  const left = daysToGo(parseDay(e.eventDate)!, today)
+  if (e.shopping && e.shopping.toBuy > 0 && left >= 0 && left <= 3) {
+    out.push({
+      key: 'shop', kind: 'TO_BUY', tone: 'gold', text: `${many(e.shopping.toBuy, 'thing')} still to buy`,
+      detail: left === 0 ? 'The event is today.' : left === 1 ? 'The event is tomorrow.' : `The event is in ${left} days.`,
+      action: 'SHOP', refId: null,
+    })
+  }
 
   if (e.money && e.money.uncosted > 0) {
     const n = e.money.uncosted
