@@ -195,6 +195,7 @@ model InventoryItem {
   wastageLogs       WastageLog[]
   revenueCenters    ItemRevenueCenter[]
   aliases           ItemSupplierAlias[]
+  eventShopItems    EventShopItem[]          @relation("EventShopItemInventory")
 }
 
 model Invoice {
@@ -936,6 +937,7 @@ model Event {
   jobs            EventJob[]
   timeline        EventTimelineItem[]
   notes           EventNote[]
+  shopItems       EventShopItem[]
 
   @@index([revenueCenterId, eventDate])
 }
@@ -1037,6 +1039,29 @@ model EventNote {
   createdAt  DateTime @default(now())
   event      Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
+  @@index([eventId])
+}
+
+/// The chef's decisions about one line of an event's shopping list — nothing else.
+/// The SUGGESTION (what the menu needs, less what is on the shelf) is never stored:
+/// it is worked out at read time (src/lib/events/shopping.ts) and merged with these rows.
+/// `status` is always picked by a person; the app only shows hints beside it.
+model EventShopItem {
+  id              String         @id @default(cuid())
+  eventId         String
+  inventoryItemId String? // null = a line the chef typed in by hand
+  customName      String? // hand-typed lines
+  qtyOverride     Decimal? // the chef's amount, in the item's base unit; null = follow the suggestion
+  qtyText         String? // hand-typed lines: free text, e.g. "2 cases"
+  status          String         @default("TO_BUY") // TO_BUY | ORDERED | ARRIVED | ON_SHELF
+  removed         Boolean        @default(false) // the chef took a suggested line off the list
+  statusByName    String?
+  statusAt        DateTime?
+  createdAt       DateTime       @default(now())
+  event           Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  inventoryItem   InventoryItem? @relation("EventShopItemInventory", fields: [inventoryItemId], references: [id], onDelete: SetNull)
+
+  @@unique([eventId, inventoryItemId]) // NULL item ids do not collide in Postgres
   @@index([eventId])
 }
 
