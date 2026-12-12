@@ -284,3 +284,19 @@ describe('event page payload — shopping', () => {
     expect(JSON.stringify(red)).not.toMatch(/267\.1|0\.01895/)
   })
 })
+
+// ── stage 4: after the event ────────────────────────────────────────────────
+describe('event page payload — after the event', () => {
+  it('opens the wrap-up on the event day, not before', () => {
+    expect(view.wrap).toEqual({ open: false, actualGuests: null, leftoverNote: null, changeNote: null, wrappedAt: null })
+    expect(buildEventView(raw, rc, costs, parseDay('2026-12-19')!, perms).wrap.open).toBe(true)
+    expect(buildEventView(raw, rc, costs, parseDay('2026-12-22')!, perms).wrap.open).toBe(true)
+    expect(buildEventView({ ...raw, status: 'CANCELLED' }, rc, costs, parseDay('2026-12-22')!, perms).wrap.open).toBe(false)
+  })
+
+  it('carries what was written afterwards', () => {
+    const done = buildEventView({ ...raw, status: 'DONE', actualGuests: 46, leftoverNote: '6 portions of short rib', changeNote: 'Less bread', wrappedAt: new Date('2026-12-20T18:00:00.000Z') }, rc, costs, parseDay('2026-12-22')!, perms)
+    expect(done.wrap).toEqual({ open: true, actualGuests: 46, leftoverNote: '6 portions of short rib', changeNote: 'Less bread', wrappedAt: '2026-12-20T18:00:00.000Z' })
+  })
+})
+

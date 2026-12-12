@@ -418,3 +418,48 @@ export function parseShopCreate(b: Body): Parsed<{ customName: string; qtyText?:
   }
   return { ok: true, data: d }
 }
+
+// ── stage 4: copy an event; the after-the-event write-up ────────────────────
+
+export function parseCopyInput(b: Body): Parsed<{ name?: string; eventDate: Date; expectedGuests?: number }> {
+  const eventDate = parseDay(b.eventDate)
+  if (!eventDate) return fail('Pick a date')
+  const d: { name?: string; eventDate: Date; expectedGuests?: number } = { eventDate }
+  if (has(b, 'name') && b.name !== null && String(b.name).trim() !== '') {
+    const v = text(b.name, 120)
+    if (v === undefined) return fail('Give the event a name')
+    d.name = v
+  }
+  if (has(b, 'expectedGuests') && b.expectedGuests !== null && b.expectedGuests !== '') {
+    const v = intIn(b.expectedGuests, 0, 5000)
+    if (v === undefined) return fail(GUESTS)
+    d.expectedGuests = v
+  }
+  return { ok: true, data: d }
+}
+
+export type WrapWrite = Partial<{ actualGuests: number | null; leftoverNote: string | null; changeNote: string | null; done: boolean }>
+
+export function parseWrapInput(b: Body): Parsed<WrapWrite> {
+  const d: WrapWrite = {}
+  if (has(b, 'actualGuests')) {
+    if (b.actualGuests === null || b.actualGuests === '') d.actualGuests = null
+    else {
+      const v = intIn(b.actualGuests, 0, 5000)
+      if (v === undefined) return fail(GUESTS)
+      d.actualGuests = v
+    }
+  }
+  for (const k of ['leftoverNote', 'changeNote'] as const) {
+    if (has(b, k)) {
+      const v = optText(b[k], 1000)
+      if (v === undefined) return fail('That is too long')
+      d[k] = v
+    }
+  }
+  if (has(b, 'done')) {
+    if (typeof b.done !== 'boolean') return fail('Could not save that')
+    d.done = b.done
+  }
+  return { ok: true, data: d }
+}

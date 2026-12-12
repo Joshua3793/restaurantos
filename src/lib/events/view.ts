@@ -42,6 +42,8 @@ export interface RawEvent {
   eventDate: Date; arriveMinutes: number | null; place: string | null; serviceStyle: string | null
   expectedGuests: number; confirmedGuests: number | null; finalCountDue: Date | null; spareCovers: number
   pricePerGuest: number | null; contactName: string | null; contactPhone: string | null; createdByName: string
+  /** The after-the-event write-up. */
+  actualGuests?: number | null; leftoverNote?: string | null; changeNote?: string | null; wrappedAt?: Date | null
   courses: RawCourse[]; dishes: RawDish[]; diets: RawDiet[]
 }
 
@@ -80,6 +82,8 @@ export interface EventView {
   dayPlan: PlanLine[]; notes: RawNote[]
   /** The shopping list: the app's suggestion merged with the chef's decisions. */
   shopping: Shopping
+  /** After the event: opens on the event day (never for a cancelled event). */
+  wrap: { open: boolean; actualGuests: number | null; leftoverNote: string | null; changeNote: string | null; wrappedAt: string | null }
   /** "To sort": what still needs attention, most pressing first. */
   issues: Issue[]; sortTitle: string; summary: { lead: string; rest: string }
   canEdit: boolean; canSeeMoney: boolean
@@ -226,6 +230,11 @@ export function buildEventView(
     dayPlan: dayPlan({ type: asType(raw.type), arriveMinutes: raw.arriveMinutes, courses, timeline: extras.timeline }),
     notes: extras.notes,
     shopping,
+    wrap: {
+      open: left <= 0 && status !== 'CANCELLED',
+      actualGuests: raw.actualGuests ?? null, leftoverNote: raw.leftoverNote ?? null, changeNote: raw.changeNote ?? null,
+      wrappedAt: raw.wrappedAt ? raw.wrappedAt.toISOString() : null,
+    },
     issues, sortTitle: sortTitle(dayKey(raw.eventDate), left),
     summary: eventSummary({ status, daysToGo: left, prep, issues: issues.length, dishCount: dishes.length }),
     canEdit: perms.canEdit, canSeeMoney: perms.canSeeMoney,
