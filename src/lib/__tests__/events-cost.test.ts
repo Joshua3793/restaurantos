@@ -55,6 +55,19 @@ describe('event money', () => {
     }
   })
 
+  it('reports nothing, rather than $0.00, when no dish has a cost', () => {
+    for (const none of [[], [{ makes: 50, costEach: null }]]) {
+      const m = eventMoney(none, { guests: 48, pricePerGuest: 65, targetPct: 30 })
+      expect(m.costed).toBe(0)
+      expect(m.foodCost).toBe(0)
+      expect(m.revenue).toBe(3120)
+      expect(m.costPerGuest).toBeNull()
+      expect(m.foodCostPct).toBeNull()
+      expect(m.vsTarget).toBeNull()
+    }
+    expect(eventMoney(lines, { guests: 48, pricePerGuest: 65, targetPct: 30 }).costed).toBe(7)
+  })
+
   it('totals a line', () => {
     expect(lineTotal(46, 9.6)).toBeCloseTo(441.6, 2)
     expect(lineTotal(46, null)).toBeNull()

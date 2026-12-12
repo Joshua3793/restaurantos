@@ -114,7 +114,7 @@ describe('event page payload', () => {
     const v = buildEventView({ ...raw, expectedGuests: 0, confirmedGuests: null, pricePerGuest: null, courses: [], dishes: [], diets: [] }, { ...rc, targetPct: null }, new Map(), today, perms)
     expect(v.guests).toBe(0)
     expect(v.covers).toBe(0)
-    expect(v.money).toEqual({ foodCost: 0, revenue: null, foodCostPct: null, costPerGuest: null, targetPct: null, vsTarget: null, uncosted: 0 })
+    expect(v.money).toEqual({ foodCost: 0, costed: 0, revenue: null, foodCostPct: null, costPerGuest: null, targetPct: null, vsTarget: null, uncosted: 0 })
   })
 
   it('strips every dollar for a cook', () => {
