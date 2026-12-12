@@ -10,11 +10,13 @@ import {
 } from '@/lib/recipeCosts'
 import { notFound } from '@/lib/checklists/edit-server'
 import { todayMarker } from './dates'
+import { defaultDayOffset, missingMenuJobs, type JobRecipeInfo, type RawJob } from './jobs'
+import type { NeedRecipe } from './needs'
 import { dishClashes } from './diets'
 import { redactDishOption, redactEventView, redactListRow } from './redact'
 import {
-  buildEventView, buildListRow,
-  type DishOption, type EventListRow, type EventView, type RawEvent, type RcInfo, type RecipeCostInfo,
+  buildEventView, buildListRow, dishRecipeIds, menuNeeds,
+  type DishOption, type EventExtras, type EventListRow, type EventView, type RawEvent, type RcInfo, type RecipeCostInfo,
 } from './view'
 
 // Server side of Events. Everything a page shows is DERIVED here at read time:
@@ -24,6 +26,8 @@ import {
 /** Who may see dollars on an event: Shift Lead and up (house rule — Staff never see cost). */
 export const canSeeMoney = (user: User) => atLeast(user.role, 'LEAD')
 export const canEditEvents = (user: User) => atLeast(user.role, 'LEAD')
+/** The name a tick, a note or a new event is signed with. */
+export const actorName = (user: Pick<User, 'name' | 'email'>) => user.name?.trim() || user.email.split('@')[0]
 
 // Same include the Recipes list route costs from (src/app/api/recipes/route.ts) —
 // keep the two in step, or an event and the recipe card will disagree on a cost.
@@ -95,10 +99,15 @@ export async function costRecipes(recipeIds: string[]): Promise<Map<string, Reci
   return costRows(await prisma.recipe.findMany({ where: { id: { in: ids } }, include: RECIPE_COST_ROW }))
 }
 
+const JOB_ROW = { include: { cook: { select: { name: true } } }, orderBy: [{ sortOrder: 'asc' as const }, { createdAt: 'asc' as const }] }
+
 const EVENT_ROW = {
   courses: true,
   dishes: true,
   diets: true,
+  jobs: JOB_ROW,
+  timeline: { orderBy: [{ timeMinutes: 'asc' as const }, { sortOrder: 'asc' as const }] },
+  notes: { orderBy: { createdAt: 'desc' as const } },
   revenueCenter: { select: { name: true, color: true, targetFoodCostPct: true } },
 } satisfies Prisma.EventInclude
 
@@ -128,14 +137,118 @@ const rcInfo = (e: EventRow): RcInfo => ({
   targetPct: numOrNull(e.revenueCenter.targetFoodCostPct),
 })
 
+type JobRow = EventRow['jobs'][number]
+
+const toRawJob = (j: JobRow): RawJob => ({
+  id: j.id, source: j.source === 'MANUAL' ? 'MANUAL' : 'MENU', recipeId: j.recipeId, name: j.name, qtyText: j.qtyText,
+  qtyOverride: numOrNull(j.qtyOverride), dayOffset: j.dayOffset, byMinutes: j.byMinutes, cookId: j.cookId,
+  done: j.done, doneAt: j.doneAt ? j.doneAt.toISOString() : null, doneByName: j.doneByName, sortOrder: j.sortOrder,
+})
+
+function toExtras(e: EventRow, jobs: JobRow[], needRecipes: Map<string, NeedRecipe>, jobRecipes: Map<string, JobRecipeInfo>): EventExtras {
+  return {
+    jobs: jobs.map(toRawJob),
+    needRecipes, jobRecipes,
+    cookNames: new Map(jobs.flatMap(j => (j.cookId && j.cook ? [[j.cookId, j.cook.name] as [string, string]] : []))),
+    timeline: e.timeline.map(t => ({ id: t.id, timeMinutes: t.timeMinutes, title: t.title, note: t.note, sortOrder: t.sortOrder })),
+    notes: e.notes.map(n => ({ id: n.id, body: n.body, authorName: n.authorName, createdAt: n.createdAt.toISOString() })),
+  }
+}
+
+/**
+ * Every recipe reachable from these ids through linked prep recipes — one query
+ * per nesting level. Only the fields the prep walk reads (src/lib/events/needs.ts).
+ */
+export async function loadNeedRecipes(recipeIds: string[]): Promise<Map<string, NeedRecipe>> {
+  const out = new Map<string, NeedRecipe>()
+  let frontier = [...new Set(recipeIds)]
+  for (let depth = 0; frontier.length > 0 && depth < 12; depth++) {
+    const rows = await prisma.recipe.findMany({
+      where: { id: { in: frontier } },
+      select: {
+        id: true, name: true, type: true, baseYieldQty: true, yieldUnit: true, portionSize: true, portionUnit: true,
+        ingredients: { select: { linkedRecipeId: true, inventoryItemId: true, qtyBase: true, unit: true }, orderBy: { sortOrder: 'asc' } },
+      },
+    })
+    for (const r of rows) {
+      out.set(r.id, {
+        id: r.id, name: r.name, type: r.type === 'MENU' ? 'MENU' : 'PREP',
+        baseYieldQty: Number(r.baseYieldQty), yieldUnit: r.yieldUnit,
+        portionSize: numOrNull(r.portionSize), portionUnit: r.portionUnit,
+        lines: r.ingredients.map(i => ({ linkedRecipeId: i.linkedRecipeId, inventoryItemId: i.inventoryItemId, qty: Number(i.qtyBase), unit: i.unit })),
+      })
+    }
+    frontier = [...new Set(rows.flatMap(r => r.ingredients.flatMap(i => (i.linkedRecipeId && !out.has(i.linkedRecipeId) ? [i.linkedRecipeId] : []))))]
+  }
+  return out
+}
+
+/** Name, yield and shelf life for prep jobs. Shelf life = the shortest among the prep items linked to the recipe. */
+export async function loadJobRecipes(recipeIds: string[]): Promise<Map<string, JobRecipeInfo>> {
+  const ids = [...new Set(recipeIds)]
+  if (ids.length === 0) return new Map()
+  const rows = await prisma.recipe.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, name: true, yieldUnit: true, baseYieldQty: true, prepItems: { select: { shelfLifeDays: true } } },
+  })
+  return new Map(rows.map(r => {
+    const lives = r.prepItems.flatMap(p => (p.shelfLifeDays !== null ? [p.shelfLifeDays] : []))
+    return [r.id, { id: r.id, name: r.name, yieldUnit: r.yieldUnit, baseYieldQty: Number(r.baseYieldQty), shelfLifeDays: lives.length ? Math.min(...lives) : null }]
+  }))
+}
+
+/**
+ * Puts the prep the menu needs on the event's list when it is not there yet.
+ * Idempotent — the (eventId, recipeId) unique index plus skipDuplicates makes a
+ * double call harmless — and it never deletes: a job the menu stops needing is
+ * kept and shown as "No longer needed", so a tick or a cook is never lost.
+ */
+export async function ensureMenuJobs(eventId: string, missing: string[], recipes: Map<string, JobRecipeInfo>, startAt: number): Promise<number> {
+  if (missing.length === 0) return 0
+  await prisma.eventJob.createMany({
+    data: missing.map((recipeId, i) => ({
+      eventId, source: 'MENU', recipeId,
+      name: recipes.get(recipeId)?.name ?? 'Prep',
+      dayOffset: defaultDayOffset(recipes.get(recipeId)?.shelfLifeDays ?? null),
+      sortOrder: startAt + i,
+    })),
+    skipDuplicates: true,
+  })
+  return missing.length
+}
+
 /** The whole event page. null = it does not exist, or its kitchen is outside this user's access. */
 export async function loadEventView(id: string, user: User): Promise<EventView | null> {
   const e = await prisma.event.findUnique({ where: { id }, include: EVENT_ROW })
   if (!e || !(await isRcInScope(user, e.revenueCenterId))) return null
-  const costs = await costRecipes(e.dishes.flatMap(d => (d.recipeId ? [d.recipeId] : [])))
+  const raw = toRaw(e)
+  const needRecipes = await loadNeedRecipes(dishRecipeIds(raw))
+
+  // The menu decides which prep jobs exist. Adding a dish, or opening an event made
+  // before prep lists existed, creates the missing ones here — a small, idempotent
+  // write on read, on purpose: one code path instead of a hook in every dish route.
+  let jobs: JobRow[] = e.jobs
+  const live = e.status !== 'DONE' && e.status !== 'CANCELLED'
+  const missing = live ? missingMenuJobs(menuNeeds(raw, needRecipes).preps, jobs.map(j => j.recipeId)) : []
+  if (missing.length > 0) {
+    const next = jobs.reduce((m, j) => Math.max(m, j.sortOrder + 1), 0)
+    await ensureMenuJobs(e.id, missing, await loadJobRecipes(missing), next)
+    jobs = await prisma.eventJob.findMany({ where: { eventId: e.id }, ...JOB_ROW })
+  }
+
+  const jobRecipes = await loadJobRecipes(jobs.flatMap(j => (j.recipeId ? [j.recipeId] : [])))
+  const costs = await costRecipes(dishRecipeIds(raw))
   const money = canSeeMoney(user)
-  const view = buildEventView(toRaw(e), rcInfo(e), costs, todayMarker(), { canEdit: canEditEvents(user), canSeeMoney: money })
+  const view = buildEventView(raw, rcInfo(e), costs, todayMarker(), { canEdit: canEditEvents(user), canSeeMoney: money }, toExtras(e, jobs, needRecipes, jobRecipes))
   return money ? view : redactEventView(view)
+}
+
+/** What this event's menu needs prepped right now — for routes that must check before they change a job. */
+export async function eventMenuNeeds(eventId: string) {
+  const e = await prisma.event.findUnique({ where: { id: eventId }, include: EVENT_ROW })
+  if (!e) return null
+  const raw = toRaw(e)
+  return menuNeeds(raw, await loadNeedRecipes(dishRecipeIds(raw)))
 }
 
 /** `{ event }` for the page to replace its state with — or a 404. */
@@ -161,9 +274,11 @@ export async function listEvents(user: User, o: { when: 'upcoming' | 'past'; rcI
     take: o.when === 'upcoming' ? 300 : 100,
   })
   const costs = await costRecipes(rows.flatMap(e => e.dishes.flatMap(d => (d.recipeId ? [d.recipeId] : []))))
+  // The list never walks a menu and never creates jobs — it reads what is stored.
+  const jobRecipes = await loadJobRecipes(rows.flatMap(e => e.jobs.flatMap(j => (j.recipeId ? [j.recipeId] : []))))
   const money = canSeeMoney(user)
   return rows.map(e => {
-    const row = buildListRow(toRaw(e), rcInfo(e), costs)
+    const row = buildListRow(toRaw(e), rcInfo(e), costs, today, toExtras(e, e.jobs, new Map(), jobRecipes), money)
     return money ? row : redactListRow(row)
   })
 }

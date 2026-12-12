@@ -9,7 +9,7 @@ import { checkDiet, dishClashes, type DietCheck, type DietInput } from './diets'
 import { dayPlan, type PlanLine, type RawTimelineItem } from './dayplan'
 import { eventIssues, eventSummary, sortTitle, type Issue } from './issues'
 import { buildJobViews, daySections, prepProgress, type DaySection, type JobRecipeInfo, type JobView, type RawJob } from './jobs'
-import { prepNeeds, type NeedRecipe } from './needs'
+import { prepNeeds, type NeedRecipe, type NeedsResult } from './needs'
 
 export type { MoneyBlock, DietCheck, DaySection, JobView, PlanLine, Issue }
 
@@ -96,6 +96,12 @@ export interface EventExtras {
 }
 
 export const NO_EXTRAS: EventExtras = { jobs: [], needRecipes: new Map(), jobRecipes: new Map(), cookNames: new Map(), timeline: [], notes: [] }
+
+/** What this menu needs prepped — amounts follow the guest count, exactly as the page shows them. */
+export function menuNeeds(raw: RawEvent, needRecipes: Map<string, NeedRecipe>): NeedsResult {
+  // A dish's amount does not depend on its cost, so no costs are needed here.
+  return prepNeeds(dishViews(raw, new Map()).map(d => ({ id: d.id, recipeId: d.recipeId, makes: d.makes })), needRecipes)
+}
 
 /** The recipes a menu's prep needs are walked from. */
 export function dishRecipeIds(raw: RawEvent): string[] {
