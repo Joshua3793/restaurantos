@@ -5,7 +5,7 @@
 import {
   Sun, Package, FileText, Trash2, BarChart3, BookOpen, UtensilsCrossed,
   ShoppingBag, Settings, ChefHat, Truck, ClipboardList, Activity, Building2,
-  Zap, ShieldCheck, Banknote, ListChecks,
+  Zap, ShieldCheck, Banknote, ListChecks, CalendarDays,
 } from 'lucide-react'
 
 export type NavItem = {
@@ -38,6 +38,9 @@ export const navGroups: NavGroup[] = [
       // doors" and "See all" replaced them).
       { href: '/pass',       label: 'Pass',       icon: Sun, badgeKey: 'inbox', staffHref: '/today' },
       { href: '/prep',       label: 'Production', icon: ChefHat },
+      // Events: catering and private parties, one page per event. Open to every sign-in;
+      // the dollars on it are stripped server-side below Shift Lead.
+      { href: '/events',     label: 'Events',     icon: CalendarDays },
       { href: '/count',      label: 'Count',      icon: ClipboardList },
       // Food Safety is the hub for every food-safety record; Temps is its first section.
       { href: '/food-safety', label: 'Food Safety', icon: ShieldCheck },

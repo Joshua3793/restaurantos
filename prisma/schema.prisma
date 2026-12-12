@@ -280,6 +280,7 @@ model Recipe {
   ingredients       RecipeIngredient[] @relation("RecipeToIngredients")
   saleLineItems     SaleLineItem[]
   toastItemMaps     ToastItemMap[]     @relation("ToastItemRecipe") // schema-only (Toast feature paused)
+  eventDishes       EventDish[]        @relation("EventDishRecipe")
 }
 
 model RecipeIngredient {
@@ -900,6 +901,88 @@ model PrepCrewDay {
   @@unique([revenueCenterId, listDate])
 }
 
+/// One catering / private event. Holds only what a person decided; amounts and
+/// costs derive at read time (src/lib/events). Spec: docs/superpowers/specs/2026-12-11-events-page-design.md
+model Event {
+  id              String        @id @default(cuid())
+  name            String
+  type            String // EventType in src/lib/events/types.ts
+  status          String        @default("DRAFT") // EventStatus
+  revenueCenterId String
+  eventDate       DateTime // day marker at UTC midnight (prepDayStart convention)
+  arriveMinutes   Int? // guests arrive / pick-up, minute of day
+  place           String?
+  serviceStyle    String?
+  expectedGuests  Int           @default(0)
+  confirmedGuests Int? // null until the final count is in
+  finalCountDue   DateTime? // day marker
+  spareCovers     Int           @default(2)
+  pricePerGuest   Decimal?
+  contactName     String?
+  contactPhone    String?
+  createdByName   String
+  copiedFromId    String?
+  actualGuests    Int?
+  leftoverNote    String?
+  changeNote      String?
+  wrappedAt       DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  revenueCenter   RevenueCenter @relation("EventRC", fields: [revenueCenterId], references: [id], onDelete: Restrict)
+  courses         EventCourse[]
+  dishes          EventDish[]
+  diets           EventDiet[]
+
+  @@index([revenueCenterId, eventDate])
+}
+
+model EventCourse {
+  id          String      @id @default(cuid())
+  eventId     String
+  name        String
+  timeMinutes Int?
+  sortOrder   Int         @default(0)
+  event       Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  dishes      EventDish[]
+
+  @@index([eventId])
+}
+
+model EventDish {
+  id             String      @id @default(cuid())
+  eventId        String
+  courseId       String
+  sortOrder      Int         @default(0)
+  /// Always set: the recipe's name when it was added, or the one-off dish's name.
+  /// Shown as a fallback if the recipe is later deleted.
+  name           String
+  recipeId       String? // null = one-off dish, or its recipe was deleted
+  customCostEach Decimal? // one-off dishes only
+  dietId         String? // null = for everyone
+  perGuest       Decimal     @default(1)
+  qtyOverride    Decimal? // chef's hand-set "makes"; null = follow the suggestion
+  unitLabel      String      @default("portions")
+  event          Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  course         EventCourse @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  recipe         Recipe?     @relation("EventDishRecipe", fields: [recipeId], references: [id], onDelete: SetNull)
+  diet           EventDiet?  @relation(fields: [dietId], references: [id], onDelete: SetNull)
+
+  @@index([eventId])
+}
+
+model EventDiet {
+  id          String      @id @default(cuid())
+  eventId     String
+  label       String
+  allergenKey String? // a key from ALLERGENS (src/lib/allergens.ts); null = cannot be checked
+  count       Int         @default(0)
+  sortOrder   Int         @default(0)
+  event       Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  dishes      EventDish[]
+
+  @@index([eventId])
+}
+
 // One per revenue center: what the Count home schedules (src/lib/count/count-week.ts).
 model CountPlan {
   id              String        @id @default(uuid())
@@ -992,6 +1075,7 @@ model RevenueCenter {
   eodCloses           EodClose[]              @relation("EodCloseRC")
   services            Service[]               @relation("ServiceRC")
   tipPeriods          TipPeriod[]             @relation("TipPeriodRC")
+  events            Event[]           @relation("EventRC")
   checklistStations   ChecklistStation[]      @relation("ChecklistStationRC")
   inboxItems          InboxItem[]
 }

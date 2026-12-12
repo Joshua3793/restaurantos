@@ -10,6 +10,7 @@ const EXPECTED: Record<string, string | null> = {
   '/inbox': 'LEAD',
   '/preshift': null,
   '/prep': null,
+  '/events': null,
   '/count': null,
   '/food-safety': null,
   '/checklist': null,
@@ -30,6 +31,14 @@ const EXPECTED: Record<string, string | null> = {
 }
 
 describe('nav tables', () => {
+  it('lists Events right after Production, open to every sign-in', () => {
+    const today = navGroups.find(g => g.label === 'TODAY')!.items.map(i => i.href)
+    expect(today.indexOf('/events')).toBe(today.indexOf('/prep') + 1)
+    expect(navLabelFor('/events/abc123')).toBe('Events')
+    expect(requiredClearance('/events')).toBeNull()
+    expect(requiredClearance('/events/abc123')).toBeNull()
+  })
+
   it('exposes every group item and setup item in allNavItems', () => {
     const fromGroups = navGroups.flatMap(g => g.items)
     expect(allNavItems).toHaveLength(fromGroups.length + setupItems.length)

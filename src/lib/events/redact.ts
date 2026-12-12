@@ -1,0 +1,26 @@
+// House rule: a sign-in below Shift Lead never sees cost or money. These strip
+// every dollar from an Events payload ON THE SERVER, so no page check is the gate.
+// Adding a money field to a payload? Null it here and extend events-view.test.ts.
+import type { DishOption, EventListRow, EventView } from './view'
+
+export function redactEventView(v: EventView): EventView {
+  return {
+    ...v,
+    pricePerGuest: null,
+    money: null,
+    canSeeMoney: false,
+    courses: v.courses.map(c => ({
+      ...c,
+      // costState would leak "this has no price" — a cook just sees the dish.
+      dishes: c.dishes.map(d => ({ ...d, costEach: null, lineTotal: null, costState: 'OK' as const })),
+    })),
+  }
+}
+
+export function redactListRow(r: EventListRow): EventListRow {
+  return { ...r, costPerGuest: null, foodCostPct: null, targetPct: null, uncosted: 0 }
+}
+
+export function redactDishOption(o: DishOption): DishOption {
+  return { ...o, costEach: null, partial: false }
+}
