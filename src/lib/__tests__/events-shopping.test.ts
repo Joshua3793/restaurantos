@@ -86,6 +86,67 @@ describe('event shopping list', () => {
     expect(s.total).toBe(0)
   })
 
+  describe('tiny amounts', () => {
+    const pantry = new Map<string, ShopItemInfo>([
+      item('soda', 'Baking soda', 'g'),
+      item('vanilla', 'Vanilla extract', 'ml', { pricePerBase: 0.05, onShelf: 0 }),
+      item('saffron', 'Saffron', 'g', { pricePerBase: 12, onShelf: 0 }),
+      item('lemon', 'Lemon', 'each', { pricePerBase: 0.6, onShelf: 0 }),
+      item('flour', 'Flour', 'g', { pricePerBase: 0.002, onShelf: 495 }),
+      item('pepper', 'Black pepper', 'g', { pricePerBase: 0.03, onShelf: 100 }),
+    ].map(i => [i.id, i]))
+    const ids = (ls: Array<{ inventoryItemId: string | null }>) => ls.map(l => l.inventoryItemId)
+
+    it('folds away a pinch the menu needs: under 10 g or 10 ml, worth under a dollar or not priced', () => {
+      const s = buildShopping([line('soda', 1, 'g'), line('vanilla', 8, 'ml'), line('dates', 1.2, 'kg')], new Map([...items, ...pantry]), [])
+      expect(ids(s.tiny)).toEqual(['soda', 'vanilla']) // by name
+      expect(ids(s.lines)).toEqual(['dates'])
+      expect(s.toBuy).toBe(1) // a pinch is not "still to buy"
+      expect(s.total).toBeCloseTo(16.8, 2) // nor in the total
+      expect(s.tiny[0]).toMatchObject({ need: 1, suggested: 1, status: 'TO_BUY', rowId: null })
+    })
+
+    it('keeps 10 g on the list: the line is under 10, not up to it', () => {
+      const s = buildShopping([line('soda', 10, 'g')], pantry, [])
+      expect(ids(s.lines)).toEqual(['soda'])
+      expect(s.tiny).toEqual([])
+    })
+
+    it('never folds a count: one lemon is a real thing to buy', () => {
+      const s = buildShopping([line('lemon', 1, 'each')], pantry, [])
+      expect(ids(s.lines)).toEqual(['lemon'])
+      expect(s.tiny).toEqual([])
+    })
+
+    it('keeps a pinch of something dear on the list', () => {
+      const s = buildShopping([line('saffron', 5, 'g')], pantry, []) // 5 g at $12 a gram
+      expect(ids(s.lines)).toEqual(['saffron'])
+      expect(s.tiny).toEqual([])
+    })
+
+    it('goes by what the menu needs, not by the gap on the shelf', () => {
+      const s = buildShopping([line('flour', 500, 'g')], pantry, []) // 495 g on the shelf: 5 g short is nearly out, not a pinch
+      expect(ids(s.lines)).toEqual(['flour'])
+      expect(s.tiny).toEqual([])
+    })
+
+    it('leaves a pinch the shelf covers under "covered"', () => {
+      const s = buildShopping([line('pepper', 2, 'g')], pantry, [])
+      expect(ids(s.covered)).toEqual(['pepper'])
+      expect(s.tiny).toEqual([])
+    })
+
+    it('puts a pinch on the list once the chef touches it, and keeps it off once taken off', () => {
+      const s = buildShopping([line('soda', 1, 'g'), line('vanilla', 8, 'ml')], pantry, [
+        row('r1', { inventoryItemId: 'soda', status: 'TO_BUY' }),
+        row('r2', { inventoryItemId: 'vanilla', removed: true }),
+      ])
+      expect(ids(s.lines)).toEqual(['soda'])
+      expect(s.tiny).toEqual([])
+      expect(s.toBuy).toBe(1)
+    })
+  })
+
   it('shows big amounts in kilos and litres', () => {
     expect(displayUnit('g', 16000)).toEqual({ unit: 'kg', factor: 1000 })
     expect(displayUnit('g', 500)).toEqual({ unit: 'g', factor: 1 })
