@@ -68,7 +68,7 @@ export function NewEventDialog({ open, onClose, kitchens, defaultKitchenId }: {
           ))}
         </div>
       </Field>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 mt-4 [&>div]:!mt-0">
         <Field label="Date" htmlFor="ev-date"><input id="ev-date" type="date" className={INPUT} value={date} onChange={e => setDate(e.target.value)} /></Field>
         <Field label={type === 'DROP_OFF' ? 'Pick-up time' : 'Guests arrive'} htmlFor="ev-time"><input id="ev-time" type="time" className={INPUT} value={time} onChange={e => setTime(e.target.value)} /></Field>
       </div>
@@ -81,7 +81,7 @@ export function NewEventDialog({ open, onClose, kitchens, defaultKitchenId }: {
           ))}
         </div>
       </Field>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 mt-4 [&>div]:!mt-0">
         <Field label="Guests expected" htmlFor="ev-guests"><input id="ev-guests" inputMode="numeric" className={INPUT} value={guests} onChange={e => setGuests(e.target.value)} placeholder="45" /></Field>
         <Field label="Price a guest" htmlFor="ev-price"><input id="ev-price" inputMode="decimal" className={INPUT} value={price} onChange={e => setPrice(e.target.value)} placeholder="$65.00" /></Field>
       </div>

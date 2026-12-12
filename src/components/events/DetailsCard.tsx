@@ -49,7 +49,7 @@ function EditSheet({ event, send, onClose }: { event: EventView; send: SendFn; o
           {EVENT_STATUSES.map(s => <button key={s} type="button" aria-pressed={f.status === s} onClick={() => set('status', s)} className={`${SEG} ${f.status === s ? CHIP_ON : CHIP_OFF}`}>{EVENT_STATUS_LABELS[s]}</button>)}
         </div>
       </Field>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 mt-4 [&>div]:!mt-0">
         <Field label="Date" htmlFor="d-date"><input id="d-date" type="date" className={INPUT} value={f.date} onChange={e => set('date', e.target.value)} /></Field>
         <Field label={f.type === 'DROP_OFF' ? 'Pick-up time' : 'Guests arrive'} htmlFor="d-time"><input id="d-time" type="time" className={INPUT} value={f.time} onChange={e => set('time', e.target.value)} /></Field>
       </div>
@@ -58,7 +58,7 @@ function EditSheet({ event, send, onClose }: { event: EventView; send: SendFn; o
       {event.canSeeMoney && (
         <Field label="Price a guest" htmlFor="d-price"><input id="d-price" inputMode="decimal" className={INPUT} value={f.price} onChange={e => set('price', e.target.value)} placeholder="$65.00" /></Field>
       )}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 mt-4 [&>div]:!mt-0">
         <Field label="Contact" htmlFor="d-cn"><input id="d-cn" className={INPUT} value={f.contactName} onChange={e => set('contactName', e.target.value)} maxLength={120} /></Field>
         <Field label="Phone" htmlFor="d-cp"><input id="d-cp" inputMode="tel" className={INPUT} value={f.contactPhone} onChange={e => set('contactPhone', e.target.value)} maxLength={40} /></Field>
       </div>

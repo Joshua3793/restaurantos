@@ -6,6 +6,7 @@
 // Ticking a job here never writes a PrepLog and never moves stock.
 import { addDays, dayKey, dayLabel } from './dates'
 import type { NeedsResult, PrepNeed } from './needs'
+import type { EventView } from './view'
 
 export interface RawJob {
   id: string
@@ -182,4 +183,20 @@ export function daySections(jobs: JobView[], eventDate: Date, today: Date): DayS
 
 export function prepProgress(jobs: JobView[]): { done: number; total: number } {
   return { done: jobs.filter(j => j.done).length, total: jobs.length }
+}
+
+/**
+ * A tick as the page shows it BEFORE the server answers: the job, its day's count
+ * and the page total move together. Returns the same object when nothing changes,
+ * so a caller can tell. The server's answer then replaces the whole event anyway.
+ */
+export function applyTick(event: EventView, jobId: string, done: boolean): EventView {
+  const current = event.days.flatMap(d => d.jobs).find(j => j.id === jobId)
+  if (!current || current.done === done) return event
+  const days = event.days.map(d => {
+    if (!d.jobs.some(j => j.id === jobId)) return d
+    const jobs = d.jobs.map(j => (j.id === jobId ? { ...j, done, flags: done ? [] : j.flags } : j))
+    return { ...d, jobs, done: jobs.filter(j => j.done).length }
+  })
+  return { ...event, days, prep: { done: event.prep.done + (done ? 1 : -1), total: event.prep.total } }
 }

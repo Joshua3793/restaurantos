@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { buildEventView, buildListRow, dishRecipeIds, recipeAllowedForEvent, NO_EXTRAS, type EventExtras, type RawEvent, type RecipeCostInfo, type DishOption } from '../events/view'
 import type { NeedRecipe } from '../events/needs'
+import { applyTick } from '../events/jobs'
 import { redactEventView, redactListRow, redactDishOption } from '../events/redact'
 import { parseDay } from '../events/dates'
 
@@ -231,6 +232,24 @@ describe('event page payload — prep, day plan, notes, To sort', () => {
 
   it('names the recipes a menu walk starts from', () => {
     expect(dishRecipeIds(raw).sort()).toEqual(['r1', 'r2', 'r3'])
+  })
+})
+
+describe('ticking a prep job on screen, before the server answers', () => {
+  it('moves the job, its day and the page total together', () => {
+    const t = applyTick(v2, 'j2', true)
+    const day = t.days.find(d => d.jobs.some(j => j.id === 'j2'))!
+    expect(day.jobs.find(j => j.id === 'j2')!.done).toBe(true)
+    expect(day.jobs.find(j => j.id === 'j2')!.flags).toEqual([]) // a done job needs nothing
+    expect([day.done, day.total]).toEqual([1, 1])
+    expect(t.prep).toEqual({ done: 2, total: 4 })
+    expect(v2.prep).toEqual({ done: 1, total: 4 }) // the original is untouched
+  })
+
+  it('un-ticks, and ignores a tick that changes nothing or names no job', () => {
+    expect(applyTick(v2, 'j1', false).prep).toEqual({ done: 0, total: 4 })
+    expect(applyTick(v2, 'j1', true)).toBe(v2)
+    expect(applyTick(v2, 'nope', true)).toBe(v2)
   })
 })
 

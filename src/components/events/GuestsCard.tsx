@@ -34,11 +34,11 @@ function GuestsSheet({ event, send, onClose }: { event: EventView; send: SendFn;
   const [error, setError] = useState<string | null>(null)
   return (
     <Sheet open onClose={onClose} title="Guests">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 mt-4 [&>div]:!mt-0">
         <Field label="Expected" htmlFor="g-exp"><input id="g-exp" inputMode="numeric" className={INPUT} value={expected} onChange={e => setExpected(e.target.value)} /></Field>
         <Field label="Final count" htmlFor="g-conf" hint="Leave blank until it is in."><input id="g-conf" inputMode="numeric" className={INPUT} value={confirmed} onChange={e => setConfirmed(e.target.value)} placeholder="Not in yet" /></Field>
       </div>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 mt-4 [&>div]:!mt-0">
         <Field label="Final count due" htmlFor="g-due"><input id="g-due" type="date" className={INPUT} value={due} onChange={e => setDue(e.target.value)} /></Field>
         <Field label="Spare plates" htmlFor="g-spare" hint="Cooked on top of the guests."><input id="g-spare" inputMode="numeric" className={INPUT} value={spare} onChange={e => setSpare(e.target.value)} /></Field>
       </div>
