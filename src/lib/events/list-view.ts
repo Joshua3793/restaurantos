@@ -1,6 +1,5 @@
 // What the Events list says about each event: one pill per row, one summary
 // line for the page, and the two-week strip. Pure — the page only paints these.
-// (Prep progress and the "things to sort" count join the pill in stage 2.)
 import { addDays, dayKey, dayLabel, daysToGo, daysToGoLabel, parseDay, weekdayLabel } from './dates'
 import type { EventListRow } from './view'
 
@@ -25,6 +24,8 @@ export function rowPill(r: EventListRow, today: Date): { text: string; tone: Ton
     if (due < 0) return { text: 'Final count overdue', tone: 'red' }
     return { text: due === 0 ? 'Final count due today' : `Final count due ${dayLabel(marker(r.finalCountDue!))}`, tone: 'red' }
   }
+  if (r.issues > 0) return { text: `${r.issues} thing${r.issues === 1 ? '' : 's'} to sort`, tone: 'gold' }
+  if (r.prepTotal > 0 && r.prepDone === r.prepTotal) return { text: 'Ready to go', tone: 'green' }
   const n = daysToGo(marker(r.eventDate), today)
   return { text: daysToGoLabel(n), tone: n >= 0 && n <= 2 ? 'gold' : 'grey' }
 }

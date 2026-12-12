@@ -77,6 +77,8 @@ export interface EventListRow {
   guests: number; guestsConfirmed: boolean; finalCountDue: string | null; serviceStyle: string | null; dishCount: number
   /** Money fields are null (and uncosted 0) for a sign-in below Shift Lead. */
   costPerGuest: number | null; foodCostPct: number | null; targetPct: number | null; uncosted: number
+  /** Prep jobs ticked / on the list, and how many things still need sorting. */
+  prepDone: number; prepTotal: number; issues: number
 }
 
 /** One row of the Add-dish picker. */
@@ -170,6 +172,7 @@ export function buildListRow(raw: RawEvent, rc: RcInfo, costs: Map<string, Recip
     guests: guestCount(raw), guestsConfirmed: raw.confirmedGuests !== null,
     finalCountDue: raw.finalCountDue ? dayKey(raw.finalCountDue) : null, serviceStyle: raw.serviceStyle, dishCount: raw.dishes.length,
     costPerGuest: m.costPerGuest, foodCostPct: m.foodCostPct, targetPct: m.targetPct, uncosted: m.uncosted,
+    prepDone: 0, prepTotal: 0, issues: 0,
   }
 }
 

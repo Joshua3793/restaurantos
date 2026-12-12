@@ -8,7 +8,7 @@ const row = (over: Partial<EventListRow>): EventListRow => ({
   id: 'e', name: 'Morrison holiday party', type: 'PRIVATE_PARTY', status: 'CONFIRMED', eventDate: '2026-12-19', arriveMinutes: 1080,
   revenueCenterId: 'rc1', revenueCenterName: 'Cafe', revenueCenterColor: '#2563eb',
   guests: 48, guestsConfirmed: true, finalCountDue: null, serviceStyle: 'Plated', dishCount: 7,
-  costPerGuest: 18.8, foodCostPct: 28.9, targetPct: 30, uncosted: 0, ...over,
+  costPerGuest: 18.8, foodCostPct: 28.9, targetPct: 30, uncosted: 0, prepDone: 0, prepTotal: 0, issues: 0, ...over,
 })
 
 describe('events list', () => {
@@ -19,6 +19,16 @@ describe('events list', () => {
     expect(rowPill(row({}), today)).toEqual({ text: '2 days to go', tone: 'gold' })
     expect(rowPill(row({ eventDate: '2026-12-17' }), today)).toEqual({ text: 'Today', tone: 'gold' })
     expect(rowPill(row({ eventDate: '2026-12-31' }), today)).toEqual({ text: '14 days to go', tone: 'grey' })
+  })
+
+  it('says how many things need sorting, or that the event is ready', () => {
+    expect(rowPill(row({ issues: 3, prepDone: 3, prepTotal: 15 }), today)).toEqual({ text: '3 things to sort', tone: 'gold' })
+    expect(rowPill(row({ issues: 1 }), today)).toEqual({ text: '1 thing to sort', tone: 'gold' })
+    expect(rowPill(row({ prepDone: 6, prepTotal: 6 }), today)).toEqual({ text: 'Ready to go', tone: 'green' })
+    expect(rowPill(row({ prepDone: 5, prepTotal: 6 }), today)).toEqual({ text: '2 days to go', tone: 'gold' })
+    // a draft stays a draft, and a due final count still comes first
+    expect(rowPill(row({ status: 'DRAFT', issues: 3 }), today)).toEqual({ text: 'Draft', tone: 'grey' })
+    expect(rowPill(row({ issues: 3, guestsConfirmed: false, finalCountDue: '2026-12-18' }), today).tone).toBe('red')
   })
 
   it('warns when the final count is due and not in', () => {
