@@ -26,14 +26,21 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
   }
 }
 
-/** DELETE — its dishes stay on the menu and become dishes for everyone (SetNull). */
+/**
+ * DELETE — only a diet with no dishes. Its dishes would otherwise turn into dishes
+ * "for everyone" (3 portions becoming 50) without anyone asking for that.
+ */
 export async function DELETE(_req: NextRequest, { params }: Ctx) {
   try {
     const user = await requireSession('LEAD')
     const ev = await eventForWrite(params.id, user)
     if (!ev) return notFound()
-    const diet = await prisma.eventDiet.findFirst({ where: { id: params.dietId, eventId: ev.id }, select: { id: true } })
+    const diet = await prisma.eventDiet.findFirst({
+      where: { id: params.dietId, eventId: ev.id },
+      select: { id: true, _count: { select: { dishes: true } } },
+    })
     if (!diet) return notFound()
+    if (diet._count.dishes > 0) return fail(409, 'Take its dishes off the menu first')
     await prisma.eventDiet.delete({ where: { id: diet.id } })
     return await eventResponse(ev.id, user)
   } catch (e) {
