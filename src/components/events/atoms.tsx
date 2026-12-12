@@ -1,6 +1,7 @@
 // Small shared pieces of the Events screens. Flat colour tokens only.
 import type { ReactNode } from 'react'
 import type { Tone } from '@/lib/events/list-view'
+import { rcHex } from '@/lib/rc-colors'
 
 export const BTN = 'inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[36px] px-3.5 rounded-[9px] border border-line-2 bg-paper text-ink-2 text-[13px] font-medium hover:bg-bg-2 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap'
 export const BTN_DARK = 'inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[36px] px-3.5 rounded-[9px] border border-ink bg-ink text-bg text-[13px] font-medium hover:bg-ink-2 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap'
@@ -44,8 +45,9 @@ export function pct(v: number): string {
   return `${v.toFixed(1)}%`
 }
 
+/** A kitchen's colour is stored as a name ("rose", "teal") — rcHex turns it into a real colour. */
 export function KitchenDot({ color }: { color: string }) {
-  return <i aria-hidden className="inline-block w-2 h-2 rounded-full mr-1.5 align-[1px]" style={{ background: color }} />
+  return <i aria-hidden className="inline-block w-2 h-2 rounded-full mr-1.5 align-[1px]" style={{ background: rcHex(color) }} />
 }
 
 export function Field({ label, htmlFor, children, hint }: { label: string; htmlFor?: string; children: ReactNode; hint?: string }) {

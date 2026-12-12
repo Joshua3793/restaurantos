@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
         expectedGuests: d.expectedGuests ?? 0, confirmedGuests: d.confirmedGuests ?? null, finalCountDue: d.finalCountDue ?? null,
         ...(d.spareCovers !== undefined ? { spareCovers: d.spareCovers } : {}),
         pricePerGuest: d.pricePerGuest ?? null, contactName: d.contactName ?? null, contactPhone: d.contactPhone ?? null,
-        createdByName: user.name?.trim() || user.email,
+        createdByName: user.name?.trim() || user.email.split('@')[0],
         courses: { create: defaultCourses(d.type!).map((name, sortOrder) => ({ name, sortOrder })) },
       },
       select: { id: true },

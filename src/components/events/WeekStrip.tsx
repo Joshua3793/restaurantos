@@ -1,6 +1,7 @@
 'use client'
 import Link from 'next/link'
 import type { StripDay } from '@/lib/events/list-view'
+import { rcHex } from '@/lib/rc-colors'
 import { CARD } from './atoms'
 
 /** The next two weeks at a glance: which days have an event, and whose. Scrolls sideways on a phone. */
@@ -19,7 +20,7 @@ export function WeekStrip({ days }: { days: StripDay[] }) {
                 key={e.id}
                 href={`/events/${e.id}`}
                 className="block mt-[5px] px-1.5 py-[3px] rounded-[5px] text-[10.5px] font-medium leading-[1.25] text-white [overflow-wrap:anywhere] line-clamp-2"
-                style={{ background: e.color }}
+                style={{ background: rcHex(e.color) }}
               >
                 {e.name}
               </Link>
